@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="320"
+    android:viewportHeight="320">
+
+    <group
+        android:pivotX="160"
+        android:pivotY="160"
+        android:scaleX="0.76"
+        android:scaleY="0.76">
+
+        <!-- Subtle circular dial outline -->
+        <path
+            android:pathData="M160,160 m-106,0 a106,106 0 1,0 212,0 a106,106 0 1,0 -212,0"
+            android:strokeColor="#FF000000"
+            android:strokeAlpha="0.35"
+            android:strokeWidth="4" />
+
+        <!-- Clock ticks -->
+        <path
+            android:pathData="M160,77 L160,61 M243,160 L259,160 M160,243 L160,259 M77,160 L61,160"
+            android:strokeColor="#FF000000"
+            android:strokeLineCap="round"
+            android:strokeWidth="4.2" />
+
+        <path
+            android:pathData="M205.00,82.06 L208.00,76.86 M237.94,115.00 L243.14,112.00 M237.94,205.00 L243.14,208.00 M205.00,237.94 L208.00,243.14 M115.00,237.94 L112.00,243.14 M82.06,205.00 L76.86,208.00 M82.06,115.00 L76.86,112.00 M115.00,82.06 L112.00,76.86"
+            android:strokeColor="#FF000000"
+            android:strokeAlpha="0.65"
+            android:strokeLineCap="round"
+            android:strokeWidth="2.4" />
+
+        <!-- Hour capsule hand -->
+        <group
+            android:pivotX="160"
+            android:pivotY="160"
+            android:rotation="215.0972">
+            <path
+                android:fillColor="#FF000000"
+                android:pathData="M185.5,147.5 L224.5,147.5 A12.5,12.5 0 0,1 237,160 A12.5,12.5 0 0,1 224.5,172.5 L185.5,172.5 A12.5,12.5 0 0,1 173,160 A12.5,12.5 0 0,1 185.5,147.5 Z" />
+        </group>
+
+        <!-- Minute hand -->
+        <group
+            android:pivotX="160"
+            android:pivotY="160"
+            android:rotation="60">
+            <path
+                android:pathData="M160,160 L160,72"
+                android:strokeColor="#FF000000"
+                android:strokeLineCap="round"
+                android:strokeWidth="5.2" />
+        </group>
+
+        <!-- Second hand & center pivot -->
+        <group
+            android:pivotX="160"
+            android:pivotY="160"
+            android:rotation="210">
+            <path
+                android:pathData="M160,178 L160,68"
+                android:strokeColor="#FF000000"
+                android:strokeLineCap="round"
+                android:strokeWidth="2.8" />
+            <path
+                android:fillColor="#FF000000"
+                android:pathData="M160,160 m-5.0,0 a5.0,5.0 0 1,0 10.0,0 a5.0,5.0 0 1,0 -10.0,0" />
+        </group>
+    </group>
+</vector>

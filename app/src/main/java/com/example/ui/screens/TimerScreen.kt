@@ -1,0 +1,697 @@
+package com.example.ui.screens
+
+import android.app.Activity
+import android.content.Intent
+import android.os.Build
+import android.provider.OpenableColumns
+import android.view.WindowManager
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.background
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.lerp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.screens.timer.CsatAdaptiveMetrics
+import com.example.ui.screens.timer.CsatAdaptiveTimetablePanel
+import com.example.ui.screens.timer.CsatBottomDock
+import com.example.ui.screens.timer.CsatBottomLeftPlaybackButton
+import com.example.ui.screens.timer.CsatBuilderModal
+import com.example.ui.screens.timer.CsatClockStage
+import com.example.ui.screens.timer.CsatFormFactor
+import com.example.ui.screens.timer.CsatInfoModal
+import com.example.ui.screens.timer.CsatPalettes
+import com.example.ui.screens.timer.CsatTimerPhase
+import com.example.ui.screens.timer.CsatTimerViewModel
+import com.example.ui.screens.timer.CsatToastOverlay
+import com.example.ui.screens.timer.CsatTopLeftMenuOverlay
+import com.example.ui.screens.timer.CsatTopRightTimetableToggle
+import com.example.ui.utils.ViscoelasticProfilePresets
+import com.example.ui.utils.rememberViscoelasticFloatAsState
+import com.example.ui.viewmodel.SoundViewModel
+import com.example.utils.isKoreanLocale
+import com.example.utils.tr
+
+@Composable
+fun TimerScreen(
+    onPlayAlarmSound: (String, Float) -> Unit,
+    viewModel: SoundViewModel? = null,
+    isStopwatchMode: Boolean = false,
+    isActiveTab: Boolean = true,
+    contentScaleProvider: () -> Float = { 1f },
+    bottomNavInsetDp: Dp = 0.dp,
+    sidebarInsetDp: Dp = 0.dp,
+    onFullscreenChanged: (Boolean) -> Unit = {},
+    onTimerThemePrefChanged: (com.example.ui.screens.timer.CsatThemePref) -> Unit = {},
+    onLeftOverlayActiveChanged: (Boolean) -> Unit = {},
+    onTimerRunningChanged: (Boolean) -> Unit = {},
+    onTimerModalOpenChanged: (Boolean) -> Unit = {},
+    onNavigateToReservationTab: () -> Unit = {},
+    onSwitchToBellMode: () -> Unit = {}
+) {
+    val context = LocalContext.current
+    val isKo = isKoreanLocale()
+    val view = LocalView.current
+    val density = LocalDensity.current
+
+    val timerVm: CsatTimerViewModel = viewModel()
+    val liveState by timerVm.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(isActiveTab, isStopwatchMode) {
+        if (isActiveTab) {
+            timerVm.setStopwatchMode(isStopwatchMode)
+        }
+    }
+
+    // 슬라이드 전환 중 퇴장 중인 이전 탭(타종 ↔ 스톱워치)이 새 탭의 모드로 돌변하지 않도록
+    // 활성 상태의 마지막 스냅샷을 유지하고, 진입 첫 프레임에도 목표 모드로 즉시 정렬
+    val frozenStateHolder = remember { mutableStateOf(liveState) }
+    if (isActiveTab) {
+        val alignedLive = if (liveState.isStopwatchMode == isStopwatchMode) {
+            liveState
+        } else {
+            liveState.copy(
+                isStopwatchMode = isStopwatchMode,
+                phase = CsatTimerPhase.IDLE,
+                isPaused = false,
+                isFinished = false,
+                clothLiftH = 0f,
+                kTicks = 0f,
+                kHands = 0f,
+                kLabels = 0f,
+                elapsedSec = 0.0,
+                currentClockSec = if (isStopwatchMode) 0.0 else liveState.activePreset.startSec.toDouble()
+            )
+        }
+        frozenStateHolder.value = alignedLive
+    }
+    val state = frozenStateHolder.value
+
+    // Sync custom sounds & developer mode from SoundViewModel so uploaded bell files work seamlessly
+    val customSounds = if (viewModel != null) {
+        viewModel.allCustomSounds.collectAsState(initial = emptyList()).value
+    } else emptyList()
+    val developerModeEnabled = if (viewModel != null) {
+        viewModel.developerModeEnabled.collectAsState().value
+    } else false
+
+    SideEffect {
+        if (isActiveTab) {
+            timerVm.syncCustomSounds(customSounds)
+        }
+    }
+    LaunchedEffect(isActiveTab, customSounds) {
+        if (isActiveTab) {
+            timerVm.syncCustomSounds(customSounds)
+        }
+    }
+
+    val systemIsDark = isSystemInDarkTheme()
+    val appThemeMode = if (viewModel != null) {
+        viewModel.themeMode.collectAsState().value
+    } else 0
+    val effectiveSystemDark = when (appThemeMode) {
+        1 -> false
+        2 -> true
+        else -> systemIsDark
+    }
+    val palette = CsatPalettes.resolve(state.themePref, effectiveSystemDark)
+    val animatedStageBg by animateColorAsState(
+        targetValue = palette.stageBg,
+        animationSpec = tween(420),
+        label = "timerStageBackdropBg"
+    )
+
+    LaunchedEffect(isActiveTab, state.themePref) {
+        if (isActiveTab) {
+            onTimerThemePrefChanged(state.themePref)
+        }
+    }
+
+    val isLeftOverlayActive = state.isMenuOpen || state.isPlaybackSettingsOpen || state.isBuilderOpen || state.isInfoModalOpen
+    LaunchedEffect(isActiveTab, isLeftOverlayActive) {
+        if (isActiveTab) {
+            onLeftOverlayActiveChanged(isLeftOverlayActive)
+        }
+    }
+
+    val isTimerActive = state.phase == CsatTimerPhase.RISE || state.phase == CsatTimerPhase.HOLD
+    SideEffect {
+        if (isActiveTab) {
+            onTimerRunningChanged(isTimerActive)
+        }
+    }
+    LaunchedEffect(isActiveTab, isTimerActive) {
+        if (isActiveTab) {
+            onTimerRunningChanged(isTimerActive)
+        }
+    }
+
+    val isModalBlockingTopBar = state.isBuilderOpen || state.isInfoModalOpen || state.isMenuOpen
+    LaunchedEffect(isActiveTab, isModalBlockingTopBar) {
+        if (isActiveTab) {
+            onTimerModalOpenChanged(isModalBlockingTopBar)
+        }
+    }
+
+    val shouldKeepWindowAwake = isActiveTab && (state.isFullscreen || state.keepScreenOn || isTimerActive)
+
+    // Keep screen on flag & sync WakeLock service while full-screen timer or study session is active
+    DisposableEffect(shouldKeepWindowAwake, view) {
+        val window = (view.context as? Activity)?.window
+        if (shouldKeepWindowAwake) {
+            window?.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else if (isActiveTab) {
+            window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        }
+        onDispose {
+            if (shouldKeepWindowAwake) {
+                window?.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+            }
+        }
+    }
+
+    // Immersive Fullscreen mode sync (system bars + parent MainLayout chrome)
+    LaunchedEffect(isActiveTab, state.isFullscreen, view) {
+        if (isActiveTab) {
+            onFullscreenChanged(state.isFullscreen)
+            val window = (view.context as? Activity)?.window
+            if (window != null) {
+                val controller = WindowCompat.getInsetsController(window, view)
+                controller.systemBarsBehavior =
+                    WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+                if (state.isFullscreen) {
+                    controller.hide(WindowInsetsCompat.Type.systemBars())
+                } else {
+                    controller.show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+    DisposableEffect(view) {
+        onDispose {
+            if (state.isFullscreen) {
+                val w = (view.context as? Activity)?.window
+                if (w != null) {
+                    WindowCompat.getInsetsController(w, view).show(WindowInsetsCompat.Type.systemBars())
+                }
+            }
+        }
+    }
+
+    // SAF Launcher: Pick English listening audio file (13:07)
+    val englishAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            val displayName = runCatching {
+                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) c.getString(0) else null
+                }
+            }.getOrNull() ?: uri.lastPathSegment ?: if (isKo) "듣기평가 음원" else "Listening Audio"
+            timerVm.setEnglishAudioFile(uri, displayName)
+        }
+    }
+
+    // SAF Launcher: Export Settings JSON
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val json = timerVm.buildExportJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+                timerVm.showToast(if (isKo) "설정 JSON 파일을 저장했습니다." else "Saved settings JSON file.")
+            }.onFailure {
+                timerVm.showToast(if (isKo) "설정 저장 중 오류가 발생했습니다." else "Failed to save settings.")
+            }
+        }
+    }
+
+    // SAF Launcher: Import Settings JSON
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
+                    it.readText()
+                }
+                if (text != null) {
+                    timerVm.importSettingsJson(text)
+                }
+            }.onFailure {
+                timerVm.showToast(if (isKo) "설정 파일을 읽지 못했습니다." else "Failed to read settings file.")
+            }
+        }
+    }
+
+    // SAF Launcher: Export Stopwatch Split Times (.txt)
+    val exportSplitsLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("text/plain")
+    ) { uri ->
+        if (uri != null) {
+            runCatching {
+                val exportText = timerVm.buildSplitTimesExportText()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(exportText.toByteArray(Charsets.UTF_8))
+                }
+                timerVm.showToast(if (isKo) "구간 기록을 텍스트 파일로 저장했습니다." else "Saved split times to text file.")
+            }.onFailure {
+                timerVm.showToast(if (isKo) "구간 기록 저장 중 오류가 발생했습니다." else "Failed to save split times.")
+            }
+        }
+    }
+
+    // Back handling hierarchy: Modal -> Menu -> Timetable -> PlaybackPopup -> Fullscreen
+    val hasOverlayOpen = isActiveTab && (state.isBuilderOpen || state.isInfoModalOpen || state.isMenuOpen ||
+        state.isTimetableOpen || state.isPlaybackSettingsOpen || state.isFullscreen)
+    BackHandler(enabled = hasOverlayOpen) {
+        when {
+            state.isBuilderOpen -> timerVm.closeBuilder()
+            state.isInfoModalOpen -> timerVm.closeInfoModal()
+            state.isMenuOpen -> timerVm.closeMenu()
+            state.isTimetableOpen -> timerVm.closeTimetablePanel()
+            state.isPlaybackSettingsOpen -> timerVm.closePlaybackSettings()
+            state.isFullscreen -> timerVm.setFullscreen(false)
+        }
+    }
+
+    // 타종·스톱워치 고유 배경(animatedStageBg)을 전체 화면에 채워 제스처 축소 시에도 외부 배경과 불일치 방지
+    BoxWithConstraints(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(animatedStageBg)
+            .testTag("csat_timer_screen")
+    ) {
+        val fullscreenInsetScale by rememberViscoelasticFloatAsState(
+            targetValue = if (state.isFullscreen) 0f else 1f,
+            profile = ViscoelasticProfilePresets.SIDEBAR_MORPH,
+            speedMultiplier = 0.55,
+            label = "timerFullscreenInsetScale"
+        )
+        val effectiveSidebarInset = sidebarInsetDp * fullscreenInsetScale
+        val stageMaxWidth = maxWidth
+        val collapsedReserve = if (sidebarInsetDp > 0.dp) sidebarInsetDp else 0.dp
+        val stableMetricsWidth = (stageMaxWidth - collapsedReserve).coerceAtLeast(320.dp)
+        val metrics = remember(stableMetricsWidth, maxHeight) {
+            CsatAdaptiveMetrics.from(stableMetricsWidth, maxHeight)
+        }
+        val leftColumnTopBtnStart = if (sidebarInsetDp > 0.dp) {
+            lerp(
+                metrics.sideEdgePadDp,
+                ((sidebarInsetDp - metrics.topCircleBtnDp) * 0.5f).coerceAtLeast(14.dp),
+                fullscreenInsetScale
+            )
+        } else {
+            metrics.sideEdgePadDp
+        }
+        val leftColumnBottomBtnStart = if (sidebarInsetDp > 0.dp) {
+            lerp(
+                metrics.sideEdgePadDp,
+                ((sidebarInsetDp - metrics.playbackBtnDp) * 0.5f).coerceAtLeast(14.dp),
+                fullscreenInsetScale
+            )
+        } else {
+            metrics.sideEdgePadDp
+        }
+        val mobileSheetHeight = metrics.mobileSheetHeightDp
+        val effectiveBottomInset = if (state.isFullscreen) 0.dp else bottomNavInsetDp
+        val isRunning = state.phase == CsatTimerPhase.RISE || state.phase == CsatTimerPhase.HOLD
+        // 상단 검색 바(모바일 68.dp · 태블릿 72.dp, 상단 여백 12.dp)와 좌·우 원형 버튼의 수평 중심선을 1:1 정렬 (12 + (68-40)/2 = 26.dp, 12 + (72-44)/2 = 26.dp)
+        val topControlPadDp = if (state.isFullscreen) metrics.topEdgePadDp else 26.dp
+
+        val timetableWidthPx = with(density) { metrics.timetableWideWidthDp.toPx() }
+        val bottomSafePx = with(density) { effectiveBottomInset.toPx() }
+        val leftInsetPx = with(density) { effectiveSidebarInset.toPx() }
+
+        val stageBlurRadius by animateDpAsState(
+            targetValue = when {
+                state.isInfoModalOpen -> 8.dp
+                state.isBuilderOpen -> 6.dp
+                else -> 0.dp
+            },
+            animationSpec = tween(240),
+            label = "stageModalBlur"
+        )
+
+        val stageCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        val pauseCancelCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
+        var pauseCancelLeftPx by remember { mutableStateOf<Float?>(null) }
+        var pauseCancelTopPx by remember { mutableStateOf<Float?>(null) }
+        var pauseCancelWidthPx by remember { mutableStateOf<Float?>(null) }
+        val syncPauseCancelBounds: () -> Unit = remember {
+            {
+                val sc = stageCoordsHolder[0]
+                val pc = pauseCancelCoordsHolder[0]
+                if (sc != null && pc != null && sc.isAttached && pc.isAttached && pc.size.width > 0) {
+                    val localPos = sc.localPositionOf(pc, Offset.Zero)
+                    pauseCancelLeftPx = localPos.x
+                    pauseCancelTopPx = localPos.y
+                    pauseCancelWidthPx = pc.size.width.toFloat()
+                }
+            }
+        }
+        LaunchedEffect(isRunning, state.isStopwatchMode) {
+            if (!isRunning || state.isStopwatchMode) {
+                pauseCancelCoordsHolder[0] = null
+                pauseCancelLeftPx = null
+                pauseCancelTopPx = null
+                pauseCancelWidthPx = null
+            }
+        }
+
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onGloballyPositioned {
+                    stageCoordsHolder[0] = it
+                    syncPauseCancelBounds()
+                }
+                .graphicsLayer {
+                    val s = contentScaleProvider()
+                    scaleX = s
+                    scaleY = s
+                    transformOrigin = TransformOrigin.Center
+                    clip = false
+                    compositingStrategy = CompositingStrategy.Auto
+                }
+                .then(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && stageBlurRadius > 0.dp) {
+                        Modifier.blur(stageBlurRadius)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            // 1. Center Clock Stage + Full-Screen Cloth Lift Membrane Background
+            CsatClockStage(
+                state = state,
+                palette = palette,
+                metrics = metrics,
+                timetablePanelWidthPx = timetableWidthPx,
+                bottomSafePx = bottomSafePx,
+                leftInsetPx = leftInsetPx,
+                pauseCancelLeftPx = pauseCancelLeftPx,
+                pauseCancelTopPx = pauseCancelTopPx,
+                pauseCancelWidthPx = pauseCancelWidthPx,
+                onHandDragStart = timerVm::onHandDragStart,
+                onHandDragDeltaSec = timerVm::onHandDragDeltaSeconds,
+                onHandDragEnd = timerVm::onHandDragEnd,
+                onStageTapWhileRunning = {
+                    if (state.isMenuOpen) timerVm.closeMenu()
+                    if (state.isPlaybackSettingsOpen) timerVm.closePlaybackSettings()
+                    if (isRunning) {
+                        timerVm.revealRunAuxBriefly()
+                    }
+                }
+            )
+
+            // 2. Bottom Dock (smoothly shifts left on tablet/foldable or lifts above mobile sheet)
+            val dockBottomPadding by animateDpAsState(
+                targetValue = when {
+                    state.isTimetableOpen && !metrics.useRightTimetablePanel -> effectiveBottomInset + mobileSheetHeight + 22.dp
+                    metrics.isWide -> effectiveBottomInset + 24.dp
+                    else -> effectiveBottomInset + 20.dp
+                },
+                animationSpec = tween(380),
+                label = "dockBottomShift"
+            )
+            val isRightTimetableOpen = state.isTimetableOpen && metrics.useRightTimetablePanel
+            val timetablePanelFactor by animateFloatAsState(
+                targetValue = if (isRightTimetableOpen) 1f else 0f,
+                animationSpec = tween(380),
+                label = "dockTimetableFactor"
+            )
+            val dockStartPadding = lerp(0.dp, effectiveSidebarInset, timetablePanelFactor)
+            val dockEndPadding = (metrics.timetableWideWidthDp + metrics.sideEdgePadDp * 2) * timetablePanelFactor
+
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(start = dockStartPadding, end = dockEndPadding, bottom = dockBottomPadding)
+            ) {
+                CsatBottomDock(
+                    state = state,
+                    palette = palette,
+                    metrics = metrics,
+                    onStart = { timerVm.startTimer() },
+                    onTogglePauseResume = timerVm::togglePauseResume,
+                    onCancel = timerVm::cancelTimer,
+                    onRecordSplit = timerVm::recordStopwatchSplit,
+                    onPrevBell = { timerVm.jumpToStepDelta(-1) },
+                    onReplayBell = timerVm::replayLastBell,
+                    onNextBell = { timerVm.jumpToStepDelta(1) },
+                    onClearSchedule = { timerVm.toggleScheduledStart(false) },
+                    onResetTempStart = timerVm::resetTemporaryStartPoint,
+                    onPauseCancelRowPositioned = {
+                        pauseCancelCoordsHolder[0] = it
+                        syncPauseCancelBounds()
+                    }
+                )
+            }
+
+            // 3. Bottom-Left Playback Settings Floating Button & Popup
+            // 스마트폰에서 실행 중일 때(PAUSE/CANCEL 표시) 또는 좁은 커버 화면에서는 하단 독과 겹치지 않도록 상향 이동
+            val showBottomLeftBtn = !(state.isTimetableOpen && !metrics.useRightTimetablePanel)
+            val playbackBottomPad by animateDpAsState(
+                targetValue = when {
+                    sidebarInsetDp > 0.dp ->
+                        effectiveBottomInset + 24.dp
+                    !metrics.isWide && isRunning && metrics.formFactor == CsatFormFactor.NARROW_PHONE ->
+                        effectiveBottomInset + 84.dp
+                    !metrics.isWide && isRunning ->
+                        effectiveBottomInset + 76.dp
+                    !metrics.isWide && metrics.formFactor == CsatFormFactor.NARROW_PHONE ->
+                        effectiveBottomInset + 72.dp
+                    metrics.isWide ->
+                        effectiveBottomInset + 24.dp
+                    else ->
+                        effectiveBottomInset + 20.dp
+                },
+                animationSpec = tween(260),
+                label = "playbackBtnLift"
+            )
+            if (showBottomLeftBtn) {
+                CsatBottomLeftPlaybackButton(
+                    state = state,
+                    palette = palette,
+                    metrics = metrics,
+                    onToggleOpen = timerVm::togglePlaybackSettings,
+                    onClose = timerVm::closePlaybackSettings,
+                    onToggleExamHallEnabled = timerVm::setExamHallEnabled,
+                    onClickExamHallPlayAction = timerVm::onExamHallPrimaryButtonClick,
+                    onSelectSeat = timerVm::selectExamHallSeat,
+                    onNoiseVolumeChange = timerVm::setExamHallVolume,
+                    onStudentCountChange = timerVm::setExamHallStudentCount,
+                    onSkillMeanChange = timerVm::setExamHallSkillMean,
+                    onSkillStdChange = timerVm::setExamHallSkillStd,
+                    onStandaloneSpeedChange = timerVm::setExamHallStandaloneSpeed,
+                    onToggleAmbientAir = timerVm::setExamHallAmbientAir,
+                    onReseedSchedule = timerVm::reseedExamHallSchedule,
+                    onTestSound = timerVm::testExamHallSound,
+                    modifier = Modifier
+                        .align(Alignment.BottomStart)
+                        .navigationBarsPadding()
+                        .padding(start = leftColumnBottomBtnStart, bottom = playbackBottomPad)
+                )
+            }
+
+            // 4. Adaptive Collapsible Timetable Panel (Right Slide-In on Tablet/Foldable or Mobile Bottom Sheet)
+            CsatAdaptiveTimetablePanel(
+                state = state,
+                palette = palette,
+                metrics = metrics,
+                mobileHeightDp = mobileSheetHeight,
+                bottomInsetDp = effectiveBottomInset,
+                onClose = timerVm::closeTimetablePanel,
+                onSelectMode = timerVm::setTimetableMode,
+                onToggleOptionsCollapsed = timerVm::toggleTimetableOptionsCollapsed,
+                onOpenBuilder = { timerVm.openBuilder(initialStep = 2) },
+                onStartFromNodeId = { nodeId ->
+                    if (isStopwatchMode) {
+                        onSwitchToBellMode()
+                        timerVm.setStopwatchMode(false)
+                    }
+                    timerVm.startFromTimetableNodeId(nodeId)
+                },
+                onStartFromRowIndex = { rowIdx ->
+                    if (isStopwatchMode) {
+                        onSwitchToBellMode()
+                        timerVm.setStopwatchMode(false)
+                    }
+                    timerVm.startFromSequenceRowIndex(rowIdx)
+                },
+                onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
+                onExportSplits = {
+                    if (state.stopwatchSplits.isEmpty()) {
+                        timerVm.showToast(if (isKo) "내보낼 구간 기록이 없습니다." else "No split records to export.")
+                    } else {
+                        exportSplitsLauncher.launch(timerVm.buildSplitTimesExportFileName())
+                    }
+                }
+            )
+
+            // 5. Top-Right Timetable Toggle Button
+            CsatTopRightTimetableToggle(
+                isOpen = state.isTimetableOpen,
+                palette = palette,
+                metrics = metrics,
+                onToggle = timerVm::toggleTimetablePanel,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(top = topControlPadDp, end = metrics.sideEdgePadDp)
+            )
+
+            // 6. Top-Left Hamburger + Fullscreen + List-Detail Pill Menu Overlay
+            CsatTopLeftMenuOverlay(
+                state = state,
+                palette = palette,
+                metrics = metrics,
+                onToggleMenu = timerVm::toggleMenu,
+                onToggleFullscreen = timerVm::toggleFullscreen,
+                onSelectCategory = timerVm::selectMenuCategory,
+                onOpenBuilder = { timerVm.openBuilder(initialStep = 1) },
+                onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
+                onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
+                onBellVolumeChange = timerVm::setBellVolume,
+                onEnglishVolumeChange = timerVm::setEnglishVolume,
+                onScheduleTimeChange = timerVm::setScheduledStartHm,
+                onToggleScheduleActive = timerVm::toggleScheduledStart,
+                onToggleBookmarkDrawer = timerVm::toggleBookmarkDrawerExpanded,
+                onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
+                onCreateFolder = timerVm::createBookmarkFolder,
+                onDeleteFolder = timerVm::deleteBookmarkFolder,
+                onSaveCurrentBookmark = { name -> timerVm.saveCurrentAsBookmark(name) },
+                onApplyBookmark = { bm -> timerVm.applyBookmark(bm, toDraftOnly = false) },
+                onRenameBookmark = timerVm::renameBookmark,
+                onOverwriteBookmark = timerVm::overwriteBookmarkWithCurrent,
+                onDuplicateBookmark = timerVm::duplicateBookmark,
+                onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
+                onUndoDeleteBookmark = timerVm::restoreDeletedBookmark,
+                onSelectTheme = timerVm::setThemePref,
+                onToggleKeepScreenOn = timerVm::setKeepScreenOn,
+                onToggleMainBlur = timerVm::setMainBellBlurAnim,
+                onTogglePrepBlur = timerVm::setPrepBellBlurAnim,
+                onOpenInfoModal = timerVm::openInfoModal,
+                onExportJson = { exportJsonLauncher.launch("csat_timer_settings.json") },
+                onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                onOpenReservationTab = {
+                    timerVm.closeMenu()
+                    onNavigateToReservationTab()
+                },
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .statusBarsPadding()
+                    .padding(top = topControlPadDp, start = leftColumnTopBtnStart)
+            )
+        }
+
+        // 7. 3-Step Custom Sequence Builder Modal
+        CsatBuilderModal(
+            state = state,
+            palette = palette,
+            metrics = metrics,
+            previewState = state.previewState,
+            onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
+            onClose = timerVm::closeBuilder,
+            onSetStep = timerVm::setBuilderStep,
+            onMutateDraft = timerVm::mutateBuilderDraft,
+            onUndo = timerVm::undoBuilderDraft,
+            onRedo = timerVm::redoBuilderDraft,
+            onApplyBookmarkToDraft = { bm -> timerVm.applyBookmark(bm, toDraftOnly = true) },
+            onSaveDraftAsBookmark = { name -> timerVm.saveCurrentAsBookmark(name, useBuilderDraft = true) },
+            onCreateFolder = timerVm::createBookmarkFolder,
+            onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
+            onRequestSave = timerVm::requestSaveBuilderDraft,
+            onDismissRunningConfirm = timerVm::dismissRunningSaveConfirm,
+            onConfirmRunningSave = timerVm::confirmRunningSaveAndRestart,
+            onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
+            onMoveBookmarkToFolder = timerVm::moveBookmarkToFolder,
+            onRenameFolder = timerVm::renameBookmarkFolder,
+            onDeleteFolder = timerVm::deleteBookmarkFolder,
+            onSaveDraftBookmarkToFolder = { name, folderId ->
+                timerVm.saveCurrentAsBookmark(name = name, folderId = folderId, useBuilderDraft = true)
+            }
+        )
+
+        // 8. Full Timetable · 37 Bells · Version Info Modal
+        CsatInfoModal(
+            isOpen = state.isInfoModalOpen,
+            previewState = state.previewState,
+            developerModeEnabled = developerModeEnabled,
+            audioController = timerVm.audioController,
+            palette = palette,
+            metrics = metrics,
+            onJumpToNodeId = { nodeId ->
+                if (isStopwatchMode) {
+                    onSwitchToBellMode()
+                    timerVm.setStopwatchMode(false)
+                }
+                timerVm.startFromTimetableNodeId(nodeId)
+            },
+            onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
+            onClose = timerVm::closeInfoModal,
+            activeNodeId = state.activePreset.steps.getOrNull(state.currentStepIndex)?.nodeId,
+            englishAudioName = state.englishAudioName
+        )
+
+        // 9. Floating Toast Overlay
+        CsatToastOverlay(
+            message = state.toastMessage,
+            palette = palette,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = topControlPadDp + metrics.topCircleBtnDp + 12.dp)
+        )
+    }
+}

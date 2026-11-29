@@ -1,0 +1,68 @@
+# Baseline Profile (Human-Readable ART Profile Rules)
+# Critical User Journeys (synchronized with BaselineProfileGenerator):
+# 1. App cold startup & generational SoundTabReadyState initialization
+# 2. Sound Schedules tab entry & Paging 3 + SnapshotPrepare
+# 3. Group cards horizontal scroll & filter switch
+# 4. Alarm cards first vertical scroll & continuous scroll (ClothLift LayerPool + Shared AnimationCoordinator)
+# 5. Card long-press & viscoelastic drag
+
+# 1. App Startup & Core Infrastructure
+HSPLcom/example/MainApplication;->**(**)**
+HSPLcom/example/MainActivity;->**(**)**
+HSPLcom/example/MainActivity$**;->**(**)**
+HSPLcom/example/ui/MainLayoutKt;->**(**)**
+HSPLcom/example/ui/MainLayoutKt$**;->**(**)**
+HSPLcom/example/ui/viewmodel/SoundViewModel;->**(**)**
+HSPLcom/example/ui/viewmodel/SoundViewModel$**;->**(**)**
+HSPLcom/example/ui/viewmodel/SoundTabReadyState;->**(**)**
+HSPLcom/example/ui/viewmodel/ScheduleListSnapshot;->**(**)**
+HSPLcom/example/data/local/AppDatabase;->**(**)**
+HSPLcom/example/data/local/AppDatabase$**;->**(**)**
+HSPLcom/example/data/local/SoundDao_Impl;->**(**)**
+HSPLcom/example/data/local/SoundDao_Impl$**;->**(**)**
+HSPLcom/example/data/local/GroupScheduleAggregate;->**(**)**
+HSPLcom/example/data/repository/SoundRepository;->**(**)**
+HSPLcom/example/data/model/SoundSchedule;->**(**)**
+HSPLcom/example/data/model/SoundGroup;->**(**)**
+HSPLcom/example/ui/graphics/VulkanRenderEngine;->**(**)**
+HSPLcom/example/ui/graphics/VulkanFramePacingController;->**(**)**
+HSPLcom/example/alarm/PlaybackLogger;->**(**)**
+HSPLcom/example/alarm/AppStateManager;->**(**)**
+
+# 2. Sound Schedules Tab Entry, Readiness & Telemetry
+HSPLcom/example/ui/screens/SoundSchedulesScreenKt;->**(**)**
+HSPLcom/example/ui/screens/SoundSchedulesScreenKt$**;->**(**)**
+HSPLcom/example/ui/components/PreparedGroupBuckets;->**(**)**
+HSPLcom/example/ui/components/GroupCardSummary;->**(**)**
+HSPLcom/example/ui/utils/CardCoordinateRegistry;->**(**)**
+HSPLcom/example/ui/utils/CardListRenderProfile;->**(**)**
+HSPLcom/example/ui/utils/TabletRenderProfileResolver;->**(**)**
+HSPLcom/example/ui/utils/ScrollPerfTrace;->**(**)**
+HSPLcom/example/ui/utils/PerfettoTraceCategories;->**(**)**
+
+# 3. Group & Alarm Cards + ClothLift GPU Layer Pool / Shared Animation Coordinator
+HSPLcom/example/ui/components/GroupCardKt;->**(**)**
+HSPLcom/example/ui/components/GroupCardKt$**;->**(**)**
+HSPLcom/example/ui/components/ScheduleCardKt;->**(**)**
+HSPLcom/example/ui/components/ScheduleCardKt$**;->**(**)**
+HSPLcom/example/ui/components/ClothLiftEngineKt;->**(**)**
+HSPLcom/example/ui/components/ClothLiftEngineKt$**;->**(**)**
+HSPLcom/example/ui/components/ClothLiftElementNode;->**(**)**
+HSPLcom/example/ui/components/ClothLiftElementNode$**;->**(**)**
+HSPLcom/example/ui/components/ClothLiftElementModifier;->**(**)**
+HSPLcom/example/ui/components/ClothLiftElementAgslHolder;->**(**)**
+HSPLcom/example/ui/components/ClothLiftAnimationCoordinator;->**(**)**
+HSPLcom/example/ui/components/ClothLiftLayerPool;->**(**)**
+HSPLcom/example/ui/components/ClothLiftLayerPool$**;->**(**)**
+HSPLcom/example/ui/components/ClothBakeKey;->**(**)**
+HSPLcom/example/ui/components/ClothBakeSpec;->**(**)**
+HSPLcom/example/ui/components/ClothPrewarmSpec;->**(**)**
+HSPLcom/example/ui/components/AmbientBackgroundKt;->**(**)**
+HSPLcom/example/ui/components/AmbientBackgroundKt$**;->**(**)**
+
+# 4. Card Long-Press & Viscoelastic Physics Drag
+HSPLcom/example/ui/utils/ViscoelasticCardPhysicsEngineKt;->**(**)**
+HSPLcom/example/ui/utils/ViscoelasticCardPhysicsManager;->**(**)**
+HSPLcom/example/ui/utils/ViscoelasticCardBody;->**(**)**
+HSPLcom/example/ui/utils/ViscoelasticCardMeshNode;->**(**)**
+HSPLcom/example/ui/utils/ViscoelasticChannelNode;->**(**)**

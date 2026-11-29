@@ -1,0 +1,1466 @@
+package com.example.ui.components
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.*
+import androidx.compose.animation.core.*
+import android.app.Activity
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.filled.Warning
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.LibraryMusic
+import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.unit.IntOffset
+import kotlin.math.roundToInt
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.SecureFlagPolicy
+import com.example.data.model.CustomSound
+import com.example.data.model.SoundGroup
+import com.example.data.model.SoundSchedule
+import com.example.utils.isKoreanLocale
+import com.example.utils.tr
+import java.util.Calendar
+
+enum class SearchCategory(val label: String, val enLabel: String) {
+    ALARM("예약", "Schedules"),
+    GROUP("그룹", "Groups"),
+    SOUND("사운드", "Sounds"),
+    SETTING("설정", "Settings");
+
+    fun localizedLabel(isKo: Boolean): String = if (isKo) label else enLabel
+}
+
+enum class SearchFilterType(val label: String, val enLabel: String, val category: SearchCategory) {
+    NAME("예약명", "Title", SearchCategory.ALARM),
+    MEMO("메모", "Memo", SearchCategory.ALARM),
+    CARD_OPTION("카드 옵션", "Card Option", SearchCategory.ALARM),
+    TIME("시간대", "Time", SearchCategory.ALARM),
+    DAYS("반복 요일", "Days", SearchCategory.ALARM),
+    DEVICE("출력 기기", "Output Device", SearchCategory.ALARM),
+    AUDIO("사운드명", "Audio Name", SearchCategory.ALARM),
+    GROUP_NAME("그룹명", "Group Name", SearchCategory.GROUP),
+    GROUP_CARD_OPTION("카드 옵션", "Card Option", SearchCategory.GROUP),
+    SOUND_FILE_NAME("파일명", "File Name", SearchCategory.SOUND),
+    SOUND_EXT("확장자", "Extension", SearchCategory.SOUND),
+    SETTING_NAME("설정 항목", "Setting", SearchCategory.SETTING),
+    SETTING_DESIGN("디자인 설정", "Design", SearchCategory.SETTING),
+    SETTING_AUDIO("오디오 설정", "Audio", SearchCategory.SETTING),
+    SETTING_DATA("데이터 관리", "Data", SearchCategory.SETTING),
+    SETTING_SEARCH("검색 설정", "Search", SearchCategory.SETTING),
+    SETTING_PERMISSION("권한 설정", "Permissions", SearchCategory.SETTING);
+
+    fun localizedLabel(isKo: Boolean): String = if (isKo) label else enLabel
+}
+
+data class SettingSearchResult(
+    val title: String,
+    val description: String,
+    val category: String, // e.g. "디자인", "오디오", "보안"
+    val tabIndex: Int,
+    val action: String, // e.g. "NAVIGATE", "OPEN_BACKUP"
+    val scrollIndex: Int = -1
+)
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun SearchOverlay(
+    isSearchActive: Boolean,
+    onClose: () -> Unit,
+    viewModel: com.example.ui.viewmodel.SoundViewModel,
+    
+    
+    selectedTab: Int = 0,
+    globalSearchEnabled: Boolean = false,
+    onClickSchedule: (SoundSchedule) -> Unit,
+    onClickGroup: (SoundGroup) -> Unit,
+    onClickCustomSound: (CustomSound) -> Unit = {},
+    onSelectSetting: (SettingSearchResult) -> Unit = {},
+    onDeveloperModeToggle: (Boolean) -> Unit = {},
+    onActivationFailure: (String?) -> Unit = {},
+    pillWidth: Dp? = null,
+    wideStartOffset: Dp? = null,
+    isWideScreen: Boolean = false,
+    forceDarkTheme: Boolean? = null,
+    isBarWidthAnimating: Boolean = false,
+    isPreviewPulling: Boolean = false,
+    pullOffsetPx: Float = 0f,
+    pullThresholdPx: Float = 0f,
+    showBackdrop: Boolean = true
+) {
+    val context = LocalContext.current
+    
+    val schedules by if (isSearchActive) viewModel.allSchedules.collectAsState() else remember { mutableStateOf(emptyList()) }
+    val groups by if (isSearchActive) viewModel.allGroups.collectAsState() else remember { mutableStateOf(emptyList()) }
+    val customSounds by if (isSearchActive) viewModel.allCustomSounds.collectAsState() else remember { mutableStateOf(emptyList()) }
+
+    val sharedPrefs = remember { context.getSharedPreferences("search_prefs", Context.MODE_PRIVATE) }
+    var searchHistory by remember { 
+        mutableStateOf(
+            sharedPrefs.getStringSet("history", emptySet())?.toList() ?: emptyList()
+        )
+    }
+    var selectedFilters by remember { mutableStateOf(SearchFilterType.values().toSet()) }
+
+    val isKo = isKoreanLocale()
+    val allSettings = remember(isKo) {
+        if (isKo) {
+            listOf(
+                SettingSearchResult("테마 (화면 테마 모드)", "라이트/다크 모드 및 시스템 설정 따름", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("동적 색상 (Dynamic Color)", "배경화면 컬러 팔레트를 UI에 실시간 적용", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("앰비언트 효과 활성화 (테마)", "테마 하위에서 파스텔 애니메이션 배경을 활성화합니다", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("앰비언트 효과 강도 (테마)", "테마 하위에서 배경 색상의 진하기를 조절합니다", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("앰비언트 색상 지정 (테마)", "테마 하위에서 커스텀 파스텔 팔레트를 적용합니다", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("앰비언트 단독 모드 진입", "네비게이션 바 등 모든 요소를 숨기고 앰비언트만 표시합니다", "디자인", 5, "OPEN_AMBIENT", 1),
+                SettingSearchResult("전체 검색 (편의 기능)", "예약, 그룹, 사운드 통합 검색 여부 설정", "검색", 5, "NAVIGATE", 3),
+                SettingSearchResult("미디어 오디오 스트림 (재생 설정)", "USAGE_MEDIA 스트림 사용 안내 및 정보", "오디오", 5, "NAVIGATE", 4),
+                SettingSearchResult("기본 예약 미디어 음량 (재생 설정)", "새 예약 생성 시 적용될 기본 볼륨 설정", "오디오", 5, "NAVIGATE", 4),
+                SettingSearchResult("진동 (통합 진동 및 햅틱)", "예약 동시 진동 및 내비게이션·터치 햅틱 세부 선택", "오디오", 5, "NAVIGATE", 8),
+                SettingSearchResult("내비게이션 및 터치 햅틱 피드백", "타종·그룹·설정 탭 전환 및 스위치 미세 진동 설정", "오디오", 5, "NAVIGATE", 8),
+                SettingSearchResult("최근 사용 설정 기억 (편의 기능)", "새 예약 추가 시 이전 설정 자동 로드", "검색", 5, "NAVIGATE", 5),
+                SettingSearchResult("정확한 시각 예약 권한 (권한)", "정확한 시각 재생을 위한 시스템 권한 관리", "권한", 5, "NAVIGATE", 6),
+                SettingSearchResult("앱 알림 허용 상태 (권한)", "시스템 알림 설정 및 상태바 안내 관리", "권한", 5, "NAVIGATE", 6),
+                SettingSearchResult("Android 16 실시간 정보 (권한)", "Live Update 및 알림 세부 설정", "권한", 5, "NAVIGATE", 6),
+                SettingSearchResult("사운드 목록 (데이터 관리)", "내 기기의 .mp3, .wav 파일 및 기본 프리셋 음원 관리", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("데이터 관리 (백업 및 복구)", "사운드 목록 관리 및 백업 폴더·내보내기·복원", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("백업 폴더 지정", "데이터 백업 파일이 저장될 위치 선택", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("데이터 백업", "현재 예약 및 그룹 데이터를 안전하게 저장", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("데이터 복구", "이전에 백업한 데이터를 불러오기", "데이터", 5, "NAVIGATE", 7)
+            )
+        } else {
+            listOf(
+                SettingSearchResult("Theme (Display Mode)", "Light/Dark mode and system default", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("Dynamic Color", "Apply wallpaper color palette in real time", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("Ambient Effect (Theme)", "Enable animated pastel ambient backdrop", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("Ambient Intensity (Theme)", "Adjust ambient backdrop saturation", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("Ambient Custom Colors (Theme)", "Apply custom pastel color palette", "디자인", 5, "NAVIGATE", 1),
+                SettingSearchResult("Ambient Only Mode", "Hide navigation chrome and show ambient backdrop only", "디자인", 5, "OPEN_AMBIENT", 1),
+                SettingSearchResult("Global Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", 3),
+                SettingSearchResult("Media Audio Stream (Playback)", "USAGE_MEDIA audio stream info", "오디오", 5, "NAVIGATE", 4),
+                SettingSearchResult("Default Media Volume (Playback)", "Default volume applied to new schedules", "오디오", 5, "NAVIGATE", 4),
+                SettingSearchResult("Vibration & Haptics", "Configure schedule vibration and touch haptics", "오디오", 5, "NAVIGATE", 8),
+                SettingSearchResult("Navigation & Touch Haptics", "Fine haptic feedback for tab switches and toggles", "오디오", 5, "NAVIGATE", 8),
+                SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", 5),
+                SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", 6),
+                SettingSearchResult("Notification Permission", "Manage app notifications and status bar alerts", "권한", 5, "NAVIGATE", 6),
+                SettingSearchResult("Android 16 Live Updates", "Live Update and notification channel settings", "권한", 5, "NAVIGATE", 6),
+                SettingSearchResult("Sound Library (Data)", "Manage device .mp3/.wav files and presets", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("Data Management (Backup & Restore)", "Manage sound library, backup folder, export & restore", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("Backup Folder", "Choose where backup files are saved", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("Export Backup", "Safely export current schedules and groups", "데이터", 5, "NAVIGATE", 7),
+                SettingSearchResult("Restore Backup", "Import previously backed-up data", "데이터", 5, "NAVIGATE", 7)
+            )
+        }
+    }
+    
+    fun saveHistory(query: String) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) return
+        val newHistory = (listOf(trimmed) + searchHistory.filter { it != trimmed }).take(5)
+        searchHistory = newHistory
+        sharedPrefs.edit().putStringSet("history", newHistory.toSet()).apply()
+    }
+
+    fun removeHistoryItem(item: String) {
+        val newHistory = searchHistory.filter { it != item }
+        searchHistory = newHistory
+        sharedPrefs.edit().putStringSet("history", newHistory.toSet()).apply()
+    }
+
+    var searchQuery by remember { mutableStateOf("") }
+    var showDeveloperActivationDialog by remember { mutableStateOf(false) }
+    val focusRequester = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
+    
+    val density = LocalDensity.current
+    val effectivePullThresholdPx = if (pullThresholdPx > 1f) {
+        pullThresholdPx
+    } else {
+        with(density) { 144.dp.toPx() }
+    }
+    val targetProgress = when {
+        isSearchActive -> 1f
+        isPreviewPulling -> (pullOffsetPx / effectivePullThresholdPx).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val progress by com.example.ui.utils.rememberViscoelasticFloatAsState(
+        targetValue = targetProgress,
+        profile = com.example.ui.utils.ViscoelasticProfilePresets.SNAPPY_UI_TRANSITION,
+        impulseVelocity = 0f,
+        label = "progress"
+    )
+    val clampedProgress = progress.coerceIn(0f, 1f)
+
+    if (clampedProgress <= 0.005f && !isSearchActive && !isPreviewPulling) return
+
+    // 🔙 뒤로가기 누를 때 검색어 초기화 또는 검색창 닫기 (검색 활성 상태일 때만 동작하여 편집 모드/드로어 뒤로가기 방해 방지)
+    BackHandler(enabled = isSearchActive || isPreviewPulling) {
+        if (searchQuery.isNotEmpty()) {
+            searchQuery = ""
+        } else {
+            focusManager.clearFocus()
+            onClose()
+        }
+    }
+
+    LaunchedEffect(isSearchActive) {
+        if (isSearchActive) {
+            focusRequester.requestFocus()
+        }
+    }
+
+    LaunchedEffect(searchQuery) {
+        val trimmed = searchQuery.trim()
+        if (trimmed == "1985020520080202") {
+            onDeveloperModeToggle(true)
+            Toast.makeText(
+                context,
+                if (isKo) "개발자 모드가 즉시 활성화되었습니다." else "Developer mode activated immediately.",
+                Toast.LENGTH_SHORT
+            ).show()
+            searchQuery = ""
+            focusManager.clearFocus()
+            onClose()
+        }
+    }
+
+    val isDarkCloth = forceDarkTheme ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
+    val barHeight = if (isWideScreen) 72.dp else 68.dp
+    val barRadius = if (isWideScreen) 36.dp else 34.dp
+    val barShape = RoundedCornerShape(barRadius)
+    val isNarrowSearchBar = pillWidth != null && pillWidth < 300.dp
+
+    // Outer backdrop dimming area
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .then(
+                if (showBackdrop) {
+                    Modifier
+                        .background(Color.Black.copy(alpha = (if (isDarkCloth) 0.65f else 0.45f) * clampedProgress))
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null
+                        ) {
+                            onClose()
+                        }
+                } else Modifier
+            ),
+        contentAlignment = when {
+            isWideScreen && wideStartOffset != null -> Alignment.TopStart
+            isWideScreen -> Alignment.TopEnd
+            else -> Alignment.TopCenter
+        }
+    ) {
+        val containerPositionModifier = when {
+            isWideScreen && wideStartOffset != null && pillWidth != null -> {
+                Modifier
+                    .statusBarsPadding()
+                    .padding(start = wideStartOffset, top = 12.dp, bottom = 12.dp)
+                    .width(pillWidth)
+            }
+            pillWidth != null -> {
+                Modifier
+                    .statusBarsPadding()
+                    .padding(vertical = 12.dp)
+                    .width(pillWidth)
+            }
+            else -> {
+                Modifier
+                    .statusBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 12.dp)
+                    .widthIn(max = 380.dp)
+                    .fillMaxWidth()
+            }
+        }
+
+        Column(
+            modifier = Modifier
+                .then(containerPositionModifier)
+                .clickable(
+                    interactionSource = remember { MutableInteractionSource() },
+                    indication = null
+                ) {
+                    // Prevent dismiss when clicking inside search container
+                }
+        ) {
+            if (isSearchActive) {
+                val barSurfaceBg = if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
+                val innerBoxBg = if (isDarkCloth) Color(0x16FFFFFF) else Color(0x0D000000)
+                val innerBoxBorder = if (isDarkCloth) Color(0x22FFFFFF) else Color(0x14000000)
+                val primaryContentColor = if (forceDarkTheme != null) {
+                    if (isDarkCloth) Color(0xFFF2F0EC) else Color(0xFF1A1A1A)
+                } else {
+                    MaterialTheme.colorScheme.onSurface
+                }
+                val secondaryContentColor = if (forceDarkTheme != null) {
+                    if (isDarkCloth) Color(0xB8E6E2DC) else Color(0xA6333333)
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                // Highlighted Search Bar (상단 검색 바와 동일한 크기·테마·표면 연동)
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(barHeight)
+                        .clothLiftElement(
+                            id = if (isWideScreen) "search_overlay_input_bar_wide" else "search_overlay_input_bar_mobile",
+                            shape = ClothLiftShape.RoundedRect(barRadius),
+                            lift = 1.14f,
+                            isExpandedDrag = false,
+                            darkThemeOverride = forceDarkTheme,
+                            clipOutInterior = true,
+                            isSizeAnimating = isBarWidthAnimating
+                        )
+                        .clip(barShape)
+                        .background(barSurfaceBg)
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = if (isNarrowSearchBar) 8.dp else 14.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isNarrowSearchBar) 40.dp else 44.dp)
+                                .clip(androidx.compose.foundation.shape.CircleShape)
+                                .background(innerBoxBg)
+                                .border(1.dp, innerBoxBorder, androidx.compose.foundation.shape.CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Search,
+                                contentDescription = tr("검색", "Search"),
+                                tint = primaryContentColor,
+                                modifier = Modifier.size(if (isNarrowSearchBar) 20.dp else 22.dp)
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(if (isNarrowSearchBar) 8.dp else 12.dp))
+                        val inputCd = tr("검색어 입력창", "Search input")
+                        BasicTextField(
+                            value = searchQuery,
+                            onValueChange = {
+                                searchQuery = if (it.length <= 200) it else it.take(200)
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .focusRequester(focusRequester)
+                                .testTag("search_overlay_input")
+                                .semantics { contentDescription = inputCd },
+                            textStyle = TextStyle(
+                                color = primaryContentColor,
+                                fontSize = if (isNarrowSearchBar) 16.sp else 18.sp,
+                                fontWeight = FontWeight.Medium
+                            ),
+                            singleLine = true,
+                            cursorBrush = SolidColor(primaryContentColor),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+                            keyboardActions = KeyboardActions(
+                                onSearch = {
+                                    if (searchQuery.isNotBlank()) {
+                                        saveHistory(searchQuery)
+                                        focusManager.clearFocus()
+                                    }
+                                }
+                            ),
+                            decorationBox = { innerTextField ->
+                                if (searchQuery.isEmpty()) {
+                                    Text(
+                                        text = if (isNarrowSearchBar) {
+                                            tr("검색", "Search")
+                                        } else {
+                                            tr("예약, 그룹, 사운드, 설정 검색", "Search schedules, groups, sounds, settings")
+                                        },
+                                        color = secondaryContentColor.copy(alpha = 0.72f),
+                                        fontSize = if (isNarrowSearchBar) 14.sp else 16.sp,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                innerTextField()
+                            }
+                        )
+                        if (searchQuery.isNotEmpty()) {
+                            IconButton(onClick = { searchQuery = "" }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = tr("지우기", "Clear"),
+                                    tint = secondaryContentColor
+                                )
+                            }
+                        } else {
+                            IconButton(onClick = { onClose() }) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = tr("닫기", "Close"),
+                                    tint = secondaryContentColor
+                                )
+                            }
+                        }
+                    }
+                }
+            } else {
+                // 제스처 프리뷰 당김 중에는 상단 "Search" 바가 그대로 보이도록 동일한 높이 공간 확보
+                Spacer(modifier = Modifier.height(barHeight))
+            }
+
+            // Custom Animated Dropdown Container for Filter Chips and Search History/Results
+            // 검색 바 클릭 시(isSearchActive == true) 또는 제스처 당김 시 즉시 표시
+            if (isSearchActive || clampedProgress > 0.005f) {
+                val effectiveAlpha = if (isSearchActive) clampedProgress.coerceAtLeast(0.15f) else clampedProgress
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .graphicsLayer {
+                            alpha = effectiveAlpha
+                            translationY = (1f - clampedProgress) * -80f // Slides down smoothly
+                        }
+                ) {
+                    // 🎯 Categorized Category Filter Chips
+    val visibleCategories = remember(globalSearchEnabled, selectedTab) {
+        if (globalSearchEnabled) {
+            SearchCategory.values().toList()
+        } else {
+            when (selectedTab) {
+                0, 3 -> listOf(SearchCategory.ALARM, SearchCategory.GROUP)
+                4 -> listOf(SearchCategory.SOUND)
+                5 -> listOf(SearchCategory.SETTING)
+                else -> listOf(SearchCategory.ALARM, SearchCategory.GROUP)
+            }
+        }
+    }
+
+    // Initialize/Update filters based on visible categories when globalSearchEnabled or selectedTab changes
+    LaunchedEffect(visibleCategories) {
+        selectedFilters = SearchFilterType.values().filter { it.category in visibleCategories }.toSet()
+    }
+
+                    if (visibleCategories.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Column(
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            visibleCategories.forEach { category ->
+                                val categoryFilters = SearchFilterType.values().filter { it.category == category }
+                                Surface(
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.9f),
+                                    shape = RoundedCornerShape(36.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(36.dp))
+                                        .clickable {
+                                            val allInCategorySelected = categoryFilters.all { selectedFilters.contains(it) }
+                                            selectedFilters = if (allInCategorySelected) {
+                                                val newFilters = selectedFilters - categoryFilters.toSet()
+                                                if (newFilters.isEmpty()) selectedFilters else newFilters
+                                            } else {
+                                                selectedFilters + categoryFilters
+                                            }
+                                        }
+                                ) {
+                                    Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 14.dp)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            val icon = when(category) {
+                                                SearchCategory.ALARM -> Icons.Default.MusicNote
+                                                SearchCategory.GROUP -> Icons.Default.Folder
+                                                SearchCategory.SOUND -> Icons.Default.LibraryMusic
+                                                SearchCategory.SETTING -> Icons.Default.Settings
+                                            }
+                                            Icon(
+                                                imageVector = icon,
+                                                contentDescription = null,
+                                                modifier = Modifier.size(16.dp),
+                                                tint = MaterialTheme.colorScheme.primary
+                                            )
+                                            Spacer(modifier = Modifier.width(8.dp))
+                                            Text(
+                                                text = category.localizedLabel(isKo),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary,
+                                                fontWeight = FontWeight.ExtraBold,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            
+                                            val categoryFilters = SearchFilterType.values().filter { it.category == category }
+                                            val allSelected = categoryFilters.all { selectedFilters.contains(it) }
+                                            
+                                            Text(
+                                                text = if (allSelected) tr("전체 해제", "Deselect All") else tr("전체 선택", "Select All"),
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f),
+                                                fontSize = 10.sp
+                                            )
+                                        }
+                                        Spacer(modifier = Modifier.height(8.dp))
+                                        FlowRow(
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                            verticalArrangement = Arrangement.spacedBy(6.dp),
+                                            modifier = Modifier.fillMaxWidth()
+                                        ) {
+                                            categoryFilters.forEach { filter ->
+                                                val isSelected = selectedFilters.contains(filter)
+                                                FilterChip(
+                                                    selected = isSelected,
+                                                    onClick = {
+                                                        selectedFilters = if (isSelected) {
+                                                            if (selectedFilters.size > 1) selectedFilters - filter else selectedFilters
+                                                        } else {
+                                                            selectedFilters + filter
+                                                        }
+                                                    },
+                                                    label = {
+                                                        Text(
+                                                            text = filter.localizedLabel(isKo),
+                                                            style = MaterialTheme.typography.labelSmall.copy(
+                                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Normal
+                                                            )
+                                                        )
+                                                    },
+                                                    shape = RoundedCornerShape(36.dp),
+                                                    leadingIcon = if (isSelected) {
+                                                        {
+                                                            Icon(
+                                                                imageVector = Icons.Default.Check,
+                                                                contentDescription = null,
+                                                                modifier = Modifier.size(14.dp)
+                                                            )
+                                                        }
+                                                    } else null,
+                                                    colors = FilterChipDefaults.filterChipColors(
+                                                        selectedContainerColor = MaterialTheme.colorScheme.primaryContainer,
+                                                        selectedLabelColor = MaterialTheme.colorScheme.onPrimaryContainer
+                                                    ),
+                                                    modifier = Modifier.height(30.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(12.dp))
+
+                    // Search History or Search Results Panel
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 24.dp),
+                        shape = RoundedCornerShape(36.dp),
+                        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                        shadowElevation = 6.dp
+                    ) {
+                LazyColumn(
+                    modifier = Modifier.fillMaxWidth().heightIn(max = 500.dp),
+                    contentPadding = PaddingValues(horizontal = 22.dp, vertical = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    if (searchQuery.isBlank()) {
+                        // History View
+                        item {
+                            Text(
+                                text = tr("최근 검색어", "Recent Searches"),
+                                style = MaterialTheme.typography.labelLarge,
+                                color = MaterialTheme.colorScheme.primary,
+                                fontWeight = FontWeight.Bold,
+                                modifier = Modifier.padding(bottom = 4.dp)
+                            )
+                        }
+                        if (searchHistory.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 16.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tr("검색 이력이 없습니다", "No recent searches"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            items(searchHistory) { historyItem ->
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable { searchQuery = historyItem },
+                                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.SpaceBetween
+                                    ) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            modifier = Modifier.weight(1f)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.History,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(18.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(10.dp))
+                                            Text(
+                                                text = historyItem,
+                                                style = MaterialTheme.typography.bodyMedium,
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                        }
+                                        IconButton(
+                                            onClick = { removeHistoryItem(historyItem) },
+                                            modifier = Modifier.size(24.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Close,
+                                                contentDescription = tr("삭제", "Delete"),
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        // Results View
+                        val queryTerms = searchQuery.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                        
+                        // Scope constraints based on user request:
+                        // If globalSearchEnabled is true, search everything.
+                        // If not, restrict by tab.
+                        // Special rule: if in Setting tab and global search OFF, do NOT search alarms/groups.
+                        val includeAlarmsAndGroups = globalSearchEnabled || (selectedTab != 4 && selectedTab != 5)
+                        val includeSoundFiles = globalSearchEnabled || selectedTab == 4
+                        val includeSettings = globalSearchEnabled || selectedTab == 5
+
+                        val matchingSchedules = if (includeAlarmsAndGroups) {
+                            schedules.filter { schedule ->
+                                queryTerms.any { term -> matchesAlarmSearch(schedule, term, selectedFilters) }
+                            }
+                        } else emptyList()
+
+                        val matchingGroups = if (includeAlarmsAndGroups) {
+                            groups.filter { group ->
+                                queryTerms.any { term -> matchesGroupSearch(group, term, selectedFilters) }
+                            }
+                        } else emptyList()
+
+                        val matchingSounds = if (includeSoundFiles) {
+                            customSounds.filter { sound ->
+                                val matchesFilter = (selectedFilters.contains(SearchFilterType.SOUND_FILE_NAME)) ||
+                                                (selectedFilters.contains(SearchFilterType.SOUND_EXT))
+                                
+                                matchesFilter && queryTerms.any { term -> 
+                                    (selectedFilters.contains(SearchFilterType.SOUND_FILE_NAME) && sound.name.contains(term, ignoreCase = true)) ||
+                                    (selectedFilters.contains(SearchFilterType.SOUND_EXT) && sound.uriPath.substringAfterLast(".").contains(term, ignoreCase = true))
+                                }
+                            }
+                        } else emptyList()
+
+                        val matchingSettings = if (includeSettings) {
+                            allSettings.filter { setting ->
+                                val catFilterActive = selectedFilters.any { it.category == SearchCategory.SETTING }
+                                if (!catFilterActive) return@filter false
+
+                                val matchesCategory = when (setting.category) {
+                                    "디자인" -> selectedFilters.contains(SearchFilterType.SETTING_DESIGN) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                    "오디오" -> selectedFilters.contains(SearchFilterType.SETTING_AUDIO) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                    "데이터" -> selectedFilters.contains(SearchFilterType.SETTING_DATA) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                    "검색" -> selectedFilters.contains(SearchFilterType.SETTING_SEARCH) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                    "권한" -> selectedFilters.contains(SearchFilterType.SETTING_PERMISSION) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                    else -> selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                }
+
+                                matchesCategory && queryTerms.any { term -> 
+                                    setting.title.contains(term, ignoreCase = true) || 
+                                    setting.description.contains(term, ignoreCase = true) ||
+                                    setting.category.contains(term, ignoreCase = true)
+                                }
+                            }
+                        } else emptyList()
+
+                        val trimmedQuery = searchQuery.trim()
+                        val isDeveloperModeQuery = trimmedQuery == "20080202" || trimmedQuery == "1985020520080202"
+
+                        if (isDeveloperModeQuery) {
+                            item {
+                                Text(
+                                    text = "System Utilities",
+                                    style = MaterialTheme.typography.labelLarge,
+                                    color = MaterialTheme.colorScheme.primary,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(bottom = 2.dp)
+                                )
+                            }
+                            item {
+                                Surface(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(12.dp))
+                                        .clickable {
+                                            if (trimmedQuery == "1985020520080202") {
+                                                onDeveloperModeToggle(true)
+                                                Toast.makeText(
+                                                    context,
+                                                    if (isKo) "개발자 모드가 즉시 활성화되었습니다." else "Developer mode activated immediately.",
+                                                    Toast.LENGTH_SHORT
+                                                ).show()
+                                                searchQuery = ""
+                                                onClose()
+                                            } else {
+                                                showDeveloperActivationDialog = true
+                                            }
+                                        },
+                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.2f)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 12.dp, vertical = 12.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.Settings,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(24.dp)
+                                        )
+                                        Spacer(modifier = Modifier.width(12.dp))
+                                        Column(modifier = Modifier.weight(1f)) {
+                                            Text(
+                                                text = if (trimmedQuery == "1985020520080202") "Direct Activate Developer Mode" else "Activate BuildProp Modifier (Reboot Effect)",
+                                                style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = if (trimmedQuery == "1985020520080202") tr("애니메이션/키 입력 없이 즉시 개발자 모드 활성화", "Activate developer mode immediately without prompt") else "Run simulated system patch & modification sequence",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        } else if (matchingSchedules.isEmpty() && matchingGroups.isEmpty() && matchingSounds.isEmpty() && matchingSettings.isEmpty()) {
+                            item {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(vertical = 20.dp),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Text(
+                                        text = tr("검색 결과가 없습니다", "No search results found"),
+                                        style = MaterialTheme.typography.bodyMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                        } else {
+                            // Section 1: Matching Alarms
+                            if (matchingSchedules.isNotEmpty()) {
+                                item {
+                                    Text(
+                                        text = if (isKo) "예약 (${matchingSchedules.size})" else "Schedules (${matchingSchedules.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                                items(matchingSchedules) { schedule ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                saveHistory(searchQuery)
+                                                onClickSchedule(schedule)
+                                                onClose()
+                                            },
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.MusicNote,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = schedule.title.ifEmpty { tr("제목 없음", "Untitled") },
+                                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                val optionLabel = when (schedule.cardDisplayMode) {
+                                                    "SOUND_VISUAL" -> tr("사운드 비주얼", "Sound Visual")
+                                                    "STATUS_BADGE" -> if (isKo) "뱃지: ${schedule.badgeText?.ifBlank { "01" } ?: "01"}" else "Badge: ${schedule.badgeText?.ifBlank { "01" } ?: "01"}"
+                                                    "DAY_CHIPS" -> tr("요일 칩", "Day Chips")
+                                                    else -> tr("남은 시간", "Countdown")
+                                                }
+                                                Text(
+                                                    text = if (schedule.memo.isNotEmpty()) "${schedule.memo} · $optionLabel" else optionLabel,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Text(
+                                                text = "%02d:%02d".format(schedule.hour, schedule.minute),
+                                                style = MaterialTheme.typography.labelLarge,
+                                                color = MaterialTheme.colorScheme.secondary,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Section 2: Matching Groups
+                            if (matchingGroups.isNotEmpty()) {
+                                item {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = if (isKo) "그룹 (${matchingGroups.size})" else "Groups (${matchingGroups.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                                items(matchingGroups) { group ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                saveHistory(searchQuery)
+                                                onClickGroup(group)
+                                                onClose()
+                                            },
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Folder,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.tertiary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = group.name,
+                                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                val unsetLabel = tr("미설정", "Unset")
+                                                val groupOptionLabel = when (group.cardDisplayMode) {
+                                                    "D_DAY", "DDAY" -> {
+                                                        if (!group.dDayTitle.isNullOrBlank()) "${group.dDayTitle} (${group.targetDate ?: unsetLabel})" else "D-Day: ${group.targetDate ?: unsetLabel}"
+                                                    }
+                                                    "TIME_RANGE" -> tr("시간 범위", "Time Range")
+                                                    "CATEGORY_ICON" -> tr("카테고리 아이콘", "Category Icon")
+                                                    "NEXT_ALARM" -> tr("다음 예약", "Next Schedule")
+                                                    else -> tr("진행률 링", "Progress Ring")
+                                                }
+                                                Text(
+                                                    text = groupOptionLabel,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Section 3: Matching Sound Files
+                            if (matchingSounds.isNotEmpty()) {
+                                item {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = if (isKo) "사운드 파일 (${matchingSounds.size})" else "Sound Files (${matchingSounds.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                                items(matchingSounds) { sound ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                saveHistory(searchQuery)
+                                                onClickCustomSound(sound)
+                                                onClose()
+                                            },
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.LibraryMusic,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.secondary,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = sound.name,
+                                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                if (sound.durationSeconds > 0) {
+                                                    Text(
+                                                        text = if (isKo) "${sound.durationSeconds}초" else "${sound.durationSeconds}s",
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // Section 4: Matching Settings
+                            if (matchingSettings.isNotEmpty()) {
+                                item {
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    Text(
+                                        text = if (isKo) "설정 (${matchingSettings.size})" else "Settings (${matchingSettings.size})",
+                                        style = MaterialTheme.typography.labelLarge,
+                                        color = MaterialTheme.colorScheme.primary,
+                                        fontWeight = FontWeight.Bold,
+                                        modifier = Modifier.padding(bottom = 2.dp)
+                                    )
+                                }
+                                items(matchingSettings) { setting ->
+                                    Surface(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable {
+                                                saveHistory(searchQuery)
+                                                onSelectSetting(setting)
+                                                onClose()
+                                            },
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.6f)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Default.Settings,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.outline,
+                                                modifier = Modifier.size(22.dp)
+                                            )
+                                            Spacer(modifier = Modifier.width(12.dp))
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = setting.title,
+                                                    style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = setting.description,
+                                                    style = MaterialTheme.typography.bodySmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = Icons.Default.ChevronRight,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        }
+    }
+}
+
+    if (showDeveloperActivationDialog) {
+        DeveloperActivationDialog(
+            onDismiss = { showDeveloperActivationDialog = false },
+            onActivated = {
+                onDeveloperModeToggle(true)
+                showDeveloperActivationDialog = false
+                onClose()
+            },
+            onActivationFailure = onActivationFailure
+        )
+    }
+}
+
+@Composable
+fun DeveloperActivationDialog(
+    onDismiss: () -> Unit,
+    onActivated: () -> Unit,
+    onActivationFailure: (String?) -> Unit
+) {
+    val context = LocalContext.current
+    var currentStep by remember { mutableStateOf(1) } // 1: Step 1 Simulation, 2: Key Input, 3: Step 3 Simulation, 4: Done
+    var terminalText by remember { mutableStateOf("") }
+    var confirmationInput by remember { mutableStateOf("") }
+    var isSimulating by remember { mutableStateOf(false) }
+    
+    var failureCount by remember { mutableStateOf(0) }
+    var currentQuestion by remember { mutableStateOf("서명 키 입력") }
+    var errorMessage by remember { mutableStateOf("") }
+    
+    val scrollState = rememberScrollState()
+
+    val questions = listOf(
+        "Android MCP 보안 무결성 검증 (Level 4): %d차 보안 알고리즘 키 입력",
+        "BuildPropModifier_Enabled_Reboot 보안 정책에 따른 %d차 키 입력",
+        "Kernel Boot-Loop Protection Key 입력 (Phase %d)",
+        "Encrypted System Partition Access Key 입력 (Iteration %d)",
+        "Security Policy Algorithm Verification Code (%d)",
+        "DEX OS Integrity Checksum (%d) 입력",
+        "ARMv9-A Realm Management Extension Key (%d)",
+        "TEE (Trusted Execution Environment) Sync Key (%d)",
+        "Zygote Process Security Token (%d) 입력",
+        "SELinux Enforcing Mode Override Key (%d)"
+    )
+
+    // Trigger simulation automatically when starting Step 1 or Step 3
+    LaunchedEffect(currentStep) {
+        if (currentStep == 1 || currentStep == 3) {
+            isSimulating = true
+            val hexBlocks = listOf(
+                "0x89AF21", "0x44B100", "0x00FF12", "0x90C8B1",
+                "0x1102A9", "0x7F0001", "0xEEDDF2", "0x000000"
+            ).joinToString("\n") { "HEX MEMORY BLOCK: $it" }
+            terminalText = "Loading sys_patch.bin from /system/etc/security...\n$hexBlocks\n" +
+                "[REMOVE] /system/build.prop.bak\n[REMOVE] /dev/block/by-name/fake_partition\n\nWriting code...\n\n"
+
+            try {
+                val totalTicks = kotlin.random.Random.nextLong(64_000L, 81_001L) / 100L
+                for (i in 0 until totalTicks) {
+                    val rv = kotlin.random.Random.nextInt(0, 101)
+                    val value = if (rv == 100) "null" else String.format(java.util.Locale.US, "%02d", rv)
+                    terminalText += "$value "
+                    kotlinx.coroutines.delay(100L)
+                }
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            
+            isSimulating = false
+            if (currentStep == 1) {
+                currentStep = 2
+            } else if (currentStep == 3) {
+                currentStep = 4
+                onActivated() // Trigger activation
+                val hex = Integer.toHexString(java.util.Random().nextInt())
+                android.widget.Toast.makeText(context, "FATAL: KERNEL EXCEPTION AT 0x$hex - BuildPropModifier_Enabled_Reboot:True", android.widget.Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    // Auto-scroll the terminal text
+    LaunchedEffect(terminalText) {
+        scrollState.animateScrollTo(scrollState.maxValue)
+    }
+
+    AlertDialog(
+        onDismissRequest = { /* 외부 터치로 인한 닫기 방지 */ },
+        properties = DialogProperties(
+            securePolicy = SecureFlagPolicy.SecureOn
+        ),
+        title = {
+            Text(
+                text = when (currentStep) {
+                    1 -> "System Patch Execution (Step 1/2)"
+                    2 -> "Developer Signature Verification"
+                    3 -> "Finalizing System Patch (Step 2/2)"
+                    else -> "Developer Mode Activated"
+                },
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 8.dp)
+            ) {
+                if (currentStep == 1 || currentStep == 3) {
+                    // Terminal Screen
+                    Box(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(260.dp)
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color.Black)
+                            .border(1.dp, Color.Green.copy(alpha = 0.5f), RoundedCornerShape(8.dp))
+                            .padding(12.dp)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(scrollState)
+                        ) {
+                            Text(
+                                text = terminalText,
+                                color = Color.Green,
+                                style = TextStyle(
+                                    fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                    fontSize = 11.sp,
+                                    lineHeight = 14.sp
+                                )
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = tr("이 작업은 수십 초 이상 소요될 수 있습니다. 창을 닫지 마세요.", "This operation may take several seconds. Do not close this dialog."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    LinearProgressIndicator(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(top = 8.dp),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                } else if (currentStep == 2) {
+                    Text(
+                        text = if (failureCount == 0)
+                            tr(
+                                "1차 패치가 정상적으로 로드되었습니다. 최종 활성화를 위한 개발자 서명 키(Signature Key)를 입력하십시오.",
+                                "Phase 1 patch loaded. Enter the Developer Signature Key for final activation."
+                            )
+                        else
+                            currentQuestion,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    
+                    if (errorMessage.isNotEmpty()) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Text(
+                            text = errorMessage,
+                            color = MaterialTheme.colorScheme.error,
+                            style = TextStyle(
+                                fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace,
+                                fontSize = 11.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        )
+                    }
+                    
+                    Spacer(modifier = Modifier.height(16.dp))
+                    OutlinedTextField(
+                        value = confirmationInput,
+                        onValueChange = { input ->
+                            // 🚫 클립보드/이모지 등 특수 입력 원천 차단 (단순 텍스트/숫자/기호만 허용)
+                            val filtered = input.filter { it.isLetter() || it.isDigit() }
+                            confirmationInput = filtered
+                        },
+                        label = { Text("System Verification Code") },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(
+                            keyboardType = KeyboardType.Password,
+                            autoCorrect = false
+                        ),
+                        visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            if (currentStep == 2) {
+                Button(
+                    onClick = {
+                        if (confirmationInput.trim() == "CristianoRonaldoDosSantosAveiro") {
+                            currentStep = 3
+                        } else {
+                            failureCount++
+                            val hex = Integer.toHexString(java.util.Random().nextInt())
+                            val error = "FATAL: KERNEL EXCEPTION AT 0x$hex - BuildPropModifier_Enabled_Reboot:False"
+                            errorMessage = error
+                            onActivationFailure(error)
+                            
+                            if (failureCount >= 20) {
+                                (context as? Activity)?.finish()
+                            } else {
+                                currentQuestion = questions.random().format(failureCount)
+                                confirmationInput = ""
+                            }
+                        }
+                    },
+                    enabled = confirmationInput.isNotBlank()
+                ) {
+                    Text("ACTIVATE")
+                }
+            }
+        },
+        dismissButton = {
+            if (!isSimulating) {
+                TextButton(onClick = onDismiss) {
+                    Text(tr("취소", "Cancel"))
+                }
+            }
+        }
+    )
+}
+
+private fun matchesAlarmSearch(
+    schedule: SoundSchedule,
+    query: String,
+    selectedFilters: Set<SearchFilterType>
+): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return false
+
+    // 1. Title / Name
+    if (selectedFilters.contains(SearchFilterType.NAME) && schedule.title.contains(q, ignoreCase = true)) {
+        return true
+    }
+
+    // 2. Memo
+    if (selectedFilters.contains(SearchFilterType.MEMO) && schedule.memo.contains(q, ignoreCase = true)) {
+        return true
+    }
+
+    // 3. Audio Title / File Name
+    if (selectedFilters.contains(SearchFilterType.AUDIO) && schedule.soundTitle.contains(q, ignoreCase = true)) {
+        return true
+    }
+
+    // 4. Alarm Time (Hour & Minute)
+    if (selectedFilters.contains(SearchFilterType.TIME)) {
+        val hourStr = schedule.hour.toString()
+        val hour02 = "%02d".format(schedule.hour)
+        val minuteStr = schedule.minute.toString()
+        val minute02 = "%02d".format(schedule.minute)
+        val timeFormatted = "%02d:%02d".format(schedule.hour, schedule.minute)
+        val hourKorean = "${schedule.hour}시"
+        val minuteKorean = "${schedule.minute}분"
+        val amPmKorean = if (schedule.hour < 12) "오전" else "오후"
+        val amPmEn = if (schedule.hour < 12) "am" else "pm"
+        val hour12 = if (schedule.hour % 12 == 0) 12 else schedule.hour % 12
+        val time12Korean = "$amPmKorean ${hour12}시"
+        val time12En = "$hour12 $amPmEn"
+
+        if (hourStr == q || hour02 == q || hourKorean.contains(q) || time12Korean.contains(q) || time12En.contains(q, ignoreCase = true) || amPmEn.equals(q, ignoreCase = true)) return true
+        if (minuteStr == q || minute02 == q || minuteKorean.contains(q)) return true
+        if (timeFormatted.contains(q)) return true
+    }
+
+    // 5. Ringing Days
+    if (selectedFilters.contains(SearchFilterType.DAYS)) {
+        val dayNames = mapOf(1 to "일", 2 to "월", 3 to "화", 4 to "수", 5 to "목", 6 to "금", 7 to "토")
+        val fullDayNames = mapOf(1 to "일요일", 2 to "월요일", 3 to "화요일", 4 to "수요일", 5 to "목요일", 6 to "금요일", 7 to "토요일")
+        val enDayNames = mapOf(1 to "sunday", 2 to "monday", 3 to "tuesday", 4 to "wednesday", 5 to "thursday", 6 to "friday", 7 to "saturday")
+        val qLower = q.lowercase()
+        val activeDaysList = schedule.activeDays
+
+        val calendar = Calendar.getInstance()
+        val todayDayOfWeek = calendar.get(Calendar.DAY_OF_WEEK) // 1:Sun, 2:Mon ... 7:Sat
+        
+        calendar.add(Calendar.DAY_OF_YEAR, 1)
+        val tomorrowDayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
+        
+        calendar.add(Calendar.DAY_OF_YEAR, 1)
+        val dayAfterTomorrowDayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
+
+        val isEveryday = activeDaysList.size == 7 || activeDaysList.isEmpty()
+        val isWeekday = activeDaysList.containsAll(listOf(2, 3, 4, 5, 6)) && activeDaysList.size == 5
+        val isWeekend = activeDaysList.containsAll(listOf(1, 7)) && activeDaysList.size == 2
+
+        if (q == "매일" || q == "하루" || q == "항상" || qLower == "daily" || qLower == "everyday") {
+            if (isEveryday) return true
+        }
+        
+        if (q == "평일" || q == "주중" || qLower == "weekdays" || qLower == "weekday") {
+            if (isWeekday || isEveryday) return true
+        }
+
+        if (q == "주말" || q == "휴일" || qLower == "weekends" || qLower == "weekend") {
+            if (isWeekend || isEveryday) return true
+        }
+
+        if (q == "오늘" || qLower == "today") {
+            if (isEveryday || activeDaysList.contains(todayDayOfWeek)) return true
+        }
+
+        if (q == "내일" || qLower == "tomorrow") {
+            if (isEveryday || activeDaysList.contains(tomorrowDayOfWeek)) return true
+        }
+
+        if (q == "모레") {
+            if (isEveryday || activeDaysList.contains(dayAfterTomorrowDayOfWeek)) return true
+        }
+
+        // Specific days
+        for (dayInt in activeDaysList) {
+            val shortName = dayNames[dayInt] ?: ""
+            val fullName = fullDayNames[dayInt] ?: ""
+            val enName = enDayNames[dayInt] ?: ""
+            if (shortName == q || fullName == q || fullName.contains(q) || (qLower.length >= 2 && enName.startsWith(qLower))) {
+                return true
+            }
+        }
+        
+        if (isEveryday) {
+            if (dayNames.values.any { it == q } || fullDayNames.values.any { it == q || it.contains(q) } || (qLower.length >= 2 && enDayNames.values.any { it.startsWith(qLower) })) {
+                return true
+            }
+        }
+    }
+
+    // 6. Audio Playback Device
+    if (selectedFilters.contains(SearchFilterType.DEVICE)) {
+        val device = schedule.audioOutputDevice
+        val deviceKeywords = when {
+            device == "SPEAKER" || device == "BUILTIN_SPEAKER" -> "스피커 speaker"
+            device == "HEADSET" -> "헤드셋 이어폰 headset earphones"
+            device.startsWith("BT_") -> "블루투스 bluetooth"
+            else -> "기본 디바이스 default device"
+        }
+        if (device.contains(q, ignoreCase = true) || deviceKeywords.contains(q, ignoreCase = true)) return true
+    }
+
+    // 7. Card Display Mode / Badge Text
+    if (selectedFilters.contains(SearchFilterType.CARD_OPTION)) {
+        val mode = schedule.cardDisplayMode ?: "COUNTDOWN"
+        val modeKorean = when (mode) {
+            "COUNTDOWN" -> "남은 시간 카운트다운 남은시간 countdown timer"
+            "SOUND_VISUAL" -> "사운드 비주얼 사운드비주얼 음파 비주얼 sound_visual visual sound"
+            "STATUS_BADGE" -> "순번 뱃지 단계 뱃지 순번/단계 뱃지 뱃지 badge status_badge ${schedule.badgeText ?: ""}"
+            "DAY_CHIPS" -> "요일 칩 요일칩 day_chips chips"
+            else -> mode
+        }
+        if (mode.contains(q, ignoreCase = true) || modeKorean.contains(q, ignoreCase = true)) return true
+        if (!schedule.badgeText.isNullOrBlank() && schedule.badgeText.contains(q, ignoreCase = true)) return true
+    }
+
+    return false
+}
+
+private fun matchesGroupSearch(
+    group: SoundGroup,
+    query: String,
+    selectedFilters: Set<SearchFilterType>
+): Boolean {
+    val q = query.trim()
+    if (q.isEmpty()) return false
+
+    // 1. Group Name
+    if (selectedFilters.contains(SearchFilterType.GROUP_NAME) && group.name.contains(q, ignoreCase = true)) {
+        return true
+    }
+
+    // 2. Group Card Option (D-Day, Time Range, Progress Ring, Category Icon, Next Alarm)
+    if (selectedFilters.contains(SearchFilterType.GROUP_CARD_OPTION)) {
+        val mode = group.cardDisplayMode ?: "PROGRESS_RING"
+        val modeKorean = when (mode) {
+            "D_DAY", "DDAY" -> "d-day dday 디데이 카운트다운 타이머 d_day ${group.targetDate ?: ""} ${group.dDayTitle ?: ""}"
+            "TIME_RANGE" -> "시간 범위 시간범위 time_range range"
+            "PROGRESS_RING" -> "진행률 프로그레스 링 진행률 링 달성률 progress_ring ring"
+            "CATEGORY_ICON" -> "카테고리 아이콘 아이콘 category_icon icon"
+            "NEXT_ALARM" -> "다음 알람 다음알람 next_alarm"
+            else -> mode
+        }
+        if (mode.contains(q, ignoreCase = true) || modeKorean.contains(q, ignoreCase = true)) return true
+        if (!group.targetDate.isNullOrBlank() && group.targetDate.contains(q, ignoreCase = true)) return true
+        if (!group.dDayTitle.isNullOrBlank() && group.dDayTitle.contains(q, ignoreCase = true)) return true
+    }
+
+    return false
+}

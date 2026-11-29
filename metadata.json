@@ -1,0 +1,8 @@
+{
+  "name": "수능타임",
+  "description": "A clock application that displays time through the playback of various media files.",
+  "requestFramePermissions": [],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
