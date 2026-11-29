@@ -1870,7 +1870,7 @@ class AlarmExecutionService : Service() {
         val liveNotificationsUserEnabled = prefs.getBoolean("live_notifications_enabled", true)
         val devDisableLive = prefs.getBoolean("dev_disable_live_notifications", false)
         val isLiveEnabled = liveNotificationsUserEnabled && !devDisableLive
-        val isAndroid16LiveActivity = (Build.VERSION.SDK_INT >= 36) && isLiveEnabled
+        val isAndroid16LiveActivity = LiveUpdateSupport.isLiveUpdateSupported && isLiveEnabled
 
         // Android 16+ 라이브 액티비티 (Rich Ongoing Notification) 및 하위 버전 알림 분기
         if (Build.VERSION.SDK_INT >= 34) {
@@ -1947,14 +1947,8 @@ class AlarmExecutionService : Service() {
 
                 NotificationReflectionCache.initialize()
 
-                // 1. setShortCriticalText 표준 Android 16 API 및 폴백 (상태표시줄 칩 텍스트, 7자 이내)
-                if (Build.VERSION.SDK_INT >= 36) {
-                    LiveUpdateSupport.applyShortCriticalTextSafely(builder, chipText)
-                } else {
-                    try {
-                        NotificationReflectionCache.setShortCriticalTextMethod?.invoke(builder, chipText)
-                    } catch (e: Exception) {}
-                }
+                // 1. setShortCriticalText 표준 Android 16 (SDK 36.0/36.1/37+ 통일) 안전 호출 (상태표시줄 칩 텍스트, 7자 이내)
+                LiveUpdateSupport.applyShortCriticalTextSafely(builder, chipText)
 
                 if (isInitial || isStateChanged) {
                     lastLoggedPromotedStateKey = currentPromotedStateKey
@@ -1962,15 +1956,7 @@ class AlarmExecutionService : Service() {
                 }
 
                 // 2. Promoted Ongoing 메타데이터 (Android 16.0/16.1/17+ 통일 안전 호출)
-                if (Build.VERSION.SDK_INT >= 36) {
-                    if (LiveUpdateSupport.canRequestPromotion) {
-                        LiveUpdateSupport.applyRequestPromotedOngoingSafely(builder, true)
-                    }
-                } else {
-                    try {
-                        NotificationReflectionCache.setRequestPromotedOngoingMethod?.invoke(builder, true)
-                    } catch (e: Exception) {}
-                }
+                LiveUpdateSupport.applyRequestPromotedOngoingSafely(builder, true)
 
                 // 3. Bundle Extra 명시적 전달 (android.requestPromotedOngoing 및 android.shortCriticalText)
                 builder.addExtras(android.os.Bundle().apply {
@@ -2052,21 +2038,22 @@ class AlarmExecutionService : Service() {
 
                     var styleApplied = false
 
-                    // Android 16/17+ 네이티브 ProgressStyle 표준 적용 (API 36+, 경량 단색 벡터 아이콘 사용)
+                    // Android 16 (SDK 36.0 & 36.1 통일) 및 Android 17+ 네이티브 ProgressStyle 표준 적용
                     if (Build.VERSION.SDK_INT >= 36) {
                         try {
                             val style = Notification.ProgressStyle()
-                            style.setProgress(progressPercent)
-                            style.setProgressTrackerIcon(Icon.createWithResource(this, com.example.R.drawable.ic_notification))
-                            style.setProgressStartIcon(Icon.createWithResource(this, com.example.R.drawable.ic_notification))
-                            style.setProgressEndIcon(Icon.createWithResource(this, android.R.drawable.ic_lock_idle_alarm))
-                            
+                            runCatching { style.setProgressIndeterminate(false) }
                             val segments = getAndroid16ProgressSegments(isSecMode)
+                            val maxFromSegments = segments.sumOf { it.length }.coerceAtLeast(100)
                             if (segments.isNotEmpty()) {
-                                style.setProgressSegments(segments)
+                                runCatching { style.setProgressSegments(segments) }
                             }
+                            style.setProgress(progressPercent.coerceIn(0, maxFromSegments))
+                            runCatching { style.setProgressTrackerIcon(Icon.createWithResource(this, com.example.R.drawable.ic_notification)) }
+                            runCatching { style.setProgressStartIcon(Icon.createWithResource(this, com.example.R.drawable.ic_notification)) }
+                            runCatching { style.setProgressEndIcon(Icon.createWithResource(this, android.R.drawable.ic_lock_idle_alarm)) }
                             // 100% 도달 목표 지점(알람 트리거) 마일스톤 포인트 설정
-                            style.addProgressPoint(Notification.ProgressStyle.Point(100).setColor(0xFFF44336.toInt()))
+                            runCatching { style.addProgressPoint(Notification.ProgressStyle.Point(maxFromSegments).setColor(0xFFF44336.toInt())) }
                             
                             builder.setStyle(style)
                             styleApplied = true
@@ -2104,6 +2091,10 @@ class AlarmExecutionService : Service() {
                             }
                         }
                     }
+
+                    if (!styleApplied) {
+                        builder.setProgress(100, progressPercent.coerceIn(0, 100), false)
+                    }
                 }
             }
 
@@ -2111,7 +2102,7 @@ class AlarmExecutionService : Service() {
             if (isOngoingActive && isAndroid16LiveActivity) {
                 lastVerifiedNotification = notification
             }
-            if (LiveUpdateSupport.canRequestPromotion && (isInitial || isStateChanged)) {
+            if (LiveUpdateSupport.canRequestPromotion && isAndroid16LiveActivity && (isInitial || isStateChanged)) {
                 try {
                     val readinessIssues = verifyLiveUpdateReadiness(this, notification, CHANNEL_ID)
                     lastReadinessIssues = readinessIssues
@@ -2150,16 +2141,6 @@ class AlarmExecutionService : Service() {
                 } catch (e: Exception) {
                     PlaybackLogger.logEventIfEnabled(this, "PROMOTABLE_CHECK_EX", "진단 예외: ${e.message}")
                 }
-            } else if (Build.VERSION.SDK_INT >= 36 && isAndroid16LiveActivity && (isInitial || isStateChanged)) {
-                val deviceProfile = LiveUpdateLogcatInspector.collectDeviceSystemProfile(this)
-                SamsungNowBarLogcatBridge.maybeScheduleLogOnlyRecheckOnApi36Samsung(
-                    context = this,
-                    notificationId = currentNotificationId,
-                    channelId = CHANNEL_ID,
-                    serviceName = "AlarmExecutionService",
-                    postedNotification = notification,
-                    deviceProfile = deviceProfile
-                )
             }
 
             return notification
@@ -2423,8 +2404,8 @@ class AlarmExecutionService : Service() {
             val issues = mutableListOf<String>()
             if (!LiveUpdateSupport.canRequestPromotion) {
                 issues.add(context.tr(
-                    "이 OS 버전은 상태바 승격 미지원 (SDK ${Build.VERSION.SDK_INT}) — 일반 진행 알림으로 동작",
-                    "Promotion unsupported on this OS (SDK ${Build.VERSION.SDK_INT}) — shown as a regular ongoing notification"
+                    "Android 15(SDK 35) 이하 일반 알림 분류 (현재 SDK ${Build.VERSION.SDK_INT}) — 일반 진행 알림으로 동작",
+                    "Classified as normal notification on SDK 35 or lower (SDK ${Build.VERSION.SDK_INT})"
                 ))
                 return issues
             }
@@ -2576,15 +2557,14 @@ class AlarmExecutionService : Service() {
                             Notification.ProgressStyle.Segment(probeLengths[idx]).setColor(probeSegColors[idx])
                         }
                         val style = Notification.ProgressStyle()
-                            .setStyledByProgress(false)
-                            .setProgress(600)
-                            .setProgressTrackerIcon(Icon.createWithResource(context, com.example.R.drawable.ic_live_tracker_alarm))
-                            .setProgressSegments(segments)
+                        runCatching { style.setStyledByProgress(false) }
+                        runCatching { style.setProgressIndeterminate(false) }
+                        runCatching { style.setProgressSegments(segments) }
+                        style.setProgress(600.coerceIn(0, segments.sumOf { it.length }.coerceAtLeast(1)))
+                        runCatching { style.setProgressTrackerIcon(Icon.createWithResource(context, com.example.R.drawable.ic_live_tracker_alarm)) }
                         builder.setStyle(style)
                     } catch (t: Throwable) {}
-                    if (LiveUpdateSupport.canRequestPromotion) {
-                        LiveUpdateSupport.applyRequestPromotedOngoingSafely(builder, true)
-                    }
+                    LiveUpdateSupport.applyRequestPromotedOngoingSafely(builder, true)
                 }
                 builder.addExtras(android.os.Bundle().apply {
                     putBoolean("android.requestPromotedOngoing", true)

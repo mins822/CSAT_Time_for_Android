@@ -511,15 +511,11 @@ class MainActivity : ComponentActivity() {
             )
         }
 
-        val isLiveSupportedOs = Build.VERSION.SDK_INT >= 36 || Build.VERSION.SDK_INT >= 33
+        val isLiveSupportedOs = com.example.alarm.LiveUpdateSupport.isLiveUpdateSupported
         if (isLiveSupportedOs) {
             val nm = getSystemService(android.app.NotificationManager::class.java)
             val areNotificationsEnabled = androidx.core.app.NotificationManagerCompat.from(this).areNotificationsEnabled()
-            val canPromote = if (com.example.alarm.LiveUpdateSupport.canRequestPromotion) {
-                com.example.alarm.LiveUpdateSupport.canPostPromotedNotificationsSafely(nm)
-            } else {
-                true
-            }
+            val canPromote = com.example.alarm.LiveUpdateSupport.canPostPromotedNotificationsSafely(nm)
 
             if (!areNotificationsEnabled || !canPromote || devDisableLive) {
                 val logMsg = if (devDisableLive) {

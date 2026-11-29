@@ -1060,14 +1060,11 @@ class SoundViewModel(
             )
         }
 
-        val isLiveSupportedOs = android.os.Build.VERSION.SDK_INT >= 36 || android.os.Build.VERSION.SDK_INT >= 33
+        val isLiveSupportedOs = com.example.alarm.LiveUpdateSupport.isLiveUpdateSupported
         if (isLiveSupportedOs) {
             val nm = context.getSystemService(android.app.NotificationManager::class.java)
             val areNotificationsEnabled = androidx.core.app.NotificationManagerCompat.from(context).areNotificationsEnabled()
-            var canPromote = true
-            if (com.example.alarm.LiveUpdateSupport.canRequestPromotion) {
-                canPromote = nm?.canPostPromotedNotifications() == true
-            }
+            val canPromote = com.example.alarm.LiveUpdateSupport.canPostPromotedNotificationsSafely(nm)
 
             if (!areNotificationsEnabled || !canPromote || devDisableLive) {
                 val logMessage = if (devDisableLive) {

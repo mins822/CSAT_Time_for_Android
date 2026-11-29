@@ -372,9 +372,20 @@ fun MainLayout(
     val gestureScaleState by viewModel.gestureScaleState.collectAsStateWithLifecycle()
     val dragContentScaleState = com.example.ui.utils.rememberSmoothContentScale(gestureScaleState)
 
+    val isCsatTimerActive by com.example.domain.alarm.TimerCoordinator.isCsatTimerActive.collectAsStateWithLifecycle()
+    val keepActiveTimerInBackgroundOnRootBack =
+        android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.S && isCsatTimerActive
+
     // 최초 진입 화면이 타종(selectedTab == 1)이며, 설정에서 열린 사운드 보관함(4)은 설정(5)로,
     // 타종에 종속된 예약(0)은 소속 상위 타종/스톱워치 탭으로, 그 외 탭은 타종(1)로 복귀
-    BackHandler(enabled = isMobileDrawerOpen || isSearchActive || isSelectionMode || isAmbientOnlyMode || selectedTab != 1) {
+    BackHandler(
+        enabled = isMobileDrawerOpen ||
+            isSearchActive ||
+            isSelectionMode ||
+            isAmbientOnlyMode ||
+            selectedTab != 1 ||
+            keepActiveTimerInBackgroundOnRootBack
+    ) {
         when {
             isMobileDrawerOpen -> {
                 isMobileDrawerOpen = false
@@ -401,6 +412,9 @@ fun MainLayout(
             }
             selectedTab != 1 -> {
                 navigateToTab(1)
+            }
+            keepActiveTimerInBackgroundOnRootBack -> {
+                (localView.context as? android.app.Activity)?.moveTaskToBack(true)
             }
         }
     }
@@ -522,8 +536,8 @@ fun MainLayout(
                     val selectionTabletSearchWidth = (availableContentWidth * 0.32f).coerceIn(148.dp, 216.dp)
 
                     val targetTabletSearchWidth = when {
-                        isTimerTab -> timerTabletSearchWidth
                         isSelectionMode -> selectionTabletSearchWidth
+                        isTimerTab || isReservationTab -> timerTabletSearchWidth
                         else -> normalTabletSearchWidth
                     }
                     val targetStartFromSidebar = if (!isTimerTab && isSelectionMode) {
@@ -904,7 +918,7 @@ fun MainLayout(
                                     onTimerModalOpenChanged = { isTimerModalOpen = it }
                                 )
 
-                                // 🔍 Floating Search Bar (Mobile: 타종·스톱워치 탭에서는 기존 축소 길이보다 5% 더 줄여 좌·우 상단 버튼 여백 확보, 예약 탭은 기존 축소 길이 유지, 다른 탭 전환 시 전체 길이로 확장 애니메이션, 높이 68.dp 고정)
+                                // 🔍 Floating Search Bar (Mobile: 타종·스톱워치 및 예약 탭에서 동일한 축소 길이 적용, 다른 탭 전환 시 전체 길이로 확장 애니메이션, 높이 68.dp 고정)
                                 val mobileSideClearance = if (screenWidth <= 360) 60.dp else 62.dp
                                 val baseCompactMobileSearchWidth = (screenWidth.dp - mobileSideClearance * 2)
                                     .coerceAtLeast(140.dp)
@@ -912,8 +926,7 @@ fun MainLayout(
                                 val timerMobileSearchWidth = (baseCompactMobileSearchWidth * 0.95f)
                                     .coerceAtLeast(132.dp)
                                 val targetMobileSearchWidth = when {
-                                    isTimerTab -> timerMobileSearchWidth
-                                    isReservationTab -> baseCompactMobileSearchWidth
+                                    isTimerTab || isReservationTab -> timerMobileSearchWidth
                                     else -> fullSearchBarWidth
                                 }
                                 val animatedMobileSearchWidth by animateDpAsState(

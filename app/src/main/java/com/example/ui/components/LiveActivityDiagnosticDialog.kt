@@ -407,8 +407,7 @@ fun LiveActivityDiagnosticDialog(
                             diagnosticState.isActiveNotificationPromoted -> tr("실시간 승격 동작 중 (FLAG_PROMOTED)", "Live Promoted Active")
                             diagnosticState.canPostPromotedNotifications -> tr("시스템 승격 활성화됨 (최적)", "Promotion Active (Optimal)")
                             diagnosticState.supportsPromotion -> tr("시스템 대기 중 (알림 세부 설정 또는 OS 승인 필요)", "Pending (Allow in notification settings)")
-                            diagnosticState.isAndroid16OrHigher -> tr("승격 미지원 OS (일반 알림으로 정상 동작)", "Promotion unsupported on OS (Normal notification)")
-                            else -> tr("하위 호환 모드 (Android 15 이하 표준 헤드업 동작)", "Compatibility Mode (Android 15 or lower)")
+                            else -> tr("일반 알림 모드 (Android 15 / SDK 35 이하)", "Normal Notification Mode (Android 15 / SDK 35 or lower)")
                         },
                         actionLabel = if (diagnosticState.supportsPromotion && !diagnosticState.canPostPromotedNotifications) tr("승격 설정 열기", "Open Promotion Settings") else null,
                         onAction = {
@@ -448,8 +447,8 @@ fun LiveActivityDiagnosticDialog(
                         title = tr("AOSP Live Update 객체 자격 진단 (hasPromotableCharacteristics)", "AOSP Live Update Qualification (hasPromotableCharacteristics)"),
                         description = if (!diagnosticState.supportsPromotion) {
                             tr(
-                                "현재 OS 버전(API ${Build.VERSION.SDK_INT})은 상태바 승격(Promoted Ongoing)을 지원하지 않아 일반 진행 알림으로 정상 동작합니다.",
-                                "This OS version (API ${Build.VERSION.SDK_INT}) does not support status bar promotion; ongoing notifications work normally."
+                                "Android 15(SDK 35) 이하 OS(현재 API ${Build.VERSION.SDK_INT})는 일반 알림으로 분류되어 정상 동작합니다.",
+                                "Android 15 (SDK 35) or lower (API ${Build.VERSION.SDK_INT}) is classified as a normal ongoing notification."
                             )
                         } else if (diagnosticState.readinessIssues.isEmpty()) {
                             tr(

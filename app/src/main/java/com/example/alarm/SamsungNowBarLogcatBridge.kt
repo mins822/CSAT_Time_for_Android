@@ -217,7 +217,7 @@ object SamsungNowBarLogcatBridge {
             append(" (T0=").append(initialFlagPromoted).append(')')
             append(" | hasPromotable=").append(effectiveHasPromotable)
             append(" (posted=").append(postedHasPromotable).append(", active=").append(activeHasPromotable).append(')')
-            append(" | canPostPromoted=").append(canPostPromotedForGuide?.toString() ?: "N/A(36.0)")
+            append(" | canPostPromoted=").append(canPostPromotedForGuide?.toString() ?: "N/A(<=35)")
             append(" | requestPromotedExtra=").append(requestPromotedExtra)
             append(" | devOptionsEnabled=").append(devOptionsEnabled)
             append(" | ongoingActivityMeta=").append(ongoingMeta)

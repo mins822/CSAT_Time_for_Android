@@ -39,6 +39,7 @@ private object TimerNotificationReflectionCache {
 
     var setProgressMethod: java.lang.reflect.Method? = null
     var setStyledByProgressMethod: java.lang.reflect.Method? = null
+    var setProgressIndeterminateMethod: java.lang.reflect.Method? = null
     var setProgressTrackerIconMethod: java.lang.reflect.Method? = null
     var setProgressSegmentsMethod: java.lang.reflect.Method? = null
     var setStyleMethod: java.lang.reflect.Method? = null
@@ -64,6 +65,10 @@ private object TimerNotificationReflectionCache {
                 setProgressMethod = progressStyleClass?.getMethod("setProgress", Int::class.javaPrimitiveType)
                 try {
                     setStyledByProgressMethod = progressStyleClass?.getMethod("setStyledByProgress", Boolean::class.javaPrimitiveType)
+                } catch (_: Throwable) {
+                }
+                try {
+                    setProgressIndeterminateMethod = progressStyleClass?.getMethod("setProgressIndeterminate", Boolean::class.javaPrimitiveType)
                 } catch (_: Throwable) {
                 }
                 setProgressTrackerIconMethod = progressStyleClass?.getMethod("setProgressTrackerIcon", Icon::class.java)
@@ -1073,6 +1078,10 @@ class TimerWakeLockService : Service() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
+        if (backgroundBellJob?.isActive == true) {
+            super.onTaskRemoved(rootIntent)
+            return
+        }
         releaseAllWakeLocks()
         stopForegroundCompat()
         stopSelf()
@@ -1152,9 +1161,14 @@ class TimerWakeLockService : Service() {
         val safeContent = currentContentText.ifBlank { tr("진행 중", "Running") }
         val safeSub = currentSubText.ifBlank { if (currentIsStopwatchMode) tr("스톱워치", "Stopwatch") else tr("수능 타종 타이머", "CSAT Bell Timer") }
         val liveEnabled = isLiveNotificationsEnabled()
-        val applyLiveUpdate = liveEnabled && currentIsTimerActive && !userDismissedSession
+        // SDK 36.0 / 36.1 / 37+ 통일 Live Update 경로 적용; SDK 35 이하만 일반 알림으로 분류
+        val applyLiveUpdate = LiveUpdateSupport.isLiveUpdateSupported &&
+            liveEnabled &&
+            currentIsTimerActive &&
+            !userDismissedSession
         val chronometerAnchor = anchoredChronometerBaseMs
-        val activeChronometerRunning = applyLiveUpdate &&
+        val activeChronometerRunning = currentIsTimerActive &&
+            !userDismissedSession &&
             !currentIsPaused &&
             !currentIsFinished &&
             chronometerAnchor > 0L &&
@@ -1247,22 +1261,6 @@ class TimerWakeLockService : Service() {
 
     private fun logRuntimePromotionStatus(notification: Notification) {
         if (!LiveUpdateSupport.canRequestPromotion) {
-            if (Build.VERSION.SDK_INT >= 36) {
-                val deviceProfile = LiveUpdateLogcatInspector.collectDeviceSystemProfile(this)
-                PlaybackLogger.logEventIfEnabled(
-                    this,
-                    "TIMER_LIVE_UPDATE_CHECK",
-                    "LiveUpdate 점검=INFO(이 OS 버전은 상태바 승격 미지원 SDK ${Build.VERSION.SDK_INT} — 일반 진행 알림으로 동작) | style=$lastAppliedLiveStyleName | progress=$currentProgressCurrent/$currentProgressMax | DEVICE=[${deviceProfile.toLogSummary()}]"
-                )
-                SamsungNowBarLogcatBridge.maybeScheduleLogOnlyRecheckOnApi36Samsung(
-                    context = this,
-                    notificationId = NOTIFICATION_ID,
-                    channelId = CHANNEL_ID,
-                    serviceName = "TimerWakeLockService",
-                    postedNotification = notification,
-                    deviceProfile = deviceProfile
-                )
-            }
             return
         }
         val nm = notificationManager ?: getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager
@@ -1428,29 +1426,16 @@ class TimerWakeLockService : Service() {
                 }
             }
 
-            if (applyLiveUpdate) {
+            var styleApplied = false
+
+            if (applyLiveUpdate && Build.VERSION.SDK_INT >= 36) {
                 TimerNotificationReflectionCache.initialize()
 
-                if (Build.VERSION.SDK_INT >= 36) {
-                    // 실행 중(Chronometer 활성)에는 setShortCriticalText를 비워 두어 OS 칩에 실시간 타이머가 자동 표시되게 합니다.
-                    if (!activeChronometerRunning && chipText.isNotBlank()) {
-                        LiveUpdateSupport.applyShortCriticalTextSafely(builder, chipText)
-                    }
-                    if (LiveUpdateSupport.canRequestPromotion) {
-                        LiveUpdateSupport.applyRequestPromotedOngoingSafely(builder, true)
-                    }
-                } else {
-                    if (!activeChronometerRunning && chipText.isNotBlank()) {
-                        try {
-                            TimerNotificationReflectionCache.setShortCriticalTextMethod?.invoke(builder, chipText)
-                        } catch (_: Exception) {
-                        }
-                    }
-                    try {
-                        TimerNotificationReflectionCache.setRequestPromotedOngoingMethod?.invoke(builder, true)
-                    } catch (_: Exception) {
-                    }
+                // 실행 중(Chronometer 활성)에는 setShortCriticalText를 비워 두어 OS 칩에 실시간 타이머가 자동 표시되게 합니다.
+                if (!activeChronometerRunning && chipText.isNotBlank()) {
+                    LiveUpdateSupport.applyShortCriticalTextSafely(builder, chipText)
                 }
+                LiveUpdateSupport.applyRequestPromotedOngoingSafely(builder, true)
 
                 builder.addExtras(
                     Bundle().apply {
@@ -1464,26 +1449,25 @@ class TimerWakeLockService : Service() {
                 val effectiveMax = currentProgressMax.coerceAtLeast(1)
                 val effectiveProgress = currentProgressCurrent.coerceIn(0, effectiveMax)
 
-                var styleApplied = false
-
-                // Android 16 (API 36.0 & 36.1) 및 Android 17 (API 37+) 통일: Notification.ProgressStyle 프로그레스 바 적용
-                if (Build.VERSION.SDK_INT >= 36) {
-                    try {
-                        // 경과 구간은 단일 Neutral Gray, 잔여 구간은 앰비언트 핵심 색상을 직접 렌더링하기 위해 setStyledByProgress(false) 적용
-                        val style = Notification.ProgressStyle()
-                        style.setStyledByProgress(false)
-                        style.setProgress(effectiveProgress)
-                        style.setProgressTrackerIcon(trackerIcon)
-                        val segments = buildAndroid16ProgressSegments()
-                        if (segments.isNotEmpty()) {
-                            style.setProgressSegments(segments)
-                        }
-                        builder.setStyle(style)
-                        styleApplied = true
-                        lastAppliedLiveStyleName = "ProgressStyle"
-                    } catch (t: Throwable) {
-                        Log.w("TimerWakeLockService", "Android 16+ ProgressStyle 적용 실패: ${t.message}")
+                // Android 16 (SDK 36.0 & 36.1 동일 확장) 및 Android 17 (SDK 37+) 통일:
+                // Notification.ProgressStyle 프로그레스 바 적용 (개별 선택 세터 예외 시에도 프로그레스 바 적용 보장)
+                try {
+                    val style = Notification.ProgressStyle()
+                    val segments = buildAndroid16ProgressSegments()
+                    val maxFromSegments = segments.sumOf { it.length }.coerceAtLeast(1)
+                    val clampedProgress = effectiveProgress.coerceIn(0, maxFromSegments)
+                    runCatching { style.setStyledByProgress(false) }
+                    runCatching { style.setProgressIndeterminate(false) }
+                    if (segments.isNotEmpty()) {
+                        runCatching { style.setProgressSegments(segments) }
                     }
+                    style.setProgress(clampedProgress)
+                    runCatching { style.setProgressTrackerIcon(trackerIcon) }
+                    builder.setStyle(style)
+                    styleApplied = true
+                    lastAppliedLiveStyleName = "ProgressStyle"
+                } catch (t: Throwable) {
+                    Log.w("TimerWakeLockService", "Android 16+ ProgressStyle 적용 실패: ${t.message}")
                 }
 
                 if (!styleApplied) {
@@ -1495,9 +1479,8 @@ class TimerWakeLockService : Service() {
                             TimerNotificationReflectionCache.setStyledByProgressMethod?.let {
                                 runCatching { it.invoke(styleObj, false) }
                             }
-                            setProgress.invoke(styleObj, effectiveProgress)
-                            TimerNotificationReflectionCache.setProgressTrackerIconMethod?.let {
-                                runCatching { it.invoke(styleObj, trackerIcon) }
+                            TimerNotificationReflectionCache.setProgressIndeterminateMethod?.let {
+                                runCatching { it.invoke(styleObj, false) }
                             }
                             TimerNotificationReflectionCache.setProgressSegmentsMethod?.let {
                                 val segments = buildReflectiveProgressSegments()
@@ -1505,7 +1488,12 @@ class TimerWakeLockService : Service() {
                                     runCatching { it.invoke(styleObj, segments) }
                                 }
                             }
+                            setProgress.invoke(styleObj, effectiveProgress)
+                            TimerNotificationReflectionCache.setProgressTrackerIconMethod?.let {
+                                runCatching { it.invoke(styleObj, trackerIcon) }
+                            }
                             TimerNotificationReflectionCache.setStyleMethod?.invoke(builder, styleObj)
+                            styleApplied = true
                             lastAppliedLiveStyleName = "ProgressStyle(Reflect)"
                         } catch (_: Throwable) {
                         }
@@ -1513,7 +1501,8 @@ class TimerWakeLockService : Service() {
                 }
             }
 
-            if (!LiveUpdateSupport.hasProgressStyle && currentIsTimerActive) {
+            // SDK 35 이하 일반 알림 또는 ProgressStyle 미적용 시 표준 프로그레스 바 표시
+            if (!styleApplied && currentIsTimerActive) {
                 val maxP = currentProgressMax.coerceAtLeast(1)
                 val curP = currentProgressCurrent.coerceIn(0, maxP)
                 builder.setProgress(maxP, curP, false)

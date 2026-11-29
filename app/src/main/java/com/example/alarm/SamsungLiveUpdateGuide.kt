@@ -125,9 +125,9 @@ object SamsungLiveUpdateGuide {
 
     fun policyStageLabel(tier: Tier): String = when (tier) {
         Tier.NOT_SAMSUNG -> "Non-Samsung (Standard Android)"
-        Tier.BEFORE_8 -> "One UI < 8.0 (Now Bar Live Update unsupported)"
-        Tier.ONE_UI_8_0 -> "Stage 1: One UI 8.0 (extra + Samsung allow layer, no 36.1 method)"
-        Tier.ONE_UI_8_5 -> "Stage 2: One UI 8.5 (36.1 API + Samsung allow layer)"
+        Tier.BEFORE_8 -> "One UI < 8.0 (SDK <= 35 Normal Notification)"
+        Tier.ONE_UI_8_0 -> "Stage 1: One UI 8.0 (SDK 36.0 unified 36.1 Live Update API + Samsung allow layer)"
+        Tier.ONE_UI_8_5 -> "Stage 2: One UI 8.5 (SDK 36.1 Live Update API + Samsung allow layer)"
         Tier.ONE_UI_9_PLUS -> "Stage 3: One UI 9.0+ (cumulative + Dev option ON/OFF verification)"
         Tier.UNKNOWN -> "Samsung One UI (version unknown)"
     }

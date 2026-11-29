@@ -58,18 +58,29 @@ object LiveUpdateSupport {
         }
     }
 
-    /** ProgressStyle, setShortCriticalText 사용 가능 (API 36.0 이상) */
+    /**
+     * Live Update(ProgressStyle + Promoted Ongoing) 지원 여부.
+     * - SDK 36.0, 36.1, 37+ : SDK 36.1 Live Update 코드 경로를 36.0까지 동일하게 확장 적용
+     * - SDK 35 이하 : 일반 알림으로 분류
+     */
+    val isLiveUpdateSupported: Boolean
+        get() = supportsLiveUpdate(Build.VERSION.SDK_INT)
+
+    /** ProgressStyle, setShortCriticalText 사용 가능 (API 36.0 이상 통일, API 35 이하 일반 알림) */
     val hasProgressStyle: Boolean
         get() = supportsProgressStyle(Build.VERSION.SDK_INT)
 
     /**
      * Live Update 승격 요청 경로 활성화 여부.
-     * SDK 36.0과 36.1의 동작을 통일하여 Android 16 (API 36) 이상에서 동일하게 동작합니다.
+     * SDK 36.1의 Live Update 코드를 SDK 36.0까지 그대로 확장하여 API 36 이상(36.0, 36.1, 37+)에서 동일하게 동작합니다.
+     * SDK 35 이하만 일반 알림으로 분류됩니다.
      * 실제 36.0 프레임워크에 36.1 메서드가 없는 기기에서도 크래시하지 않도록
      * 아래 안전한 래퍼 메서드(`*Safely`)를 통해 호출합니다.
      */
     val canRequestPromotion: Boolean
         get() = supportsPromotion(Build.VERSION.SDK_INT)
+
+    internal fun supportsLiveUpdate(sdkInt: Int): Boolean = sdkInt >= 36
 
     internal fun supportsProgressStyle(sdkInt: Int): Boolean = sdkInt >= 36
 

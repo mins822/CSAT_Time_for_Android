@@ -274,7 +274,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
             com.example.alarm.AppStateManager.executionState.collect { execState ->
                 val s = _uiState.value
                 val isRunning = s.phase == CsatTimerPhase.RISE || s.phase == CsatTimerPhase.HOLD
-                if (isRunning) {
+                if (isRunning || s.isFullscreen) {
                     // 포그라운드/백그라운드/화면꺼짐 전환 시 화면 WakeLock(SCREEN_BRIGHT_WAKE_LOCK) 즉시 동기화
                     syncWakeLockService(asUpdateOnly = true)
                 }
@@ -1531,12 +1531,12 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         // 백그라운드 전환/주머니 속 화면 켜짐으로 인한 발열 및 배터리 소모를 원천 차단합니다.
         val shouldHoldScreenWakeLock = isForegroundUi && (s.isFullscreen || (isRunning && s.keepScreenOn))
         val shouldKeepCpuWakeLock = isRunning && !s.isPaused && !s.isFinished
-        val isLiveAllowed = appPrefs.getBoolean("live_notifications_enabled", true) &&
-            !appPrefs.getBoolean("dev_disable_live_notifications", false)
-        val shouldShowLiveUpdate = isRunning && isLiveAllowed
+        // 실시간 알림이 꺼져 있거나 SDK 35 이하(일반 알림 모드)라도 타이머/스톱워치가 실행 중이면
+        // 앱을 나간 뒤에도 포그라운드 서비스와 일반 알림을 유지합니다.
+        val shouldKeepServiceAlive = shouldHoldScreenWakeLock || isRunning
         val appCtx = getApplication<Application>().applicationContext
 
-        if (shouldHoldScreenWakeLock || shouldShowLiveUpdate) {
+        if (shouldKeepServiceAlive) {
             val isKo = isKorean()
             val ambientPalette = CsatLiveUpdateBuilder.resolveAmbientPalette(appCtx)
             if (s.isStopwatchMode) {
