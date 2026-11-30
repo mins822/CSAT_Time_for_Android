@@ -95,8 +95,7 @@ fun MainLayout(
     ) {
         composable(NavigationViewModel.ROUTE_MAIN_NAVIGATION) { navBackStackEntry ->
             val navigationViewModel: NavigationViewModel = viewModel(viewModelStoreOwner = navBackStackEntry)
-            // 타종 ViewModel을 메인 네비게이션 루트에 상주시켜 어느 탭에 있든 타종 예약 시각 도달 시 즉시 Start 되도록 보장
-            @Suppress("UNUSED_VARIABLE")
+            // 타종 ViewModel을 메인 네비게이션 루트에 상주시켜 타종·설정 간 단일 상태(Single Source of Truth) 및 예약 시각 자동 시작 보장
             val persistentCsatTimerVm: com.example.ui.screens.timer.CsatTimerViewModel = viewModel(viewModelStoreOwner = navBackStackEntry)
             val selectedTab by navigationViewModel.activeTabIndex.collectAsStateWithLifecycle()
             val selectedSettingsCategoryId by navigationViewModel.selectedSettingsCategoryId.collectAsStateWithLifecycle()
@@ -585,6 +584,7 @@ fun MainLayout(
                             mobileSettingsDetailCategoryId = mobileSettingsDetailCategoryId,
                             onMobileSettingsDetailCategoryChange = { navigationViewModel.setMobileSettingsDetailCategory(it) },
                             viewModel = viewModel,
+                            csatTimerVm = persistentCsatTimerVm,
                             selectedGroupFilter = selectedGroupFilter,
                             isTestingSound = isTestingSound,
                             testingSoundUri = testingSoundUri,
@@ -723,12 +723,19 @@ fun MainLayout(
                                     viewModel.testPlaySound(sound.uriPath, 0.8f)
                                 },
                                 onSelectSetting = { setting ->
-                                    if (setting.action == "OPEN_AMBIENT") {
-                                        isAmbientOnlyMode = true
-                                        isSearchActive = false
-                                    } else {
-                                        navigateToTab(setting.tabIndex)
-                                        viewModel.setPendingSettingsScrollIndex(setting.scrollIndex)
+                                    when (setting.action) {
+                                        "OPEN_AMBIENT" -> {
+                                            isAmbientOnlyMode = true
+                                            isSearchActive = false
+                                        }
+                                        "OPEN_RESERVATION" -> {
+                                            isSearchActive = false
+                                            openReservationFromBell()
+                                        }
+                                        else -> {
+                                            navigateToTab(setting.tabIndex)
+                                            viewModel.setPendingSettingsScrollIndex(setting.scrollIndex)
+                                        }
                                     }
                                 },
                                 onDeveloperModeToggle = { viewModel.setDeveloperModeEnabled(it) },
@@ -901,6 +908,7 @@ fun MainLayout(
                                     mobileSettingsDetailCategoryId = mobileSettingsDetailCategoryId,
                                     onMobileSettingsDetailCategoryChange = { navigationViewModel.setMobileSettingsDetailCategory(it) },
                                     viewModel = viewModel,
+                                    csatTimerVm = persistentCsatTimerVm,
                                     selectedGroupFilter = selectedGroupFilter,
                                     isTestingSound = isTestingSound,
                                     testingSoundUri = testingSoundUri,
@@ -1081,12 +1089,19 @@ fun MainLayout(
                                                 viewModel.testPlaySound(sound.uriPath, 0.8f)
                                             },
                                             onSelectSetting = { setting ->
-                                                if (setting.action == "OPEN_AMBIENT") {
-                                                    isAmbientOnlyMode = true
-                                                    isSearchActive = false
-                                                } else {
-                                                    navigateToTab(setting.tabIndex)
-                                                    viewModel.setPendingSettingsScrollIndex(setting.scrollIndex)
+                                                when (setting.action) {
+                                                    "OPEN_AMBIENT" -> {
+                                                        isAmbientOnlyMode = true
+                                                        isSearchActive = false
+                                                    }
+                                                    "OPEN_RESERVATION" -> {
+                                                        isSearchActive = false
+                                                        openReservationFromBell()
+                                                    }
+                                                    else -> {
+                                                        navigateToTab(setting.tabIndex)
+                                                        viewModel.setPendingSettingsScrollIndex(setting.scrollIndex)
+                                                    }
                                                 }
                                             },
                                             onDeveloperModeToggle = { viewModel.setDeveloperModeEnabled(it) },
@@ -1296,6 +1311,7 @@ private fun MainContentScreen(
     mobileSettingsDetailCategoryId: String?,
     onMobileSettingsDetailCategoryChange: (String?) -> Unit,
     viewModel: SoundViewModel,
+    csatTimerVm: com.example.ui.screens.timer.CsatTimerViewModel,
     selectedGroupFilter: Long?,
     isTestingSound: Boolean,
     testingSoundUri: String? = null,
@@ -1418,6 +1434,7 @@ private fun MainContentScreen(
             TimerScreen(
                 onPlayAlarmSound = { uri, vol -> viewModel.testPlaySound(uri, vol) },
                 viewModel = viewModel,
+                csatTimerVm = csatTimerVm,
                 isStopwatchMode = tab == 2,
                 isActiveTab = tab == selectedTab,
                 contentScaleProvider = contentScaleProvider,
@@ -1571,6 +1588,8 @@ private fun MainContentScreen(
                 pendingScrollIndex = pendingScrollIndex,
                 onResetScrollIndex = { viewModel.setPendingSettingsScrollIndex(null) },
                 onNavigateToTab = onNavigateToTab,
+                onOpenReservation = onOpenReservationFromBell,
+                csatTimerVm = csatTimerVm,
                 selectedCategoryId = selectedSettingsCategoryId,
                 onSelectCategoryId = onSelectSettingsCategoryId,
                 mobileDetailCategoryId = mobileSettingsDetailCategoryId,

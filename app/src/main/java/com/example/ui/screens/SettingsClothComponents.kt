@@ -114,6 +114,7 @@ internal fun SettingsClothCard(
     containerColor: Color? = null,
     border: BorderStroke? = null,
     verticalArrangement: Arrangement.Vertical = Arrangement.Center,
+    verticalSplitStretch: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -136,7 +137,8 @@ internal fun SettingsClothCard(
                 id = id,
                 shape = clothShape,
                 lift = effectiveLift,
-                clipOutInterior = true
+                clipOutInterior = true,
+                verticalSplitStretch = verticalSplitStretch
             )
             .clip(shape)
             .background(resolvedContainerColor)
@@ -169,6 +171,7 @@ internal fun SettingsClothSubTile(
     containerColor: Color? = null,
     border: BorderStroke? = null,
     verticalArrangement: Arrangement.Vertical = Arrangement.Center,
+    verticalSplitStretch: Boolean = false,
     onClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
@@ -191,7 +194,8 @@ internal fun SettingsClothSubTile(
                 id = id,
                 shape = clothShape,
                 lift = effectiveLift,
-                clipOutInterior = true
+                clipOutInterior = true,
+                verticalSplitStretch = verticalSplitStretch
             )
             .clip(shape)
             .background(resolvedContainerColor)

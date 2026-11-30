@@ -141,7 +141,8 @@ fun DeveloperOptionsSection(
             modifier = Modifier.fillMaxWidth(),
             shape = cardShape,
             clothShape = ClothLiftShape.RoundedRect(40.dp),
-            lift = 0.98f
+            lift = 0.98f,
+            verticalSplitStretch = true
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
                 // 0-1. 실시간 알림 비활성화 (개발자 테스트)

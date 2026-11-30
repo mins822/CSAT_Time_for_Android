@@ -88,14 +88,15 @@ fun TimerScreen(
     onTimerRunningChanged: (Boolean) -> Unit = {},
     onTimerModalOpenChanged: (Boolean) -> Unit = {},
     onNavigateToReservationTab: () -> Unit = {},
-    onSwitchToBellMode: () -> Unit = {}
+    onSwitchToBellMode: () -> Unit = {},
+    csatTimerVm: CsatTimerViewModel? = null
 ) {
     val context = LocalContext.current
     val isKo = isKoreanLocale()
     val view = LocalView.current
     val density = LocalDensity.current
 
-    val timerVm: CsatTimerViewModel = viewModel()
+    val timerVm: CsatTimerViewModel = csatTimerVm ?: viewModel()
     val liveState by timerVm.uiState.collectAsStateWithLifecycle()
 
     LaunchedEffect(isActiveTab, isStopwatchMode) {
@@ -236,61 +237,6 @@ fun TimerScreen(
                 if (w != null) {
                     WindowCompat.getInsetsController(w, view).show(WindowInsetsCompat.Type.systemBars())
                 }
-            }
-        }
-    }
-
-    // SAF Launcher: Pick English listening audio file (13:07)
-    val englishAudioPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    Intent.FLAG_GRANT_READ_URI_PERMISSION
-                )
-            }
-            val displayName = runCatching {
-                context.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME), null, null, null)?.use { c ->
-                    if (c.moveToFirst()) c.getString(0) else null
-                }
-            }.getOrNull() ?: uri.lastPathSegment ?: if (isKo) "듣기평가 음원" else "Listening Audio"
-            timerVm.setEnglishAudioFile(uri, displayName)
-        }
-    }
-
-    // SAF Launcher: Export Settings JSON
-    val exportJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.CreateDocument("application/json")
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val json = timerVm.buildExportJson()
-                context.contentResolver.openOutputStream(uri)?.use { out ->
-                    out.write(json.toByteArray(Charsets.UTF_8))
-                }
-                timerVm.showToast(if (isKo) "설정 JSON 파일을 저장했습니다." else "Saved settings JSON file.")
-            }.onFailure {
-                timerVm.showToast(if (isKo) "설정 저장 중 오류가 발생했습니다." else "Failed to save settings.")
-            }
-        }
-    }
-
-    // SAF Launcher: Import Settings JSON
-    val importJsonLauncher = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument()
-    ) { uri ->
-        if (uri != null) {
-            runCatching {
-                val text = context.contentResolver.openInputStream(uri)?.bufferedReader(Charsets.UTF_8)?.use {
-                    it.readText()
-                }
-                if (text != null) {
-                    timerVm.importSettingsJson(text)
-                }
-            }.onFailure {
-                timerVm.showToast(if (isKo) "설정 파일을 읽지 못했습니다." else "Failed to read settings file.")
             }
         }
     }
@@ -653,36 +599,10 @@ fun TimerScreen(
                     metrics = metrics,
                     onToggleMenu = timerVm::toggleMenu,
                     onToggleFullscreen = timerVm::toggleFullscreen,
-                    onSelectCategory = timerVm::selectMenuCategory,
-                    onOpenBuilder = { timerVm.openBuilder(initialStep = 1) },
-                    onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
-                    onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
-                    onBellVolumeChange = timerVm::setBellVolume,
-                    onEnglishVolumeChange = timerVm::setEnglishVolume,
-                    onScheduleTimeChange = timerVm::setScheduledStartHm,
-                    onToggleScheduleActive = timerVm::toggleScheduledStart,
-                    onToggleBookmarkDrawer = timerVm::toggleBookmarkDrawerExpanded,
-                    onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
-                    onCreateFolder = timerVm::createBookmarkFolder,
-                    onDeleteFolder = timerVm::deleteBookmarkFolder,
-                    onSaveCurrentBookmark = { name -> timerVm.saveCurrentAsBookmark(name) },
-                    onApplyBookmark = { bm -> timerVm.applyBookmark(bm, toDraftOnly = false) },
-                    onRenameBookmark = timerVm::renameBookmark,
-                    onOverwriteBookmark = timerVm::overwriteBookmarkWithCurrent,
-                    onDuplicateBookmark = timerVm::duplicateBookmark,
-                    onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
-                    onUndoDeleteBookmark = timerVm::restoreDeletedBookmark,
                     onSelectTheme = timerVm::setThemePref,
                     onToggleKeepScreenOn = timerVm::setKeepScreenOn,
                     onToggleMainBlur = timerVm::setMainBellBlurAnim,
                     onTogglePrepBlur = timerVm::setPrepBellBlurAnim,
-                    onOpenInfoModal = timerVm::openInfoModal,
-                    onExportJson = { exportJsonLauncher.launch("csat_timer_settings.json") },
-                    onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                    onOpenReservationTab = {
-                        timerVm.closeMenu()
-                        onNavigateToReservationTab()
-                    },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .statusBarsPadding()

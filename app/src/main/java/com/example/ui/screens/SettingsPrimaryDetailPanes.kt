@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.screens.timer.CsatThemePref
 import com.example.ui.utils.NavHapticHelper
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
@@ -56,7 +57,13 @@ internal fun DisplayThemeDetailPane(
     onAmbientIntensityChange: (Float) -> Unit,
     ambientColorPalette: Int,
     onAmbientColorPaletteSelect: (Int) -> Unit,
-    onEnterAmbientOnlyMode: () -> Unit
+    onEnterAmbientOnlyMode: () -> Unit,
+    csatThemePref: CsatThemePref = CsatThemePref.AUTO,
+    onSelectCsatTheme: (CsatThemePref) -> Unit = {},
+    mainBellBlurAnim: Boolean = true,
+    onToggleMainBlur: (Boolean) -> Unit = {},
+    prepBellBlurAnim: Boolean = true,
+    onTogglePrepBlur: (Boolean) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         // 1. 화면 테마 모드 선택 카드 (Tier-1 ClothLift + 내부 선택 타일 Tier-2 ClothLift)
@@ -209,19 +216,16 @@ internal fun DisplayThemeDetailPane(
         // 3. 하위 기능: 앰비언트 배경 섹션 카드 (Tier-1 ClothLift + 내부 Tier-2 ClothLift 알약 타일)
         var showAmbientSubSection by remember { mutableStateOf(true) }
         var showAmbientPaletteAccordion by remember { mutableStateOf(true) }
-        val ambientCardCorner by animateDpAsState(
-            targetValue = if (showAmbientSubSection) 40.dp else 28.dp,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
-            label = "ambientCardCorner"
-        )
         SettingsClothCard(
             id = "settings_theme_ambient_subcard",
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 84.dp)
                 .testTag("settings_theme_ambient_subcard"),
-            shape = RoundedCornerShape(ambientCardCorner),
-            clothShape = ClothLiftShape.RoundedRect(ambientCardCorner),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
             lift = 0.98f,
+            verticalSplitStretch = true,
             verticalArrangement = Arrangement.Top
         ) {
             Column(
@@ -422,17 +426,15 @@ internal fun DisplayThemeDetailPane(
                             }
 
                             // 3-3. 앰비언트 색상 지정 타일
-                            val paletteAccordionCorner by animateDpAsState(
-                                targetValue = if (showAmbientPaletteAccordion) 32.dp else 24.dp,
-                                animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
-                                label = "paletteAccordionCorner"
-                            )
                             SettingsClothSubTile(
                                 id = "settings_ambient_palette_card",
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(paletteAccordionCorner),
-                                clothShape = ClothLiftShape.RoundedRect(paletteAccordionCorner),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 60.dp),
+                                shape = RoundedCornerShape(28.dp),
+                                clothShape = ClothLiftShape.RoundedRect(28.dp),
                                 lift = 0.60f,
+                                verticalSplitStretch = true,
                                 verticalArrangement = Arrangement.Top
                             ) {
                                 Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 14.dp)) {
@@ -594,65 +596,265 @@ internal fun DisplayThemeDetailPane(
             }
         }
 
-        // 4. 상세 색상 설정 알약형 카드
-        var showThemeAccordion by remember { mutableStateOf(false) }
-        val advThemeCorner by animateDpAsState(
-            targetValue = if (showThemeAccordion) 40.dp else 28.dp,
-            animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
-            label = "advThemeCorner"
-        )
+        // 1.02 타종 화면 테마 카드 (자동 / 라이트 / 다크 / 세피아)
         SettingsClothCard(
-            id = "settings_theme_advanced_card",
-            onClick = { showThemeAccordion = !showThemeAccordion },
-            modifier = Modifier.fillMaxWidth(),
-            shape = RoundedCornerShape(advThemeCorner),
-            clothShape = ClothLiftShape.RoundedRect(advThemeCorner),
+            id = "settings_display_bell_theme_card",
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_display_bell_theme_card"),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
             lift = 0.98f,
             verticalArrangement = Arrangement.Top
         ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 16.dp)
-            ) {
+            Column(modifier = Modifier.padding(22.dp)) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
+                    modifier = Modifier.padding(horizontal = 2.dp)
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Icon(
-                            imageVector = Icons.Default.AutoFixHigh,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.width(12.dp))
+                    Icon(
+                        imageVector = Icons.Default.ColorLens,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
                         Text(
-                            text = tr("상세 색상 설정 (고급)", "Advanced Color Settings"),
+                            text = tr("타종 화면 테마", "Bell Screen Theme"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.onSurface
                         )
-                    }
-                    Icon(
-                        imageVector = if (showThemeAccordion) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = if (showThemeAccordion) tr("접기", "Collapse") else tr("펼치기", "Expand"),
-                        tint = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
-
-                com.example.ui.utils.ViscoelasticAnimatedVisibility(
-                    visible = showThemeAccordion,
-                    expandHeight = true
-                ) {
-                    Column(modifier = Modifier.padding(top = 14.dp)) {
                         Text(
                             text = tr(
-                                "준비 중인 상세 설정 메뉴입니다. 향후 업데이트에서 더 세밀한 색상 커스터마이징을 지원할 예정입니다.",
-                                "Coming soon. Future updates will support granular color customization."
+                                "타종 및 스톱워치 화면에 적용되는 전용 테마를 선택합니다.",
+                                "Choose a dedicated theme for the bell and stopwatch screens."
                             ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val bellThemeOptions = listOf(
+                    CsatThemePref.AUTO to tr("자동", "Auto"),
+                    CsatThemePref.LIGHT to tr("라이트", "Light"),
+                    CsatThemePref.DARK to tr("다크", "Dark"),
+                    CsatThemePref.SEPIA to tr("세피아", "Sepia")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    bellThemeOptions.forEach { (pref, label) ->
+                        val isSel = csatThemePref == pref
+                        SettingsClothSubTile(
+                            id = "settings_bell_theme_${pref.key}",
+                            onClick = { onSelectCsatTheme(pref) },
+                            shape = CircleShape,
+                            clothShape = ClothLiftShape.Pill,
+                            lift = if (isSel) 0.64f else 0.52f,
+                            isSelected = isSel,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_bell_theme_${pref.key}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 6.dp, vertical = 10.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isSel) FontWeight.ExtraBold else FontWeight.Medium
+                                    ),
+                                    color = if (isSel) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    maxLines = 1
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 1.03 시계 및 타종 시각 효과 카드 (본령/준비령 블러 + 시계 바늘 조작 안내)
+        SettingsClothCard(
+            id = "settings_display_bell_effects_card",
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_display_bell_effects_card"),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
+            lift = 0.98f,
+            verticalArrangement = Arrangement.Top
+        ) {
+            val blurSwitchColors = SwitchDefaults.colors(
+                checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                checkedThumbColor = MaterialTheme.colorScheme.primary,
+                uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                checkedBorderColor = Color.Transparent,
+                uncheckedBorderColor = Color.Transparent
+            )
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.padding(horizontal = 2.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.AutoFixHigh,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = tr("시계 및 타종 시각 효과", "Clock & Bell Visual Effects"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = tr(
+                                "타종 임박 시 배경 블러 애니메이션과 시계 바늘 조작 안내를 확인합니다.",
+                                "Configure pre-bell blur animations and clock hand controls."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                // 본령 종료 전 블러 애니메이션
+                SettingsClothSubTile(
+                    id = "settings_main_blur_tile",
+                    onClick = { onToggleMainBlur(!mainBellBlurAnim) },
+                    shape = RoundedCornerShape(24.dp),
+                    clothShape = ClothLiftShape.RoundedRect(24.dp),
+                    lift = 0.56f,
+                    isSelected = mainBellBlurAnim,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_main_blur_tile")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("본령 종료 전 블러 애니메이션", "Pre-End Blur Animation (Main)"),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = tr(
+                                    "종료 10분~1분 전 +10%, 1분~10초 전 +40%, 10초~0초 +90% 연속 강화 후 타종 시 완화",
+                                    "Gradually increases glow +10% (10m–1m), +40% (1m–10s), +90% (10s–0s) before bell"
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = mainBellBlurAnim,
+                            onCheckedChange = onToggleMainBlur,
+                            colors = blurSwitchColors
+                        )
+                    }
+                }
+
+                // 준비령 종료 전 블러 애니메이션
+                SettingsClothSubTile(
+                    id = "settings_prep_blur_tile",
+                    onClick = { onTogglePrepBlur(!prepBellBlurAnim) },
+                    shape = RoundedCornerShape(24.dp),
+                    clothShape = ClothLiftShape.RoundedRect(24.dp),
+                    lift = 0.56f,
+                    isSelected = prepBellBlurAnim,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("settings_prep_blur_tile")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 14.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = tr("준비령 종료 전 블러 애니메이션", "Pre-Start Blur Animation (Prep)"),
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(3.dp))
+                            Text(
+                                text = tr(
+                                    "본령 시작 1분~10초 전 +10%, 10초~0초 +40% 연속 강화 후 타종 시 완화",
+                                    "Gradually increases glow +10% (1m–10s) and +40% (10s–0s) before main bell"
+                                ),
+                                style = MaterialTheme.typography.bodySmall.copy(lineHeight = 17.sp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        Switch(
+                            checked = prepBellBlurAnim,
+                            onCheckedChange = onTogglePrepBlur,
+                            colors = blurSwitchColors
+                        )
+                    }
+                }
+
+                // 시계 바늘 조작 안내 (정보 표시)
+                Surface(
+                    shape = RoundedCornerShape(20.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.TouchApp,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Column {
+                            Text(
+                                text = tr("시계 바늘 조작 안내", "Clock Hand Control Tip"),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Text(
+                                text = tr(
+                                    "타종 실행 중 시침·분침·초침을 길게 눌러 드래그하면 원하는 시각으로 이동할 수 있습니다.",
+                                    "Long-press and drag the hour, minute, or second hand while running to seek time."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
             }

@@ -2,9 +2,13 @@ package com.example.ui.screens
 
 import android.app.AlarmManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.Build
+import android.provider.OpenableColumns
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -25,6 +29,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.EventNote
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -46,12 +52,15 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.alarm.LogCategory
 import com.example.alarm.LogCategoryGroup
 import com.example.data.local.AppStorageManager
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
+import com.example.ui.viewmodel.NavigationViewModel
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.BasePageHeader
 import com.example.ui.components.BasePageLayout
@@ -59,9 +68,17 @@ import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.ExportDataDialog
 import com.example.ui.components.LiveActivityDiagnosticDialog
 import com.example.ui.components.TopSafeZoneSpacer
+import com.example.ui.screens.timer.CsatAdaptiveMetrics
+import com.example.ui.screens.timer.CsatBuilderModal
+import com.example.ui.screens.timer.CsatInfoModal
+import com.example.ui.screens.timer.CsatPalettes
+import com.example.ui.screens.timer.CsatThemePref
+import com.example.ui.screens.timer.CsatTimerViewModel
+import com.example.ui.screens.timer.CsatToastOverlay
 import com.example.ui.utils.NavHapticHelper
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
+import kotlin.math.roundToInt
 
 @Composable
 fun SettingsScreen(
@@ -148,6 +165,8 @@ fun SettingsScreen(
     pendingScrollIndex: Int? = null,
     onResetScrollIndex: () -> Unit = {},
     onNavigateToTab: (Int) -> Unit = {},
+    onOpenReservation: () -> Unit = {},
+    csatTimerVm: CsatTimerViewModel? = null,
     selectedCategoryId: String? = null,
     onSelectCategoryId: ((String?) -> Unit)? = null,
     mobileDetailCategoryId: String? = null,
@@ -158,6 +177,75 @@ fun SettingsScreen(
     val configuration = LocalConfiguration.current
     val isWideScreen = configuration.screenWidthDp >= 600
     val cardShape = remember { RoundedCornerShape(40.dp) }
+    val isKo = isKoreanLocale()
+
+    val timerVm: CsatTimerViewModel = csatTimerVm ?: viewModel()
+    val csatState by timerVm.uiState.collectAsStateWithLifecycle()
+
+    LaunchedEffect(allCustomSounds) {
+        timerVm.syncCustomSounds(allCustomSounds)
+    }
+
+    // SAF Launchers (영어 듣기 음원 & 타종 설정 JSON — 설정 02. 타종 및 재생에서 관리)
+    val englishAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                localContext.contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION
+                )
+            }
+            var displayName: String? = null
+            runCatching {
+                localContext.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && cursor.moveToFirst()) {
+                        displayName = cursor.getString(nameIdx)
+                    }
+                }
+            }
+            timerVm.setEnglishAudioFile(uri, displayName ?: uri.lastPathSegment ?: "listening_audio")
+        }
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val json = timerVm.buildExportJson()
+                localContext.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                timerVm.showToast(if (isKo) "타종 설정 JSON 저장 완료" else "Bell settings JSON exported")
+            }.onFailure {
+                timerVm.showToast(if (isKo) "JSON 저장에 실패했습니다." else "Failed to export JSON.")
+            }
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                localContext.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.onSuccess { text ->
+                if (!text.isNullOrBlank()) {
+                    timerVm.importSettingsJson(text)
+                }
+            }.onFailure {
+                timerVm.showToast(if (isKo) "JSON 파일을 읽을 수 없습니다." else "Unable to read JSON file.")
+            }
+        }
+    }
+
+    var infoModalSectionIndex by remember { mutableIntStateOf(0) }
+    var autoExpandPresets by remember { mutableStateOf(false) }
+    var autoExpandJson by remember { mutableStateOf(false) }
 
     val versionName = remember {
         try {
@@ -216,6 +304,8 @@ fun SettingsScreen(
     LaunchedEffect(pendingScrollIndex, developerModeEnabled) {
         pendingScrollIndex?.let { index ->
             val targetCategory = SettingsCategoryId.fromSearchScrollIndex(index, developerModeEnabled)
+            autoExpandPresets = (index == SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
+            autoExpandJson = (index == SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
             updateSelectedCategory(targetCategory)
             updateMobileDetailCategory(targetCategory)
             onResetScrollIndex()
@@ -264,17 +354,48 @@ fun SettingsScreen(
                 onAmbientIntensityChange = onAmbientIntensityChange,
                 ambientColorPalette = ambientColorPalette,
                 onAmbientColorPaletteSelect = onAmbientColorPaletteSelect,
-                onEnterAmbientOnlyMode = onEnterAmbientOnlyMode
+                onEnterAmbientOnlyMode = onEnterAmbientOnlyMode,
+                csatThemePref = csatState.themePref,
+                onSelectCsatTheme = timerVm::setThemePref,
+                mainBellBlurAnim = csatState.mainBellBlurAnim,
+                onToggleMainBlur = timerVm::setMainBellBlurAnim,
+                prepBellBlurAnim = csatState.prepBellBlurAnim,
+                onTogglePrepBlur = timerVm::setPrepBellBlurAnim
             )
-            SettingsCategoryId.AUDIO -> AudioSettingsDetailPane(
+            SettingsCategoryId.BELL_PLAYBACK -> BellPlaybackSettingsDetailPane(
                 cardShape = cardShape,
+                csatState = csatState,
+                autoExpandPresets = autoExpandPresets,
+                autoExpandJson = autoExpandJson,
+                onOpenBuilder = { timerVm.openBuilder(initialStep = 1) },
+                onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
+                onCreateFolder = timerVm::createBookmarkFolder,
+                onDeleteFolder = timerVm::deleteBookmarkFolder,
+                onSaveCurrentBookmark = { name, folderId ->
+                    timerVm.saveCurrentAsBookmark(name = name, folderId = folderId, useBuilderDraft = false)
+                },
+                onApplyBookmark = { bm -> timerVm.applyBookmark(bm, toDraftOnly = false) },
+                onRenameBookmark = timerVm::renameBookmark,
+                onOverwriteBookmark = timerVm::overwriteBookmarkWithCurrent,
+                onDuplicateBookmark = timerVm::duplicateBookmark,
+                onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
+                onUndoDeleteBookmark = timerVm::restoreDeletedBookmark,
+                onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
+                onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
+                onBellVolumeChange = timerVm::setBellVolume,
+                onEnglishVolumeChange = timerVm::setEnglishVolume,
                 audioStreamUsageMode = audioStreamUsageMode,
                 onAudioStreamUsageModeChange = onAudioStreamUsageModeChange,
                 defaultVolume = defaultVolume,
                 onDefaultVolumeChange = onDefaultVolumeChange,
                 isTestingSound = isTestingSound,
                 onTestPlaySound = onTestPlaySound,
-                onStopTestSound = onStopTestSound
+                onStopTestSound = onStopTestSound,
+                onScheduleTimeChange = timerVm::setScheduledStartHm,
+                onToggleScheduleActive = timerVm::toggleScheduledStart,
+                onToggleKeepScreenOn = timerVm::setKeepScreenOn,
+                onExportJson = { exportJsonLauncher.launch("csat_bell_settings.json") },
+                onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
             )
             SettingsCategoryId.VIBRATION -> VibrationSettingsDetailPane(
                 cardShape = cardShape,
@@ -295,16 +416,7 @@ fun SettingsScreen(
                 rememberGroupTimeoutMinutes = rememberGroupTimeoutMinutes,
                 onRememberGroupTimeoutChange = onRememberGroupTimeoutChange
             )
-            SettingsCategoryId.PERMISSIONS -> PermissionsSettingsDetailPane(
-                cardShape = cardShape,
-                isExactAlarmAllowed = isExactAlarmAllowed,
-                liveNotificationsEnabled = liveNotificationsEnabled,
-                onLiveNotificationsToggle = onLiveNotificationsToggle,
-                blockNotificationSettingsRedirect = blockNotificationSettingsRedirect,
-                onBlockNotificationSettingsRedirectToggle = onBlockNotificationSettingsRedirectToggle,
-                onOpenLiveActivityDiagnostic = { showLiveActivityDiagnosticDialog = true }
-            )
-            SettingsCategoryId.BACKUP -> DataManagementDetailPane(
+            SettingsCategoryId.DATA_MANAGEMENT -> DataManagementDetailPane(
                 cardShape = cardShape,
                 customSounds = allCustomSounds,
                 isTestingSound = isTestingSound,
@@ -323,9 +435,22 @@ fun SettingsScreen(
                 onRefreshManagedStorage = onRefreshManagedStorage,
                 onCleanupOrphanedStorage = onCleanupOrphanedStorage
             )
+            SettingsCategoryId.PERMISSIONS -> PermissionsSettingsDetailPane(
+                cardShape = cardShape,
+                isExactAlarmAllowed = isExactAlarmAllowed,
+                liveNotificationsEnabled = liveNotificationsEnabled,
+                onLiveNotificationsToggle = onLiveNotificationsToggle,
+                blockNotificationSettingsRedirect = blockNotificationSettingsRedirect,
+                onBlockNotificationSettingsRedirectToggle = onBlockNotificationSettingsRedirectToggle,
+                onOpenLiveActivityDiagnostic = { showLiveActivityDiagnosticDialog = true }
+            )
             SettingsCategoryId.APP_INFO -> AppInfoSettingsDetailPane(
                 cardShape = cardShape,
-                displayVersion = displayVersion
+                displayVersion = displayVersion,
+                onOpenCsatInfoSection = { secIdx ->
+                    infoModalSectionIndex = secIdx
+                    timerVm.openInfoModal()
+                }
             )
             SettingsCategoryId.DEVELOPER -> DeveloperOptionsSection(
                 cardShape = cardShape,
@@ -358,13 +483,17 @@ fun SettingsScreen(
         }
     }
 
-    val isKo = isKoreanLocale()
     val categoryStatusSummary: (SettingsCategoryId) -> String = remember(
         isKo,
         themeMode,
         dynamicColorEnabled,
         ambientEnabled,
         ambientIntensity,
+        csatState.themePref,
+        csatState.customConfig.selectedIds.size,
+        csatState.bellVolume,
+        csatState.englishAudioName,
+        csatState.scheduledStartActive,
         audioStreamUsageMode,
         defaultVolume,
         defaultVibrate,
@@ -382,30 +511,38 @@ fun SettingsScreen(
             when (cat) {
                 SettingsCategoryId.DISPLAY -> {
                     val modeText = when (themeMode) {
-                        1 -> if (isKo) "라이트 모드" else "Light Mode"
-                        2 -> if (isKo) "다크 모드" else "Dark Mode"
-                        else -> if (isKo) "시스템 설정" else "System Default"
+                        1 -> if (isKo) "라이트" else "Light"
+                        2 -> if (isKo) "다크" else "Dark"
+                        else -> if (isKo) "시스템" else "System"
                     }
-                    val dynText = if (dynamicColorEnabled) {
-                        if (isKo) "동적 색상" else "Dynamic Color"
-                    } else {
-                        if (isKo) "기본 컬러" else "Default Color"
+                    val bellThemeText = when (csatState.themePref) {
+                        CsatThemePref.AUTO -> if (isKo) "타종 자동" else "Bell Auto"
+                        CsatThemePref.LIGHT -> if (isKo) "타종 라이트" else "Bell Light"
+                        CsatThemePref.DARK -> if (isKo) "타종 다크" else "Bell Dark"
+                        CsatThemePref.SEPIA -> if (isKo) "타종 세피아" else "Bell Sepia"
                     }
                     val ambText = if (ambientEnabled) {
                         if (isKo) "앰비언트 ${(ambientIntensity * 100).toInt()}%" else "Ambient ${(ambientIntensity * 100).toInt()}%"
                     } else {
                         if (isKo) "앰비언트 꺼짐" else "Ambient Off"
                     }
-                    "$modeText · $dynText · $ambText"
+                    "$modeText · $bellThemeText · $ambText"
                 }
-                SettingsCategoryId.AUDIO -> {
-                    val streamLabel = if (audioStreamUsageMode == "USAGE_ALARM") {
-                        if (isKo) "표준 알람 스트림" else "Standard Alarm Stream"
+                SettingsCategoryId.BELL_PLAYBACK -> {
+                    val bellCount = csatState.customConfig.selectedIds.size
+                    val bellVolPct = (csatState.bellVolume * 100f).roundToInt()
+                    val audioTag = if (csatState.englishAudioName != null) {
+                        if (isKo) "듣기 등록됨" else "Audio Set"
+                    } else if (csatState.scheduledStartActive) {
+                        if (isKo) "시작 예약 활성" else "Scheduled"
                     } else {
-                        if (isKo) "미디어 스트림" else "Media Stream"
+                        if (audioStreamUsageMode == "USAGE_ALARM") {
+                            if (isKo) "알람 스트림" else "Alarm Stream"
+                        } else {
+                            if (isKo) "미디어 스트림" else "Media Stream"
+                        }
                     }
-                    val volText = if (isKo) "기본 음량 ${(defaultVolume * 100).toInt()}%" else "Default Vol ${(defaultVolume * 100).toInt()}%"
-                    "$streamLabel · $volText"
+                    if (isKo) "타종 ${bellCount}개 · 음량 ${bellVolPct}% · $audioTag" else "$bellCount bells · Vol ${bellVolPct}% · $audioTag"
                 }
                 SettingsCategoryId.VIBRATION -> when {
                     defaultVibrate && enableHapticOnToggle -> if (isKo) "알람 동시 진동 · 내비게이션 햅틱 켜짐" else "Schedule vibration & haptics on"
@@ -426,6 +563,14 @@ fun SettingsScreen(
                     }
                     "$searchLabel · $memLabel"
                 }
+                SettingsCategoryId.DATA_MANAGEMENT -> {
+                    val pathSummary = if (backupExportPath.isNullOrEmpty()) {
+                        if (isKo) "기본 Download 백업" else "Default Download Folder"
+                    } else {
+                        if (isKo) "지정 폴더 백업" else "Custom Backup Folder"
+                    }
+                    if (isKo) "사운드 목록 관리 · $pathSummary" else "Sound Library · $pathSummary"
+                }
                 SettingsCategoryId.PERMISSIONS -> {
                     val exactLabel = if (isExactAlarmAllowed) {
                         if (isKo) "정확 알람 허용" else "Exact Alarm Allowed"
@@ -439,15 +584,7 @@ fun SettingsScreen(
                     }
                     "$exactLabel · $liveLabel"
                 }
-                SettingsCategoryId.BACKUP -> {
-                    val pathSummary = if (backupExportPath.isNullOrEmpty()) {
-                        if (isKo) "기본 Download 백업" else "Default Download Folder"
-                    } else {
-                        if (isKo) "지정 폴더 백업" else "Custom Backup Folder"
-                    }
-                    if (isKo) "사운드 목록 관리 · $pathSummary" else "Sound Library · $pathSummary"
-                }
-                SettingsCategoryId.APP_INFO -> if (isKo) "버전 $displayVersion · 수능타임" else "Version $displayVersion · CSAT Time"
+                SettingsCategoryId.APP_INFO -> if (isKo) "수능 타종 정보 · 버전 $displayVersion" else "CSAT Bell Info · v$displayVersion"
                 SettingsCategoryId.DEVELOPER -> if (isLoggingActive) {
                     if (isKo) "개발자 진단 활성 · 로깅 기록 중" else "Developer Diagnostics · Logging Active"
                 } else {
@@ -457,141 +594,223 @@ fun SettingsScreen(
         }
     }
 
-    BasePageLayout(modifier = modifier) {
-        if (isWideScreen) {
-            // 🖥️ 태블릿 및 폴더블 내부 대화면: 상단 공통 헤더 아래에서 좌측('빠른 화면 이동' 최상단)과 우측(하위 영역 최상단)의 수평 라인을 1:1 정렬
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("settings_tablet_two_pane")
-            ) {
-                TopSafeZoneSpacer()
-                BasePageHeader(
-                    title = tr("설정", "Settings"),
-                    description = tr("좌측 항목을 선택하면 우측에서 세부 옵션을 바로 제어할 수 있습니다.", "Select a category on the left to configure details on the right."),
-                    modifier = Modifier.padding(horizontal = 8.dp)
-                )
-                Spacer(modifier = Modifier.height(2.dp))
+    BackHandler(enabled = csatState.isBuilderOpen || csatState.isInfoModalOpen) {
+        when {
+            csatState.isBuilderOpen -> timerVm.closeBuilder()
+            csatState.isInfoModalOpen -> timerVm.closeInfoModal()
+        }
+    }
 
-                Row(
+    val isSettingsDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val modalPalette = remember(isSettingsDark) {
+        CsatPalettes.resolve(
+            pref = if (isSettingsDark) CsatThemePref.DARK else CsatThemePref.LIGHT,
+            systemIsDark = isSettingsDark
+        )
+    }
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val modalMetrics = remember(maxWidth, maxHeight) {
+            CsatAdaptiveMetrics.from(maxWidth, maxHeight)
+        }
+
+        BasePageLayout(modifier = Modifier.fillMaxSize()) {
+            if (isWideScreen) {
+                // 🖥️ 태블릿 및 폴더블 내부 대화면: 상단 공통 헤더 아래에서 좌측(예약 관리 + 8대 카테고리)과 우측(하위 세부정보) 수평 라인 1:1 정렬
+                Column(
                     modifier = Modifier
-                        .fillMaxWidth()
-                        .weight(1f),
-                    horizontalArrangement = Arrangement.spacedBy(24.dp)
+                        .fillMaxSize()
+                        .testTag("settings_tablet_two_pane")
                 ) {
-                    // 좌측 영역 (상위 영역): 최상단 첫 카테고리 카드의 상단 ClothLift 효과가 잘리지 않도록 topContentPadding = 18.dp 확보
-                    SettingsMasterListPane(
-                        categories = visibleCategories,
-                        selectedCategory = resolvedWideCategory,
-                        isTwoPane = true,
-                        enableHaptic = enableHapticOnToggle,
-                        statusSummaryProvider = categoryStatusSummary,
-                        onSelectCategory = { cat -> updateSelectedCategory(cat) },
-                        cardShape = cardShape,
-                        topContentPadding = 18.dp,
-                        bottomContentPadding = 44.dp,
-                        modifier = Modifier
-                            .weight(0.40f)
-                            .widthIn(min = 268.dp, max = 396.dp)
-                            .fillMaxHeight()
+                    TopSafeZoneSpacer()
+                    BasePageHeader(
+                        title = tr("설정", "Settings"),
+                        description = tr("좌측 항목을 선택하면 우측에서 세부 옵션을 바로 제어할 수 있습니다.", "Select a category on the left to configure details on the right."),
+                        modifier = Modifier.padding(horizontal = 8.dp)
                     )
+                    Spacer(modifier = Modifier.height(2.dp))
 
-                    // 우측 영역 (하위 영역): 최상단 라인을 좌측 첫 카테고리 카드 최상단 라인(top = 18.dp)과 1:1 정렬
-                    Box(
+                    Row(
                         modifier = Modifier
-                            .weight(0.60f)
-                            .fillMaxHeight()
-                            .testTag("settings_tablet_detail_pane")
+                            .fillMaxWidth()
+                            .weight(1f),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp)
                     ) {
-                        AnimatedContent(
-                            targetState = resolvedWideCategory,
-                            transitionSpec = {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                            },
-                            label = "tabletSettingsDetailTransition",
-                            modifier = Modifier.fillMaxSize()
-                        ) { activeCategory ->
-                            if (activeCategory == null) {
-                                Spacer(modifier = Modifier.fillMaxSize())
-                            } else {
-                                val detailScrollState = rememberScrollState()
-                                BindScrollToClothTracker(detailScrollState.isScrollInProgress)
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .verticalScroll(detailScrollState)
-                                        .padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 52.dp)
-                                ) {
-                                    SettingsDetailBannerHeader(
-                                        category = activeCategory,
-                                        summary = categoryStatusSummary(activeCategory)
-                                    )
-                                    Spacer(modifier = Modifier.height(20.dp))
-                                    renderDetailContent(activeCategory)
+                        // 좌측 영역 (상위 영역): 최상단 독립 카드(예약 관리) + 8대 카테고리 목록
+                        SettingsMasterListPane(
+                            categories = visibleCategories,
+                            selectedCategory = resolvedWideCategory,
+                            isTwoPane = true,
+                            enableHaptic = enableHapticOnToggle,
+                            statusSummaryProvider = categoryStatusSummary,
+                            onSelectCategory = { cat -> updateSelectedCategory(cat) },
+                            onOpenReservation = onOpenReservation,
+                            cardShape = cardShape,
+                            topContentPadding = 18.dp,
+                            bottomContentPadding = 44.dp,
+                            modifier = Modifier
+                                .weight(0.40f)
+                                .widthIn(min = 268.dp, max = 396.dp)
+                                .fillMaxHeight()
+                        )
+
+                        // 우측 영역 (하위 영역): 최상단 라인을 좌측 최상단 카드와 1:1 정렬
+                        Box(
+                            modifier = Modifier
+                                .weight(0.60f)
+                                .fillMaxHeight()
+                                .testTag("settings_tablet_detail_pane")
+                        ) {
+                            AnimatedContent(
+                                targetState = resolvedWideCategory,
+                                transitionSpec = {
+                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                },
+                                label = "tabletSettingsDetailTransition",
+                                modifier = Modifier.fillMaxSize()
+                            ) { activeCategory ->
+                                if (activeCategory == null) {
+                                    Spacer(modifier = Modifier.fillMaxSize())
+                                } else {
+                                    val detailScrollState = rememberScrollState()
+                                    BindScrollToClothTracker(detailScrollState.isScrollInProgress)
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxSize()
+                                            .verticalScroll(detailScrollState)
+                                            .padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 52.dp)
+                                    ) {
+                                        SettingsDetailBannerHeader(
+                                            category = activeCategory,
+                                            summary = categoryStatusSummary(activeCategory)
+                                        )
+                                        Spacer(modifier = Modifier.height(20.dp))
+                                        renderDetailContent(activeCategory)
+                                    }
                                 }
                             }
                         }
                     }
                 }
-            }
-        } else {
-            // 📱 스마트폰 화면: 단일 영역(Single-Pane) 목록 → 세부정보 전환 구조
-            BackHandler(enabled = resolvedMobileDetailCategory != null) {
-                updateMobileDetailCategory(null)
-            }
+            } else {
+                // 📱 스마트폰 화면: 단일 영역(Single-Pane) 목록 → 세부정보 전환 구조
+                BackHandler(enabled = resolvedMobileDetailCategory != null && !csatState.isBuilderOpen && !csatState.isInfoModalOpen) {
+                    updateMobileDetailCategory(null)
+                }
 
-            AnimatedContent(
-                targetState = resolvedMobileDetailCategory,
-                transitionSpec = {
-                    if (targetState != null && initialState == null) {
-                        (slideInHorizontally(tween(230)) { fullW -> fullW / 4 } + fadeIn(tween(200))) togetherWith
-                            (slideOutHorizontally(tween(200)) { fullW -> -fullW / 6 } + fadeOut(tween(150)))
-                    } else if (targetState == null && initialState != null) {
-                        (slideInHorizontally(tween(220)) { fullW -> -fullW / 5 } + fadeIn(tween(200))) togetherWith
-                            (slideOutHorizontally(tween(200)) { fullW -> fullW / 4 } + fadeOut(tween(150)))
-                    } else {
-                        fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                    }
-                },
-                label = "mobileSettingsListDetailTransition",
-                modifier = Modifier
-                    .fillMaxSize()
-                    .testTag("settings_mobile_single_pane")
-            ) { mobileDetailCat ->
-                if (mobileDetailCat == null) {
-                    SettingsMasterListPane(
-                        categories = visibleCategories,
-                        selectedCategory = null,
-                        isTwoPane = false,
-                        enableHaptic = enableHapticOnToggle,
-                        statusSummaryProvider = categoryStatusSummary,
-                        onSelectCategory = { cat -> updateMobileDetailCategory(cat) },
-                        cardShape = cardShape,
-                        topContentPadding = 0.dp,
-                        bottomContentPadding = AppDesignDimensions.BottomNavContentPadding,
-                        modifier = Modifier.fillMaxSize()
-                    )
-                } else {
-                    val mobileDetailScroll = rememberScrollState()
-                    BindScrollToClothTracker(mobileDetailScroll.isScrollInProgress)
-                    Column(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .verticalScroll(mobileDetailScroll)
-                            .padding(start = 12.dp, end = 12.dp, bottom = AppDesignDimensions.BottomNavContentPadding)
-                    ) {
-                        TopSafeZoneSpacer()
-                        Spacer(modifier = Modifier.height(6.dp))
-                        SettingsMobileDetailHeader(
-                            category = mobileDetailCat,
-                            onBack = { updateMobileDetailCategory(null) }
+                AnimatedContent(
+                    targetState = resolvedMobileDetailCategory,
+                    transitionSpec = {
+                        if (targetState != null && initialState == null) {
+                            (slideInHorizontally(tween(230)) { fullW -> fullW / 4 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(200)) { fullW -> -fullW / 6 } + fadeOut(tween(150)))
+                        } else if (targetState == null && initialState != null) {
+                            (slideInHorizontally(tween(220)) { fullW -> -fullW / 5 } + fadeIn(tween(200))) togetherWith
+                                (slideOutHorizontally(tween(200)) { fullW -> fullW / 4 } + fadeOut(tween(150)))
+                        } else {
+                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                        }
+                    },
+                    label = "mobileSettingsListDetailTransition",
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .testTag("settings_mobile_single_pane")
+                ) { mobileDetailCat ->
+                    if (mobileDetailCat == null) {
+                        SettingsMasterListPane(
+                            categories = visibleCategories,
+                            selectedCategory = null,
+                            isTwoPane = false,
+                            enableHaptic = enableHapticOnToggle,
+                            statusSummaryProvider = categoryStatusSummary,
+                            onSelectCategory = { cat -> updateMobileDetailCategory(cat) },
+                            onOpenReservation = onOpenReservation,
+                            cardShape = cardShape,
+                            topContentPadding = 0.dp,
+                            bottomContentPadding = AppDesignDimensions.BottomNavContentPadding,
+                            modifier = Modifier.fillMaxSize()
                         )
-                        Spacer(modifier = Modifier.height(18.dp))
-                        renderDetailContent(mobileDetailCat)
+                    } else {
+                        val mobileDetailScroll = rememberScrollState()
+                        BindScrollToClothTracker(mobileDetailScroll.isScrollInProgress)
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .verticalScroll(mobileDetailScroll)
+                                .padding(start = 12.dp, end = 12.dp, bottom = AppDesignDimensions.BottomNavContentPadding)
+                        ) {
+                            TopSafeZoneSpacer()
+                            Spacer(modifier = Modifier.height(6.dp))
+                            SettingsMobileDetailHeader(
+                                category = mobileDetailCat,
+                                onBack = { updateMobileDetailCategory(null) }
+                            )
+                            Spacer(modifier = Modifier.height(18.dp))
+                            renderDetailContent(mobileDetailCat)
+                        }
                     }
                 }
             }
         }
+
+        // 타종 영역 · 타종 선택 구성 3단계 빌더 모달 (02. 타종 및 재생에서 실행)
+        CsatBuilderModal(
+            state = csatState,
+            palette = modalPalette,
+            metrics = modalMetrics,
+            previewState = csatState.previewState,
+            onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
+            onClose = timerVm::closeBuilder,
+            onSetStep = timerVm::setBuilderStep,
+            onMutateDraft = timerVm::mutateBuilderDraft,
+            onUndo = timerVm::undoBuilderDraft,
+            onRedo = timerVm::redoBuilderDraft,
+            onApplyBookmarkToDraft = { bm -> timerVm.applyBookmark(bm, toDraftOnly = true) },
+            onSaveDraftAsBookmark = { name -> timerVm.saveCurrentAsBookmark(name, useBuilderDraft = true) },
+            onCreateFolder = timerVm::createBookmarkFolder,
+            onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
+            onRequestSave = timerVm::requestSaveBuilderDraft,
+            onDismissRunningConfirm = timerVm::dismissRunningSaveConfirm,
+            onConfirmRunningSave = timerVm::confirmRunningSaveAndRestart,
+            onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
+            onMoveBookmarkToFolder = timerVm::moveBookmarkToFolder,
+            onRenameFolder = timerVm::renameBookmarkFolder,
+            onDeleteFolder = timerVm::deleteBookmarkFolder,
+            onSaveDraftBookmarkToFolder = { name, folderId ->
+                timerVm.saveCurrentAsBookmark(name = name, folderId = folderId, useBuilderDraft = true)
+            }
+        )
+
+        // 수능 타종 정보 모달 (07. 앱 정보 -> 전체 시간표 / 타종 정보 / 타종·버전 정보)
+        CsatInfoModal(
+            isOpen = csatState.isInfoModalOpen,
+            previewState = csatState.previewState,
+            developerModeEnabled = developerModeEnabled,
+            audioController = timerVm.audioController,
+            palette = modalPalette,
+            metrics = modalMetrics,
+            onJumpToNodeId = { nodeId ->
+                timerVm.closeInfoModal()
+                timerVm.setStopwatchMode(false)
+                timerVm.startFromTimetableNodeId(nodeId)
+                onNavigateToTab(NavigationViewModel.BELL_TAB_INDEX)
+            },
+            onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
+            onClose = timerVm::closeInfoModal,
+            activeNodeId = csatState.activePreset.steps.getOrNull(csatState.currentStepIndex)?.nodeId,
+            englishAudioName = csatState.englishAudioName,
+            initialSectionIndex = infoModalSectionIndex
+        )
+
+        // 타종 설정 작업 피드백 토스트 오버레이
+        CsatToastOverlay(
+            message = csatState.toastMessage,
+            palette = modalPalette,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 18.dp)
+        )
     }
 
     if (showLiveActivityDiagnosticDialog) {
@@ -625,6 +844,7 @@ private fun SettingsMasterListPane(
     enableHaptic: Boolean,
     statusSummaryProvider: (SettingsCategoryId) -> String,
     onSelectCategory: (SettingsCategoryId?) -> Unit,
+    onOpenReservation: () -> Unit,
     cardShape: Shape,
     topContentPadding: androidx.compose.ui.unit.Dp = 0.dp,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
@@ -656,6 +876,22 @@ private fun SettingsMasterListPane(
             }
         }
 
+        // 최상단 독립 카드: 예약 관리 (별도 화면 이동)
+        item(key = "reservation_quick_nav", contentType = "quick_nav") {
+            SettingsReservationQuickNavCard(
+                onClick = {
+                    NavHapticHelper.performNavTabSwitchHaptic(
+                        view = localView,
+                        haptic = haptic,
+                        enabled = enableHaptic,
+                        isGestureStep = false,
+                        targetTab = NavigationViewModel.RESERVATION_TAB_INDEX
+                    )
+                    onOpenReservation()
+                }
+            )
+        }
+
         items(
             items = categories,
             key = { it.name },
@@ -681,6 +917,102 @@ private fun SettingsMasterListPane(
                         onSelectCategory(category)
                     }
                 }
+            )
+        }
+    }
+}
+
+@Composable
+private fun SettingsReservationQuickNavCard(
+    onClick: () -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    SettingsClothCard(
+        id = "settings_reservation_quick_nav",
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 74.dp)
+            .testTag("settings_reservation_quick_nav"),
+        shape = CircleShape,
+        clothShape = ClothLiftShape.Pill,
+        lift = 0.98f,
+        isSelected = true
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 15.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .settingsClothPill(
+                            id = "settings_reservation_quick_nav_icon",
+                            lift = 0.56f,
+                            shape = ClothLiftShape.Circle
+                        )
+                        .clip(CircleShape)
+                        .background(
+                            if (isDark) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
+                            else MaterialTheme.colorScheme.primaryContainer
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.EventNote,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        Text(
+                            text = tr("예약 관리", "Schedule Manager"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = MaterialTheme.colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                        ) {
+                            Text(
+                                text = tr("별도 화면", "Screen"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = tr("시간별 사운드 예약 및 그룹 관리 화면으로 이동합니다.", "Open the dedicated sound schedule and group manager."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 2,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Icon(
+                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                contentDescription = tr("예약 관리 화면 열기", "Open schedule manager"),
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(20.dp)
             )
         }
     }

@@ -152,49 +152,65 @@ fun SearchOverlay(
     val allSettings = remember(isKo) {
         if (isKo) {
             listOf(
-                SettingSearchResult("테마 (화면 테마 모드)", "라이트/다크 모드 및 시스템 설정 따름", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("동적 색상 (Dynamic Color)", "배경화면 컬러 팔레트를 UI에 실시간 적용", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("앰비언트 효과 활성화 (테마)", "테마 하위에서 파스텔 애니메이션 배경을 활성화합니다", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("앰비언트 효과 강도 (테마)", "테마 하위에서 배경 색상의 진하기를 조절합니다", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("앰비언트 색상 지정 (테마)", "테마 하위에서 커스텀 파스텔 팔레트를 적용합니다", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("앰비언트 단독 모드 진입", "네비게이션 바 등 모든 요소를 숨기고 앰비언트만 표시합니다", "디자인", 5, "OPEN_AMBIENT", 1),
-                SettingSearchResult("전체 검색 (편의 기능)", "예약, 그룹, 사운드 통합 검색 여부 설정", "검색", 5, "NAVIGATE", 3),
-                SettingSearchResult("미디어 오디오 스트림 (재생 설정)", "USAGE_MEDIA 스트림 사용 안내 및 정보", "오디오", 5, "NAVIGATE", 4),
-                SettingSearchResult("기본 예약 미디어 음량 (재생 설정)", "새 예약 생성 시 적용될 기본 볼륨 설정", "오디오", 5, "NAVIGATE", 4),
-                SettingSearchResult("진동 (통합 진동 및 햅틱)", "예약 동시 진동 및 내비게이션·터치 햅틱 세부 선택", "오디오", 5, "NAVIGATE", 8),
-                SettingSearchResult("내비게이션 및 터치 햅틱 피드백", "타종·그룹·설정 탭 전환 및 스위치 미세 진동 설정", "오디오", 5, "NAVIGATE", 8),
-                SettingSearchResult("최근 사용 설정 기억 (편의 기능)", "새 예약 추가 시 이전 설정 자동 로드", "검색", 5, "NAVIGATE", 5),
-                SettingSearchResult("정확한 시각 예약 권한 (권한)", "정확한 시각 재생을 위한 시스템 권한 관리", "권한", 5, "NAVIGATE", 6),
-                SettingSearchResult("앱 알림 허용 상태 (권한)", "시스템 알림 설정 및 상태바 안내 관리", "권한", 5, "NAVIGATE", 6),
-                SettingSearchResult("Android 16 실시간 정보 (권한)", "Live Update 및 알림 세부 설정", "권한", 5, "NAVIGATE", 6),
-                SettingSearchResult("사운드 목록 (데이터 관리)", "내 기기의 .mp3, .wav 파일 및 기본 프리셋 음원 관리", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("데이터 관리 (백업 및 복구)", "사운드 목록 관리 및 백업 폴더·내보내기·복원", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("백업 폴더 지정", "데이터 백업 파일이 저장될 위치 선택", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("데이터 백업", "현재 예약 및 그룹 데이터를 안전하게 저장", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("데이터 복구", "이전에 백업한 데이터를 불러오기", "데이터", 5, "NAVIGATE", 7)
+                // 최상단 별도 화면 이동
+                SettingSearchResult("예약 관리 (별도 화면)", "시간별 사운드 예약 및 그룹 관리 화면으로 이동", "오디오", 0, "OPEN_RESERVATION", -1),
+                // 01. 화면 · 테마
+                SettingSearchResult("앱 테마 모드 (화면 · 테마)", "라이트/다크 모드 및 시스템 설정 따름", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("동적 색상 (Dynamic Color)", "배경화면 컬러 팔레트를 UI에 실시간 적용", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("앰비언트 배경 효과 (화면 · 테마)", "파스텔 애니메이션 배경 활성화, 강도 및 색상 설정", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("앰비언트 단독 모드 진입", "네비게이션 바 등 모든 요소를 숨기고 앰비언트만 표시", "디자인", 5, "OPEN_AMBIENT", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("타종 화면 테마 (화면 · 테마)", "자동 · 라이트 · 다크 · 세피아 타종 전용 테마 선택", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME),
+                SettingSearchResult("본령·준비령 종료 전 블러 애니메이션", "타종 화면 시계 블러 애니메이션 및 바늘 조작 안내", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BLUR),
+                // 02. 타종 및 재생
+                SettingSearchResult("타종 구성 (영역 · 타종 선택 구성)", "시험 영역 및 개별 타종·음소거 구성 편집", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG),
+                SettingSearchResult("저장된 타종 구성 (프리셋 · 폴더 관리)", "저장된 타종 프리셋 빠른 적용, 저장, 폴더·항목 관리", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS),
+                SettingSearchResult("영어 듣기 음원 (타종 및 재생)", "3교시 13:07 영어 듣기 자동 재생 음원 선택 및 해제", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO),
+                SettingSearchResult("타종 음량 · 듣기 음량", "수능 타종 소리와 영어 듣기 음원의 개별 음량 조절", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME),
+                SettingSearchResult("일반 알람 오디오 (스트림 · 기본 음량)", "알람/미디어 오디오 스트림 선택 및 기본 음량 미리듣기", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO),
+                SettingSearchResult("시작 예약 (타종 및 재생)", "특정 시각(HH:mm:ss)에 타종 자동 시작 예약", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE),
+                SettingSearchResult("실행 중 화면 켜짐 유지", "타종 진행 중 화면이 자동으로 꺼지지 않도록 유지", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON),
+                SettingSearchResult("타종 설정 파일 (JSON 저장 · 불러오기)", "타종 구성과 프리셋을 JSON 파일로 내보내기·가져오기", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON),
+                // 03. 진동
+                SettingSearchResult("진동 (통합 진동 및 햅틱)", "알람 동시 진동 및 내비게이션·터치 햅틱 세부 선택", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION),
+                // 04. 편의 기능
+                SettingSearchResult("전체 검색 · 제스처 검색 (편의 기능)", "예약, 그룹, 사운드 통합 검색 및 당겨서 검색 설정", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH),
+                SettingSearchResult("최근 사용 설정 기억 (편의 기능)", "새 예약 추가 시 이전 설정 자동 로드 및 유지 시간", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER),
+                // 05. 데이터 관리
+                SettingSearchResult("사운드 목록 (데이터 관리)", "내 기기의 .mp3, .wav 파일 및 기본 프리셋 음원 관리", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
+                SettingSearchResult("데이터 백업 및 복구 (데이터 관리)", "백업 폴더 지정, 앱 데이터 내보내기·복원 및 저장공간 정리", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
+                // 06. 권한
+                SettingSearchResult("정확한 시각 예약 권한 (권한)", "정확한 시각 재생을 위한 시스템 권한 관리", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
+                SettingSearchResult("앱 알림 · Android 16 실시간 정보", "시스템 알림 허용 및 Live Update 실시간 알림 관리", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
+                // 07. 앱 정보
+                SettingSearchResult("수능 타종 정보 (전체 시간표 · 타종 정보)", "전체 시간표, 37개 타종 목록 및 타종·버전 정보 보기", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT),
+                SettingSearchResult("앱 정보 · 버전 및 연락처", "수능타임 앱 버전, 오디오 엔진 사양 및 개발자 연락처", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION)
             )
         } else {
             listOf(
-                SettingSearchResult("Theme (Display Mode)", "Light/Dark mode and system default", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("Dynamic Color", "Apply wallpaper color palette in real time", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("Ambient Effect (Theme)", "Enable animated pastel ambient backdrop", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("Ambient Intensity (Theme)", "Adjust ambient backdrop saturation", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("Ambient Custom Colors (Theme)", "Apply custom pastel color palette", "디자인", 5, "NAVIGATE", 1),
-                SettingSearchResult("Ambient Only Mode", "Hide navigation chrome and show ambient backdrop only", "디자인", 5, "OPEN_AMBIENT", 1),
-                SettingSearchResult("Global Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", 3),
-                SettingSearchResult("Media Audio Stream (Playback)", "USAGE_MEDIA audio stream info", "오디오", 5, "NAVIGATE", 4),
-                SettingSearchResult("Default Media Volume (Playback)", "Default volume applied to new schedules", "오디오", 5, "NAVIGATE", 4),
-                SettingSearchResult("Vibration & Haptics", "Configure schedule vibration and touch haptics", "오디오", 5, "NAVIGATE", 8),
-                SettingSearchResult("Navigation & Touch Haptics", "Fine haptic feedback for tab switches and toggles", "오디오", 5, "NAVIGATE", 8),
-                SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", 5),
-                SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", 6),
-                SettingSearchResult("Notification Permission", "Manage app notifications and status bar alerts", "권한", 5, "NAVIGATE", 6),
-                SettingSearchResult("Android 16 Live Updates", "Live Update and notification channel settings", "권한", 5, "NAVIGATE", 6),
-                SettingSearchResult("Sound Library (Data)", "Manage device .mp3/.wav files and presets", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("Data Management (Backup & Restore)", "Manage sound library, backup folder, export & restore", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("Backup Folder", "Choose where backup files are saved", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("Export Backup", "Safely export current schedules and groups", "데이터", 5, "NAVIGATE", 7),
-                SettingSearchResult("Restore Backup", "Import previously backed-up data", "데이터", 5, "NAVIGATE", 7)
+                SettingSearchResult("Schedule Manager (Separate Screen)", "Open dedicated sound schedule and group manager", "오디오", 0, "OPEN_RESERVATION", -1),
+                SettingSearchResult("App Theme Mode (Display & Theme)", "Light/Dark mode and system default", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("Dynamic Color", "Apply wallpaper color palette in real time", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("Ambient Backdrop (Display & Theme)", "Animated pastel backdrop toggle, intensity, and palette", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("Ambient Only Mode", "Hide navigation chrome and show ambient backdrop only", "디자인", 5, "OPEN_AMBIENT", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
+                SettingSearchResult("Bell Screen Theme (Display & Theme)", "Auto, Light, Dark, or Sepia bell screen theme", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME),
+                SettingSearchResult("Bell Blur Animations", "Main/prep bell countdown blur animations and clock tip", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BLUR),
+                SettingSearchResult("Bell Sequence (Areas & Bells)", "Configure exam subjects, bells, and muted cues", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG),
+                SettingSearchResult("Saved Bell Presets & Folders", "Quickly apply, save, and manage bell preset folders", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS),
+                SettingSearchResult("English Listening Audio", "Select or clear Period 3 13:07 listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO),
+                SettingSearchResult("Bell & Listening Volume", "Adjust independent volume for bells and listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME),
+                SettingSearchResult("General Alarm Audio", "Alarm/media stream selection and default volume preview", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO),
+                SettingSearchResult("Scheduled Start (Bell & Playback)", "Auto-start bell at a scheduled time (HH:mm:ss)", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE),
+                SettingSearchResult("Keep Screen On While Running", "Prevent screen sleep while bell sequence is active", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON),
+                SettingSearchResult("Bell Settings File (JSON Export/Import)", "Save or load bell configuration as JSON", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON),
+                SettingSearchResult("Vibration & Haptics", "Configure schedule vibration and touch haptics", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION),
+                SettingSearchResult("Global & Gesture Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH),
+                SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER),
+                SettingSearchResult("Sound Library (Data Management)", "Manage device .mp3/.wav files and presets", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
+                SettingSearchResult("Backup & Restore (Data Management)", "Backup folder, selective export, restore, and storage cleanup", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
+                SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
+                SettingSearchResult("Notifications & Live Updates", "Manage notifications and Android 16/17 Live Updates", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
+                SettingSearchResult("CSAT Bell Info (Timetable & 37 Bells)", "View full timetable, 37 bell specs, and bell version", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT),
+                SettingSearchResult("App Info, Version & Contact", "CSAT Time version, audio engine specs, and contact", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION)
             )
         }
     }

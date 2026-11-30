@@ -877,11 +877,6 @@ internal fun DataManagementDetailPane(
     }
 
     var showBackupSubFeature by rememberSaveable { mutableStateOf(true) }
-    val backupCardCorner by animateDpAsState(
-        targetValue = if (showBackupSubFeature) 40.dp else 28.dp,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
-        label = "backupAccordionCorner"
-    )
     val backupChevronRotation by animateFloatAsState(
         targetValue = if (showBackupSubFeature) 180f else 0f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
@@ -907,15 +902,17 @@ internal fun DataManagementDetailPane(
             onDeleteCustomSound = onDeleteCustomSound
         )
 
-        // 2. 하위 기능: 데이터 백업 및 복구 섹션 카드 (접히는 도중에도 돔 왜곡 없이 부드럽게 코너·높이 전환)
+        // 2. 하위 기능: 데이터 백업 및 복구 섹션 카드 (상·하 절반 분할 합성으로 닫힘/펼침 모서리 곡률 100% 동일 유지)
         SettingsClothCard(
             id = "settings_data_backup_subfeature_card",
             modifier = Modifier
                 .fillMaxWidth()
+                .heightIn(min = 84.dp)
                 .testTag("settings_data_backup_subfeature_card"),
-            shape = RoundedCornerShape(backupCardCorner),
-            clothShape = ClothLiftShape.RoundedRect(backupCardCorner),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
             lift = 0.98f,
+            verticalSplitStretch = true,
             verticalArrangement = Arrangement.Top
         ) {
             Column(modifier = Modifier.padding(20.dp)) {
@@ -1363,11 +1360,6 @@ internal fun SoundLibraryAccordionCard(
     onDeleteCustomSound: (CustomSound) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val soundLibCornerRadius by animateDpAsState(
-        targetValue = if (isExpanded) 40.dp else 28.dp,
-        animationSpec = spring(dampingRatio = 0.82f, stiffness = 520f),
-        label = "soundLibCornerRadius"
-    )
     val chevronRotation by animateFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),
@@ -1378,10 +1370,12 @@ internal fun SoundLibraryAccordionCard(
         id = "settings_data_sound_library_card",
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 84.dp)
             .testTag("settings_data_sound_library_card"),
-        shape = RoundedCornerShape(soundLibCornerRadius),
-        clothShape = ClothLiftShape.RoundedRect(soundLibCornerRadius),
+        shape = cardShape,
+        clothShape = ClothLiftShape.RoundedRect(40.dp),
         lift = 0.98f,
+        verticalSplitStretch = true,
         verticalArrangement = Arrangement.Top
     ) {
         Column(modifier = Modifier.padding(20.dp)) {
@@ -1891,12 +1885,115 @@ internal fun SoundLibraryPillItem(
 @Composable
 internal fun AppInfoSettingsDetailPane(
     cardShape: Shape,
-    displayVersion: String
+    displayVersion: String,
+    onOpenCsatInfoSection: (Int) -> Unit = {}
 ) {
     val localContext = LocalContext.current
 
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        // 1. 앱 정보 요약 카드
+        // 7.01 수능 타종 정보 카드 (전체 시간표 / 타종 정보 / 타종·버전 정보)
+        SettingsClothCard(
+            id = "settings_appinfo_csat_info_card",
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_appinfo_csat_info_card"),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
+            lift = 0.98f,
+            verticalArrangement = Arrangement.Top
+        ) {
+            Column(
+                modifier = Modifier.padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        imageVector = Icons.Default.LibraryMusic,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = tr("수능 타종 정보", "CSAT Bell Information"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Text(
+                            text = tr(
+                                "대학수학능력시험 전체 시간표와 37개 기본 타종 음원 정보를 확인합니다.",
+                                "Inspect the full CSAT timetable, 37 bell tracks, and bell version details."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                val infoRows = listOf(
+                    Triple(
+                        0,
+                        tr("전체 시간표", "Full Timetable"),
+                        tr("1~5교시 전체 일정 확인 및 구간 바로 이동", "View Periods 1–5 schedule and jump to any stage")
+                    ),
+                    Triple(
+                        1,
+                        tr("타종 정보", "Bell Tracks Info"),
+                        tr("37개 수능 기본 타종 음원 목록 및 미리듣기", "Browse and preview all 37 built-in CSAT bell tracks")
+                    ),
+                    Triple(
+                        2,
+                        tr("타종·버전 정보", "Bell & Version Info"),
+                        tr("타종 런타임 구성, 영어 듣기 연결 및 버전 상태", "Bell runtime status, listening track, and version")
+                    )
+                )
+
+                infoRows.forEach { (sectionIdx, rowTitle, rowSub) ->
+                    SettingsClothSubTile(
+                        id = "settings_appinfo_csat_row_$sectionIdx",
+                        onClick = { onOpenCsatInfoSection(sectionIdx) },
+                        shape = RoundedCornerShape(22.dp),
+                        clothShape = ClothLiftShape.RoundedRect(22.dp),
+                        lift = 0.56f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp)
+                            .testTag("settings_appinfo_csat_row_$sectionIdx")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = rowTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = rowSub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Default.Info,
+                                contentDescription = rowTitle,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+            }
+        }
+
+        // 7.02 애플리케이션 정보 카드
         SettingsClothCard(
             id = "settings_appinfo_summary_card",
             modifier = Modifier.fillMaxWidth(),

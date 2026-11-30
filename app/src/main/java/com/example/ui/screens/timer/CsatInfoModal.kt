@@ -20,10 +20,12 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,7 +51,7 @@ import kotlin.math.roundToInt
  * - 카드: width min(740dp, 100%), maxHeight min(86dvh, 720dp), radius 26dp,
  *         var(--modal-border), var(--modal-bg)
  * - .modal-head: padding 16dp 22dp, title 16sp bold, pill "닫기" 버튼
- * - .modal-body: 3단 통합 스크롤 섹션 (전체 시간표 .tt-table / 37개 타종 목록 .tt-table / 설정·버전 .info-grid)
+ * - .modal-body: 3단 통합 스크롤 섹션 (전체 시간표 .tt-table / 37개 타종 목록 .tt-table / 타종·버전 .info-grid)
  */
 @Composable
 fun CsatInfoModal(
@@ -63,9 +65,22 @@ fun CsatInfoModal(
     onTogglePreviewBell: (String) -> Unit,
     onClose: () -> Unit,
     activeNodeId: String? = null,
-    englishAudioName: String? = null
+    englishAudioName: String? = null,
+    initialSectionIndex: Int = 0
 ) {
     if (!isOpen) return
+
+    val listState = rememberLazyListState()
+    LaunchedEffect(isOpen, initialSectionIndex) {
+        if (isOpen) {
+            val targetIndex = when (initialSectionIndex) {
+                1 -> 1 + CsatEmbeddedData.FULL_TIMETABLE.size
+                2 -> 2 + CsatEmbeddedData.FULL_TIMETABLE.size + CsatEmbeddedData.BELLS.size
+                else -> 0
+            }
+            listState.scrollToItem(targetIndex)
+        }
+    }
 
     val displayVersion = remember(developerModeEnabled) {
         val raw = BuildConfig.VERSION_NAME
@@ -133,7 +148,7 @@ fun CsatInfoModal(
                     val isKo = isKoreanLocale()
                     Text(
                         text = tr(
-                            "대학수학능력시험 전체 시간표 · 37개 타종 · 설정",
+                            "대학수학능력시험 전체 시간표 · 37개 타종 · 정보",
                             "CSAT Full Timetable · 37 Bells · Info"
                         ),
                         fontSize = if (metrics.isWide) 16.sp else 14.5.sp,
@@ -167,6 +182,7 @@ fun CsatInfoModal(
                 // .modal-body (통합 단일 스크롤 영역)
                 val bodyPadH = if (metrics.isWide) 22.dp else 14.dp
                 LazyColumn(
+                    state = listState,
                     modifier = Modifier.weight(1f, fill = false),
                     contentPadding = PaddingValues(horizontal = bodyPadH, vertical = 18.dp)
                 ) {

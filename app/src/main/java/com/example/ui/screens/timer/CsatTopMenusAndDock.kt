@@ -66,13 +66,10 @@ import com.example.utils.tr
 import kotlin.math.roundToInt
 
 /**
- * 좌측 상단 Liquid Glass 메뉴 오버레이:
- * - 태블릿 · 폴더블 내부 화면(>=600dp): HTML #pillDrawer와 동일한 가로 2단 List-Detail 구조
- *   (좌측 160dp 마스터 카테고리 열 상시 유지 + 우측 디테일 플로팅 알약/카드 열 즉시 전개)
- * - 스마트폰(<600dp): 스크린샷 1과 동일한 세로 1단 독립 플로팅 유리 알약/카드 스택
- * - 메뉴 오픈 시 ✕ 버튼 바로 옆에 원형 전체화면(⤢) 버튼 동시 노출
+ * 타종/스톱워치 좌측 상단 화면 설정 오버레이:
+ * - 상단 원형 버튼(☰/✕) 탭 시 화면 설정(전체화면, 타종 테마, 화면 켜짐 유지, 블러 애니메이션, 시계 바늘 조작 안내)만 즉시 표시
+ * - 타종 구성·프리셋·음량·듣기·예약·설정 파일 관리는 전용 설정 화면으로 통합
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun CsatTopLeftMenuOverlay(
     state: CsatTimerUiState,
@@ -80,38 +77,12 @@ fun CsatTopLeftMenuOverlay(
     metrics: CsatAdaptiveMetrics,
     onToggleMenu: () -> Unit,
     onToggleFullscreen: () -> Unit,
-    onSelectCategory: (String?) -> Unit,
-    onOpenBuilder: () -> Unit,
-    onPickEnglishAudio: () -> Unit,
-    onClearEnglishAudio: () -> Unit,
-    onBellVolumeChange: (Float) -> Unit,
-    onEnglishVolumeChange: (Float) -> Unit,
-    onScheduleTimeChange: (String) -> Unit,
-    onToggleScheduleActive: (Boolean) -> Unit,
-    onToggleBookmarkDrawer: () -> Unit,
-    onSelectBookmarkFolder: (String) -> Unit,
-    onCreateFolder: (String) -> Unit,
-    onDeleteFolder: (String) -> Unit,
-    onSaveCurrentBookmark: (String) -> Unit,
-    onApplyBookmark: (CsatBookmark) -> Unit,
-    onRenameBookmark: (String, String) -> Unit,
-    onOverwriteBookmark: (String) -> Unit,
-    onDuplicateBookmark: (CsatBookmark) -> Unit,
-    onDeleteBookmark: (CsatBookmark) -> Unit,
-    onUndoDeleteBookmark: () -> Unit,
     onSelectTheme: (CsatThemePref) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onToggleMainBlur: (Boolean) -> Unit,
     onTogglePrepBlur: (Boolean) -> Unit,
-    onOpenInfoModal: () -> Unit,
-    onExportJson: () -> Unit,
-    onImportJson: () -> Unit,
-    onOpenReservationTab: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    var showSchedTimeDialog by remember { mutableStateOf(false) }
-    var renameTarget by remember { mutableStateOf<CsatBookmark?>(null) }
-
     val drawerCardW = metrics.drawerCardWidthDp
     val maxDrawerH = (metrics.maxHeightDp - 130.dp).coerceIn(280.dp, 640.dp)
 
@@ -159,9 +130,7 @@ fun CsatTopLeftMenuOverlay(
             }
         }
 
-        // 2. 폼팩터 적응형 플로팅 드로어 (#pillDrawer)
-        // shrinkVertically의 수직 클리핑 커튼이 좌측 사이드바 상단을 가로지르며 잘려 보이는 현상을 방지하기 위해
-        // 좌상단 기준점 페이드 + 미세 스케일 전환 사용
+        // 2. 화면 설정 전용 플로팅 카드 스택 (태블릿·모바일 공통으로 즉시 전개)
         AnimatedVisibility(
             visible = state.isMenuOpen,
             enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
@@ -177,777 +146,107 @@ fun CsatTopLeftMenuOverlay(
                     animationSpec = tween(125, easing = FastOutSlowInEasing)
                 )
         ) {
-            if (metrics.useHorizontalListDetailMenu) {
-                // 태블릿 / 폴더블 내부 화면: 가로 2단 List-Detail (#pillDrawer flex-direction: row)
-                Row(
-                    modifier = Modifier.padding(top = 10.dp),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
-                ) {
-                    // 좌측 마스터 열 (.ld-master-col: min-width 148dp, gap 8dp)
-                    Column(
-                        modifier = Modifier.width(154.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        MasterCategoryPill(
-                            label = tr("타종 · 듣기 설정", "Bell & Audio"),
-                            isSelected = state.activeMenuCategory == "bell",
-                            palette = palette,
-                            onClick = { onSelectCategory("bell") },
-                            testTag = "csat_cat_bell"
-                        )
-                        MasterCategoryPill(
-                            label = tr("화면 · UI", "Display & UI"),
-                            isSelected = state.activeMenuCategory == "ui",
-                            palette = palette,
-                            onClick = { onSelectCategory("ui") },
-                            testTag = "csat_cat_ui"
-                        )
-                        MasterCategoryPill(
-                            label = tr("데이터 · 설정", "Data & Info"),
-                            isSelected = state.activeMenuCategory == "data",
-                            palette = palette,
-                            onClick = { onSelectCategory("data") },
-                            testTag = "csat_cat_data"
-                        )
-                        MasterCategoryPill(
-                            label = tr("예약", "Schedules"),
-                            isSelected = false,
-                            palette = palette,
-                            onClick = onOpenReservationTab,
-                            testTag = "csat_menu_reservation_btn"
-                        )
-                    }
-
-                    // 우측 디테일 열 (.ld-detail-col)
-                    AnimatedVisibility(
-                        visible = state.activeMenuCategory != null,
-                        enter = fadeIn() + expandHorizontally(expandFrom = Alignment.Start),
-                        exit = fadeOut() + shrinkHorizontally(shrinkTowards = Alignment.Start)
-                    ) {
-                        Column(
-                            modifier = Modifier
-                                .heightIn(max = maxDrawerH)
-                                .verticalScroll(rememberScrollState())
-                                .padding(bottom = 14.dp, end = 6.dp),
-                            verticalArrangement = Arrangement.spacedBy(9.dp),
-                            horizontalAlignment = Alignment.Start
-                        ) {
-                            MenuCategoryDetailItems(
-                                category = state.activeMenuCategory,
-                                state = state,
-                                palette = palette,
-                                drawerCardW = drawerCardW,
-                                showInlineBackPill = false,
-                                onBack = { onSelectCategory(null) },
-                                onOpenBuilder = onOpenBuilder,
-                                onPickEnglishAudio = onPickEnglishAudio,
-                                onClearEnglishAudio = onClearEnglishAudio,
-                                onBellVolumeChange = onBellVolumeChange,
-                                onEnglishVolumeChange = onEnglishVolumeChange,
-                                onOpenScheduleDialog = { showSchedTimeDialog = true },
-                                onToggleScheduleActive = onToggleScheduleActive,
-                                onToggleBookmarkDrawer = onToggleBookmarkDrawer,
-                                onSelectBookmarkFolder = onSelectBookmarkFolder,
-                                onCreateFolder = onCreateFolder,
-                                onDeleteFolder = onDeleteFolder,
-                                onSaveCurrentBookmark = onSaveCurrentBookmark,
-                                onApplyBookmark = onApplyBookmark,
-                                onRequestRenameBookmark = { renameTarget = it },
-                                onOverwriteBookmark = onOverwriteBookmark,
-                                onDuplicateBookmark = onDuplicateBookmark,
-                                onDeleteBookmark = onDeleteBookmark,
-                                onUndoDeleteBookmark = onUndoDeleteBookmark,
-                                onSelectTheme = onSelectTheme,
-                                onToggleKeepScreenOn = onToggleKeepScreenOn,
-                                onToggleMainBlur = onToggleMainBlur,
-                                onTogglePrepBlur = onTogglePrepBlur,
-                                onOpenInfoModal = onOpenInfoModal,
-                                onExportJson = onExportJson,
-                                onImportJson = onImportJson
-                            )
-                        }
-                    }
-                }
-            } else {
-                // 스마트폰 / 커버 스크린: 세로 1단 독립 플로팅 알약/카드 스택 (스크린샷 1)
-                Column(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .heightIn(max = maxDrawerH)
-                        .verticalScroll(rememberScrollState())
-                        .padding(bottom = 14.dp, end = 6.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp),
-                    horizontalAlignment = Alignment.Start
-                ) {
-                    if (state.activeMenuCategory == null) {
-                        MenuCategoryFloatingPill(
-                            label = tr("타종 · 듣기 설정", "Bell & Audio"),
-                            isBack = false,
-                            palette = palette,
-                            onClick = { onSelectCategory("bell") },
-                            testTag = "csat_cat_bell"
-                        )
-                        MenuCategoryFloatingPill(
-                            label = tr("화면 · UI", "Display & UI"),
-                            isBack = false,
-                            palette = palette,
-                            onClick = { onSelectCategory("ui") },
-                            testTag = "csat_cat_ui"
-                        )
-                        MenuCategoryFloatingPill(
-                            label = tr("데이터 · 설정", "Data & Info"),
-                            isBack = false,
-                            palette = palette,
-                            onClick = { onSelectCategory("data") },
-                            testTag = "csat_cat_data"
-                        )
-                        MenuCategoryFloatingPill(
-                            label = tr("예약", "Schedules"),
-                            isBack = false,
-                            palette = palette,
-                            onClick = onOpenReservationTab,
-                            testTag = "csat_menu_reservation_btn"
-                        )
-                    } else {
-                        MenuCategoryDetailItems(
-                            category = state.activeMenuCategory,
-                            state = state,
-                            palette = palette,
-                            drawerCardW = drawerCardW,
-                            showInlineBackPill = true,
-                            onBack = { onSelectCategory(null) },
-                            onOpenBuilder = onOpenBuilder,
-                            onPickEnglishAudio = onPickEnglishAudio,
-                            onClearEnglishAudio = onClearEnglishAudio,
-                            onBellVolumeChange = onBellVolumeChange,
-                            onEnglishVolumeChange = onEnglishVolumeChange,
-                            onOpenScheduleDialog = { showSchedTimeDialog = true },
-                            onToggleScheduleActive = onToggleScheduleActive,
-                            onToggleBookmarkDrawer = onToggleBookmarkDrawer,
-                            onSelectBookmarkFolder = onSelectBookmarkFolder,
-                            onCreateFolder = onCreateFolder,
-                            onDeleteFolder = onDeleteFolder,
-                            onSaveCurrentBookmark = onSaveCurrentBookmark,
-                            onApplyBookmark = onApplyBookmark,
-                            onRequestRenameBookmark = { renameTarget = it },
-                            onOverwriteBookmark = onOverwriteBookmark,
-                            onDuplicateBookmark = onDuplicateBookmark,
-                            onDeleteBookmark = onDeleteBookmark,
-                            onUndoDeleteBookmark = onUndoDeleteBookmark,
-                            onSelectTheme = onSelectTheme,
-                            onToggleKeepScreenOn = onToggleKeepScreenOn,
-                            onToggleMainBlur = onToggleMainBlur,
-                            onTogglePrepBlur = onTogglePrepBlur,
-                            onOpenInfoModal = onOpenInfoModal,
-                            onExportJson = onExportJson,
-                            onImportJson = onImportJson
-                        )
-                    }
-                }
-            }
-        }
-    }
-
-    if (showSchedTimeDialog) {
-        CsatGlassTimePickerDialog(
-            title = tr("예약 시작 시각 (실제 시각 기준)", "Scheduled Start Time (Real Clock)"),
-            initialTimeStr = state.scheduledStartHm,
-            includeSeconds = true,
-            palette = palette,
-            onDismiss = { showSchedTimeDialog = false },
-            onConfirm = { newTimeStr ->
-                onScheduleTimeChange(newTimeStr)
-                showSchedTimeDialog = false
-            }
-        )
-    }
-
-    renameTarget?.let { bm ->
-        CsatGlassTextInputDialog(
-            title = tr("즐겨찾기 이름 변경", "Rename Favorite"),
-            placeholder = tr("새 이름 입력", "Enter new name"),
-            initialText = bm.name,
-            confirmLabel = tr("변경", "Rename"),
-            palette = palette,
-            onDismiss = { renameTarget = null },
-            onConfirm = { newName ->
-                onRenameBookmark(bm.id, newName)
-                renameTarget = null
-            }
-        )
-    }
-}
-
-@Composable
-private fun MasterCategoryPill(
-    label: String,
-    isSelected: Boolean,
-    palette: CsatVisualPalette,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    CsatGlassPillButton(
-        palette = palette,
-        tier = if (isSelected) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
-        contentPadding = PaddingValues(horizontal = 15.dp),
-        onClick = onClick,
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(38.dp)
-            .then(
-                if (isSelected) Modifier.border(1.dp, palette.btnRimActive, RoundedCornerShape(999.dp))
-                else Modifier
-            )
-            .testTag(testTag)
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                fontSize = 12.5.sp,
-                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold,
-                color = if (isSelected) palette.controlActiveInk else palette.tollInk,
-                maxLines = 1
-            )
-            CsatChevronIcon(
-                direction = ChevronDir.RIGHT,
-                color = (if (isSelected) palette.controlActiveInk else palette.tollInk2)
-                    .copy(alpha = if (isSelected) 1f else 0.62f),
-                sizeDp = 10.dp
-            )
-        }
-    }
-}
-
-@Composable
-private fun MenuCategoryDetailItems(
-    category: String?,
-    state: CsatTimerUiState,
-    palette: CsatVisualPalette,
-    drawerCardW: Dp,
-    showInlineBackPill: Boolean,
-    onBack: () -> Unit,
-    onOpenBuilder: () -> Unit,
-    onPickEnglishAudio: () -> Unit,
-    onClearEnglishAudio: () -> Unit,
-    onBellVolumeChange: (Float) -> Unit,
-    onEnglishVolumeChange: (Float) -> Unit,
-    onOpenScheduleDialog: () -> Unit,
-    onToggleScheduleActive: (Boolean) -> Unit,
-    onToggleBookmarkDrawer: () -> Unit,
-    onSelectBookmarkFolder: (String) -> Unit,
-    onCreateFolder: (String) -> Unit,
-    onDeleteFolder: (String) -> Unit,
-    onSaveCurrentBookmark: (String) -> Unit,
-    onApplyBookmark: (CsatBookmark) -> Unit,
-    onRequestRenameBookmark: (CsatBookmark) -> Unit,
-    onOverwriteBookmark: (String) -> Unit,
-    onDuplicateBookmark: (CsatBookmark) -> Unit,
-    onDeleteBookmark: (CsatBookmark) -> Unit,
-    onUndoDeleteBookmark: () -> Unit,
-    onSelectTheme: (CsatThemePref) -> Unit,
-    onToggleKeepScreenOn: (Boolean) -> Unit,
-    onToggleMainBlur: (Boolean) -> Unit,
-    onTogglePrepBlur: (Boolean) -> Unit,
-    onOpenInfoModal: () -> Unit,
-    onExportJson: () -> Unit,
-    onImportJson: () -> Unit
-) {
-    val isKo = isKoreanLocale()
-    when (category) {
-        "bell" -> {
-            if (showInlineBackPill) {
-                MenuCategoryFloatingPill(
-                    label = tr("타종 · 듣기 설정", "Bell & Audio"),
-                    isBack = true,
-                    palette = palette,
-                    onClick = onBack,
-                    testTag = "csat_cat_bell_back"
-                )
-            }
-
-            // 알약 1: 영역 · 타종 선택 구성 (N개 선택)
-            CsatGlassPillButton(
-                palette = palette,
-                tier = CsatGlassTier.STAGE_PILL,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                onClick = onOpenBuilder,
-                modifier = Modifier.testTag("csat_open_builder_btn")
+            Column(
+                modifier = Modifier
+                    .padding(top = 10.dp)
+                    .heightIn(max = maxDrawerH)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 14.dp, end = 6.dp),
+                verticalArrangement = Arrangement.spacedBy(9.dp),
+                horizontalAlignment = Alignment.Start
             ) {
-                Text(
-                    text = if (isKo) {
-                        "영역 · 타종 선택 구성 (${state.customConfig.selectedIds.size}개 선택)"
-                    } else {
-                        "Subjects & Bells (${state.customConfig.selectedIds.size} selected)"
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.tollInk,
-                    maxLines = 1
-                )
-            }
-
-            // 알약 2: 듣기 음원 선택 (13:07)
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp)
-            ) {
-                CsatGlassPillButton(
+                // 타종 테마 4종 선택 알약 (자동 / 라이트 / 다크 / 세피아)
+                CsatGlassSurface(
                     palette = palette,
                     tier = CsatGlassTier.STAGE_PILL,
-                    contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                    onClick = onPickEnglishAudio,
-                    modifier = Modifier
-                        .widthIn(max = drawerCardW - 24.dp)
-                        .testTag("csat_pick_english_audio_btn")
-                ) {
-                    Text(
-                        text = if (state.englishAudioName != null) {
-                            if (isKo) "듣기 음원: ${state.englishAudioName}" else "Audio: ${state.englishAudioName}"
-                        } else {
-                            tr("듣기 음원 선택 (13:07)", "Select Listening Audio (13:07)")
-                        },
-                        fontSize = 13.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.tollInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                if (state.englishAudioName != null) {
-                    CsatGlassPillButton(
-                        palette = palette,
-                        tier = CsatGlassTier.STAGE_PILL,
-                        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 10.dp),
-                        onClick = onClearEnglishAudio
-                    ) {
-                        Text(
-                            text = "✕",
-                            fontSize = 12.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.btnInk
-                        )
-                    }
-                }
-            }
-
-            // 플로팅 유리 카드 1: 타종 · 듣기 음량 조절
-            val mutedCount = state.customConfig.mutedIds.size
-            CsatGlassSurface(
-                palette = palette,
-                tier = CsatGlassTier.DRAWER_CARD,
-                cornerRadius = 20.dp,
-                modifier = Modifier.width(drawerCardW)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
+                    cornerRadius = 999.dp,
+                    modifier = Modifier.width(drawerCardW)
                 ) {
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(4.dp),
+                        horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
-                        Text(
-                            text = tr("타종 · 듣기 음량 조절", "Bell & Listening Volume"),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.tollInk2
-                        )
-                        Text(
-                            text = if (mutedCount > 0) {
-                                if (isKo) "${mutedCount}개 음소거" else "$mutedCount muted"
-                            } else {
-                                tr("전체 활성", "All Active")
-                            },
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.tollInk2
-                        )
-                    }
-                    VolumeSliderRow(
-                        label = tr("타종 음량", "Bell Vol"),
-                        volume = state.bellVolume,
-                        onVolumeChange = onBellVolumeChange,
-                        palette = palette
-                    )
-                    VolumeSliderRow(
-                        label = tr("듣기 음량", "Audio Vol"),
-                        volume = state.englishVolume,
-                        onVolumeChange = onEnglishVolumeChange,
-                        palette = palette
-                    )
-                }
-            }
-
-            // 플로팅 유리 카드 2: 예약 시작 (실제 시각 기준)
-            CsatGlassSurface(
-                palette = palette,
-                tier = CsatGlassTier.DRAWER_CARD,
-                cornerRadius = 20.dp,
-                modifier = Modifier.width(drawerCardW)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 15.dp, vertical = 13.dp),
-                    verticalArrangement = Arrangement.spacedBy(9.dp)
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            text = tr("예약 시작 (실제 시각 기준)", "Scheduled Start (Real Clock)"),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.tollInk2
-                        )
-                        if (state.scheduledStartActive) {
-                            Text(
-                                text = tr("예약됨", "Scheduled"),
-                                fontSize = 11.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.tollInk
-                            )
-                        }
-                    }
-
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        CsatGlassPillButton(
-                            palette = palette,
-                            tier = CsatGlassTier.MODAL_CONTROL,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
-                            onClick = onOpenScheduleDialog,
-                            modifier = Modifier
-                                .weight(1f)
-                                .testTag("csat_sched_time_btn")
-                        ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
+                        listOf(
+                            CsatThemePref.AUTO to tr("자동", "Auto"),
+                            CsatThemePref.LIGHT to tr("라이트", "Light"),
+                            CsatThemePref.DARK to tr("다크", "Dark"),
+                            CsatThemePref.SEPIA to tr("세피아", "Sepia")
+                        ).forEach { (pref, label) ->
+                            val selected = state.themePref == pref
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(if (selected) palette.controlActiveBg else Color.Transparent)
+                                    .clickable { onSelectTheme(pref) }
+                                    .padding(vertical = 8.dp)
+                                    .testTag("csat_theme_${pref.key}"),
+                                contentAlignment = Alignment.Center
                             ) {
                                 Text(
-                                    text = formatKoreanAmPmFull(state.scheduledStartHm, isKo),
-                                    fontSize = 12.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.tollInk,
-                                    maxLines = 1
-                                )
-                                CsatChevronIcon(
-                                    direction = ChevronDir.DOWN,
-                                    color = palette.tollInk2,
-                                    sizeDp = 12.dp
+                                    text = label,
+                                    fontSize = 12.sp,
+                                    fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
+                                    color = if (selected) palette.controlActiveInk else palette.tollInk
                                 )
                             }
                         }
+                    }
+                }
 
-                        CsatGlassPillButton(
-                            palette = palette,
-                            tier = if (state.scheduledStartActive) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
-                            contentPadding = PaddingValues(horizontal = 14.dp, vertical = 9.dp),
-                            onClick = { onToggleScheduleActive(!state.scheduledStartActive) },
-                            modifier = Modifier.testTag("csat_sched_toggle_btn")
-                        ) {
+                // 화면 켜짐 유지 · 블러 애니메이션 · 시계 바늘 조작 안내 카드
+                CsatGlassSurface(
+                    palette = palette,
+                    tier = CsatGlassTier.DRAWER_CARD,
+                    cornerRadius = 20.dp,
+                    modifier = Modifier.width(drawerCardW)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                             Text(
-                                text = if (state.scheduledStartActive) tr("해제", "Clear") else tr("예약", "Set"),
-                                fontSize = 12.5.sp,
+                                text = tr("화면 유지 · 시계 블러 효과", "Screen Awake & Clock Blur"),
+                                fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
-                                color = if (state.scheduledStartActive) palette.controlActiveInk else palette.tollInk
+                                color = palette.tollInk2
                             )
-                        }
-                    }
-
-                    Text(
-                        text = tr("정확한 타종을 위해 화면을 켜 두세요 (자동 절전 방지 지원)", "Keep screen on for exact timing (WakeLock supported)"),
-                        fontSize = 10.5.sp,
-                        lineHeight = 14.5.sp,
-                        color = palette.tollMuted
-                    )
-                }
-            }
-
-            // 알약 3: 자주 쓰는 타종 구성
-            CsatGlassPillButton(
-                palette = palette,
-                tier = if (state.isBookmarkDrawerExpanded) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                onClick = onToggleBookmarkDrawer,
-                modifier = Modifier.testTag("csat_bookmark_drawer_toggle")
-            ) {
-                Text(
-                    text = if (state.bookmarks.isNotEmpty()) {
-                        if (isKo) "자주 쓰는 타종 구성 (${state.bookmarks.size})" else "Saved Bell Presets (${state.bookmarks.size})"
-                    } else {
-                        tr("자주 쓰는 타종 구성", "Saved Bell Presets")
-                    },
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = if (state.isBookmarkDrawerExpanded) palette.controlActiveInk else palette.tollInk
-                )
-            }
-
-            if (state.isBookmarkDrawerExpanded) {
-                val bmCardW = if (drawerCardW < 280.dp) drawerCardW else 312.dp
-                BookmarkDrawerFloatingCard(
-                    state = state,
-                    palette = palette,
-                    cardWidth = bmCardW,
-                    onSelectFolder = onSelectBookmarkFolder,
-                    onCreateFolder = onCreateFolder,
-                    onDeleteFolder = onDeleteFolder,
-                    onSaveCurrent = onSaveCurrentBookmark,
-                    onApply = onApplyBookmark,
-                    onRequestRename = onRequestRenameBookmark,
-                    onOverwrite = onOverwriteBookmark,
-                    onDuplicate = onDuplicateBookmark,
-                    onDelete = onDeleteBookmark,
-                    onUndoDelete = onUndoDeleteBookmark
-                )
-            }
-        }
-
-        "ui" -> {
-            if (showInlineBackPill) {
-                MenuCategoryFloatingPill(
-                    label = tr("화면 · UI", "Display & UI"),
-                    isBack = true,
-                    palette = palette,
-                    onClick = onBack,
-                    testTag = "csat_cat_ui_back"
-                )
-            }
-
-            CsatGlassSurface(
-                palette = palette,
-                tier = CsatGlassTier.STAGE_PILL,
-                cornerRadius = 999.dp,
-                modifier = Modifier.width(drawerCardW)
-            ) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(3.dp)
-                ) {
-                    listOf(
-                        CsatThemePref.AUTO to tr("자동", "Auto"),
-                        CsatThemePref.LIGHT to tr("라이트", "Light"),
-                        CsatThemePref.DARK to tr("다크", "Dark"),
-                        CsatThemePref.SEPIA to tr("세피아", "Sepia")
-                    ).forEach { (pref, label) ->
-                        val selected = state.themePref == pref
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(if (selected) palette.controlActiveBg else Color.Transparent)
-                                .clickable { onSelectTheme(pref) }
-                                .padding(vertical = 8.dp)
-                                .testTag("csat_theme_${pref.key}"),
-                            contentAlignment = Alignment.Center
-                        ) {
                             Text(
-                                text = label,
-                                fontSize = 12.sp,
-                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium,
-                                color = if (selected) palette.controlActiveInk else palette.tollInk
+                                text = tr("시침·분침·초침 길게 눌러 회전 가능", "Long-press clock hands to drag and seek time"),
+                                fontSize = 10.sp,
+                                color = palette.tollMuted
                             )
                         }
-                    }
-                }
-            }
-
-            CsatGlassSurface(
-                palette = palette,
-                tier = CsatGlassTier.DRAWER_CARD,
-                cornerRadius = 20.dp,
-                modifier = Modifier.width(drawerCardW)
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text(
-                            text = tr("화면 유지 · 시계 블러 효과", "Screen Awake & Clock Blur"),
-                            fontSize = 11.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.tollInk2
+                        DrawerCheckOptionRow(
+                            title = tr("화면 켜짐 유지", "Keep Screen On"),
+                            subtitle = tr("타종 및 대기 중 기기 화면 자동 꺼짐 방지", "Prevent screen sleep while bell timer is active or waiting"),
+                            checked = state.keepScreenOn,
+                            onCheckedChange = onToggleKeepScreenOn,
+                            palette = palette
                         )
-                        Text(
-                            text = tr("시침·분침·초침 길게 눌러 회전 가능", "Long-press clock hands to drag and seek time"),
-                            fontSize = 10.sp,
-                            color = palette.tollMuted
+                        DrawerCheckOptionRow(
+                            title = tr("본령 종료 전 블러 애니메이션", "Pre-End Blur Animation (Main)"),
+                            subtitle = tr("종료 10분~1분 전 +10%, 1분~10초 전 +40%, 10초~0초 +90% 연속 강화 후 타종 시 완화", "Gradually increases glow +10% (10m–1m), +40% (1m–10s), +90% (10s–0s) before bell"),
+                            checked = state.mainBellBlurAnim,
+                            onCheckedChange = onToggleMainBlur,
+                            palette = palette
+                        )
+                        DrawerCheckOptionRow(
+                            title = tr("준비령 종료 전 블러 애니메이션", "Pre-Start Blur Animation (Prep)"),
+                            subtitle = tr("본령 시작 1분~10초 전 +10%, 10초~0초 +40% 연속 강화 후 타종 시 완화", "Gradually increases glow +10% (1m–10s) and +40% (10s–0s) before main bell"),
+                            checked = state.prepBellBlurAnim,
+                            onCheckedChange = onTogglePrepBlur,
+                            palette = palette
                         )
                     }
-                    DrawerCheckOptionRow(
-                        title = tr("화면 켜짐 유지 (꺼짐 방지)", "Keep Screen On"),
-                        subtitle = tr("타이머 및 대기 중 기기 화면 자동 꺼짐 방지", "Prevent screen sleep while timer is active or waiting"),
-                        checked = state.keepScreenOn,
-                        onCheckedChange = onToggleKeepScreenOn,
-                        palette = palette
-                    )
-                    DrawerCheckOptionRow(
-                        title = tr("본령 종료 전 블러 애니메이션", "Pre-End Blur Animation (Main)"),
-                        subtitle = tr("종료 10분~1분 전 +10%, 1분~10초 전 +40%, 10초~0초 +90% 연속 강화 후 타종 시 완화", "Gradually increases glow +10% (10m–1m), +40% (1m–10s), +90% (10s–0s) before bell"),
-                        checked = state.mainBellBlurAnim,
-                        onCheckedChange = onToggleMainBlur,
-                        palette = palette
-                    )
-                    DrawerCheckOptionRow(
-                        title = tr("준비령 종료 전 블러 애니메이션", "Pre-Start Blur Animation (Prep)"),
-                        subtitle = tr("본령 시작 1분~10초 전 +10%, 10초~0초 +40% 연속 강화 후 타종 시 완화", "Gradually increases glow +10% (1m–10s) and +40% (10s–0s) before main bell"),
-                        checked = state.prepBellBlurAnim,
-                        onCheckedChange = onTogglePrepBlur,
-                        palette = palette
-                    )
                 }
             }
         }
-
-        "data" -> {
-            if (showInlineBackPill) {
-                MenuCategoryFloatingPill(
-                    label = tr("데이터 · 설정", "Data & Info"),
-                    isBack = true,
-                    palette = palette,
-                    onClick = onBack,
-                    testTag = "csat_cat_data_back"
-                )
-            }
-
-            CsatGlassPillButton(
-                palette = palette,
-                tier = CsatGlassTier.STAGE_PILL,
-                contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-                onClick = onOpenInfoModal,
-                modifier = Modifier.testTag("csat_open_info_btn")
-            ) {
-                Text(
-                    text = tr("전체 시간표 · 타종/버전 정보", "Full Timetable · Bells & Version"),
-                    fontSize = 13.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = palette.tollInk
-                )
-            }
-
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                CsatGlassPillButton(
-                    palette = palette,
-                    tier = CsatGlassTier.STAGE_PILL,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    onClick = onExportJson,
-                    modifier = Modifier.testTag("csat_export_json_btn")
-                ) {
-                    Text(
-                        text = tr("설정 JSON 저장", "Export JSON"),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.tollInk
-                    )
-                }
-                CsatGlassPillButton(
-                    palette = palette,
-                    tier = CsatGlassTier.STAGE_PILL,
-                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp),
-                    onClick = onImportJson,
-                    modifier = Modifier.testTag("csat_import_json_btn")
-                ) {
-                    Text(
-                        text = tr("설정 열기", "Import JSON"),
-                        fontSize = 12.5.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.tollInk
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MenuCategoryFloatingPill(
-    label: String,
-    isBack: Boolean,
-    palette: CsatVisualPalette,
-    onClick: () -> Unit,
-    testTag: String
-) {
-    CsatGlassPillButton(
-        palette = palette,
-        tier = CsatGlassTier.STAGE_PILL,
-        contentPadding = PaddingValues(horizontal = 16.dp, vertical = 10.dp),
-        onClick = onClick,
-        modifier = Modifier.testTag(testTag)
-    ) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(10.dp)
-        ) {
-            Text(
-                text = label,
-                fontSize = 13.5.sp,
-                fontWeight = FontWeight.Bold,
-                letterSpacing = 0.2.sp,
-                color = palette.tollInk
-            )
-            CsatChevronIcon(
-                direction = if (isBack) ChevronDir.LEFT else ChevronDir.RIGHT,
-                color = palette.tollInk2,
-                sizeDp = 11.dp
-            )
-        }
-    }
-}
-
-@Composable
-private fun VolumeSliderRow(
-    label: String,
-    volume: Float,
-    onVolumeChange: (Float) -> Unit,
-    palette: CsatVisualPalette
-) {
-    Row(
-        modifier = Modifier.fillMaxWidth(),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(10.dp)
-    ) {
-        Text(
-            text = label,
-            fontSize = 12.5.sp,
-            fontWeight = FontWeight.Bold,
-            color = palette.tollInk,
-            modifier = Modifier.width(54.dp)
-        )
-        CsatGlassSlider(
-            value = volume,
-            onValueChange = onVolumeChange,
-            palette = palette,
-            modifier = Modifier.weight(1f)
-        )
-        Text(
-            text = "${(volume * 100).roundToInt()}%",
-            fontFamily = CsatOutfit,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = palette.tollInk2,
-            modifier = Modifier.width(38.dp)
-        )
     }
 }
 

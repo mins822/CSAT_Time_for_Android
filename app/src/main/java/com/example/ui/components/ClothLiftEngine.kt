@@ -27,6 +27,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
 import androidx.compose.ui.graphics.luminance
@@ -270,6 +271,130 @@ private fun computeClothBakeSpec(
         densityPx = densityPx,
         shadowSteps = shadowSteps
     )
+}
+
+/**
+ * 상·하 절반 분할 + 중앙 직선부 3-Slice 확장 카드용 표준 기준 높이(refCardH)를 계산합니다.
+ * 실제 카드 높이(actualCardH)와 완전히 독립적이므로 접힘/펼침 애니메이션 전 프레임에서
+ * 단 1개의 GPU 레이어만 베이크·재사용하며, 모서리 곡률과 그림자 깊이가 100% 불변으로 유지됩니다.
+ */
+private fun computeVerticalSplitRefHeightPx(
+    actualCardW: Float,
+    sc: Float,
+    shape: ClothLiftShape.RoundedRect,
+    densityPx: Float
+): Float {
+    val quantW = quantizeCardDimPx(actualCardW)
+    val maxRefPx = 52f * densityPx
+    val hw = quantW * 0.5f * sc
+    val effectiveRef = min(hw, maxRefPx)
+    val rPx = min(shape.cornerRadius.value * densityPx * sc, hw)
+    val uSh = 0.0135f * effectiveRef
+    val reach = 0.44f * effectiveRef + 4f
+    val shPad = 16.0f * uSh * 0.75f + 4f
+    val minHalfForSteadyEdge = ceil(rPx + reach + shPad + 8f)
+    val minHalfForRef = ceil(maxRefPx + 8f)
+    val halfH = max(minHalfForSteadyEdge, minHalfForRef)
+    return quantizeCardDimPx(halfH * 2f)
+}
+
+/**
+ * 표준 기준 높이로 1회 베이크된 단일 ClothLift GPU 레이어를 상단 절반 / 중앙 1px 직선부 / 하단 절반으로
+ * 분할 합성합니다. 닫힌 상태(actualCardH <= refCardH)에서는 정중앙 분할로, 펼쳐진 상태에서는
+ * 중앙 1px 수직 스트레치로 이음매 없이 확장됩니다.
+ */
+private fun DrawScope.drawVerticallySplitLayer(
+    layer: GraphicsLayer,
+    spec: ClothBakeSpec,
+    actualCardH: Float,
+    sc: Float
+) {
+    val scaledTop = actualCardH * 0.5f * (1f - sc)
+    val scaledBottom = actualCardH * 0.5f * (1f + sc)
+    val scaledMid = actualCardH * 0.5f
+
+    val bakedTop = spec.cyLayer - spec.hh
+    val bakedMid = spec.cyLayer
+    val bakedBottom = spec.cyLayer + spec.hh
+
+    val topOriginY = scaledTop - bakedTop
+    val bottomOriginY = scaledBottom - bakedBottom
+    val topCapEndY = scaledTop + spec.hh
+    val bottomCapStartY = scaledBottom - spec.hh
+
+    val layerLeft = spec.drawOriginX - 2f
+    val layerRight = spec.drawOriginX + spec.layerW.toFloat() + 2f
+    val outerTop = topOriginY - 2f
+    val outerBottom = bottomOriginY + spec.layerH.toFloat() + 2f
+
+    if (topCapEndY >= bottomCapStartY) {
+        // 닫힌/컴팩트 상태: 상단 절반과 하단 절반을 카드 정중앙에서 정밀 분할
+        clipRect(
+            left = layerLeft,
+            top = outerTop,
+            right = layerRight,
+            bottom = scaledMid
+        ) {
+            translate(left = spec.drawOriginX, top = topOriginY) {
+                drawLayer(layer)
+            }
+        }
+        clipRect(
+            left = layerLeft,
+            top = scaledMid,
+            right = layerRight,
+            bottom = outerBottom
+        ) {
+            translate(left = spec.drawOriginX, top = bottomOriginY) {
+                drawLayer(layer)
+            }
+        }
+    } else {
+        // 펼쳐진/확장 중 상태: 상단 캡 + 1px 중앙 직선부 수직 스트레치 + 하단 캡 (3-Slice GPU 합성)
+        clipRect(
+            left = layerLeft,
+            top = outerTop,
+            right = layerRight,
+            bottom = topCapEndY
+        ) {
+            translate(left = spec.drawOriginX, top = topOriginY) {
+                drawLayer(layer)
+            }
+        }
+
+        val gap = bottomCapStartY - topCapEndY
+        if (gap > 0.25f) {
+            val midScreenY = (topCapEndY + bottomCapStartY) * 0.5f
+            val sy = gap + 1f
+            clipRect(
+                left = layerLeft,
+                top = topCapEndY,
+                right = layerRight,
+                bottom = bottomCapStartY
+            ) {
+                withTransform({
+                    translate(
+                        left = spec.drawOriginX,
+                        top = midScreenY - bakedMid * sy
+                    )
+                    scale(scaleX = 1f, scaleY = sy, pivot = Offset.Zero)
+                }) {
+                    drawLayer(layer)
+                }
+            }
+        }
+
+        clipRect(
+            left = layerLeft,
+            top = bottomCapStartY,
+            right = layerRight,
+            bottom = outerBottom
+        ) {
+            translate(left = spec.drawOriginX, top = bottomOriginY) {
+                drawLayer(layer)
+            }
+        }
+    }
 }
 
 private fun recordClothBakeLayer(
@@ -724,7 +849,8 @@ fun Modifier.clothLiftElement(
     animateInitialRise: Boolean = false,
     darkThemeOverride: Boolean? = null,
     clipOutInterior: Boolean = false,
-    isSizeAnimating: Boolean = false
+    isSizeAnimating: Boolean = false,
+    verticalSplitStretch: Boolean = false
 ): Modifier = this.then(
     ClothLiftElementModifier(
         id = id,
@@ -734,7 +860,8 @@ fun Modifier.clothLiftElement(
         animateInitialRise = animateInitialRise,
         darkThemeOverride = darkThemeOverride,
         clipOutInterior = clipOutInterior,
-        isSizeAnimating = isSizeAnimating
+        isSizeAnimating = isSizeAnimating,
+        verticalSplitStretch = verticalSplitStretch
     )
 )
 
@@ -746,7 +873,8 @@ private data class ClothLiftElementModifier(
     val animateInitialRise: Boolean,
     val darkThemeOverride: Boolean? = null,
     val clipOutInterior: Boolean = false,
-    val isSizeAnimating: Boolean = false
+    val isSizeAnimating: Boolean = false,
+    val verticalSplitStretch: Boolean = false
 ) : ModifierNodeElement<ClothLiftElementNode>() {
     override fun create(): ClothLiftElementNode = ClothLiftElementNode(
         elementId = id,
@@ -756,7 +884,8 @@ private data class ClothLiftElementModifier(
         animateInitialRise = animateInitialRise,
         darkThemeOverride = darkThemeOverride,
         clipOutInterior = clipOutInterior,
-        isSizeAnimating = isSizeAnimating
+        isSizeAnimating = isSizeAnimating,
+        verticalSplitStretch = verticalSplitStretch
     )
 
     override fun update(node: ClothLiftElementNode) {
@@ -768,7 +897,8 @@ private data class ClothLiftElementModifier(
             newAnimateInitialRise = animateInitialRise,
             newDarkThemeOverride = darkThemeOverride,
             newClipOutInterior = clipOutInterior,
-            newIsSizeAnimating = isSizeAnimating
+            newIsSizeAnimating = isSizeAnimating,
+            newVerticalSplitStretch = verticalSplitStretch
         )
     }
 
@@ -780,6 +910,7 @@ private data class ClothLiftElementModifier(
         properties["isExpandedDrag"] = isExpandedDrag
         properties["darkThemeOverride"] = darkThemeOverride
         properties["clipOutInterior"] = clipOutInterior
+        properties["verticalSplitStretch"] = verticalSplitStretch
     }
 }
 
@@ -791,7 +922,8 @@ private class ClothLiftElementNode(
     private var animateInitialRise: Boolean,
     private var darkThemeOverride: Boolean? = null,
     private var clipOutInterior: Boolean = false,
-    private var isSizeAnimating: Boolean = false
+    private var isSizeAnimating: Boolean = false,
+    private var verticalSplitStretch: Boolean = false
 ) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode, ClothLiftAnimatable {
     private val interiorClipPath = Path()
 
@@ -981,13 +1113,15 @@ private class ClothLiftElementNode(
         newAnimateInitialRise: Boolean,
         newDarkThemeOverride: Boolean? = null,
         newClipOutInterior: Boolean = false,
-        newIsSizeAnimating: Boolean = false
+        newIsSizeAnimating: Boolean = false,
+        newVerticalSplitStretch: Boolean = false
     ) {
         val idChanged = elementId != newId
         val shapeChanged = shape != newShape
         val darkOverrideChanged = darkThemeOverride != newDarkThemeOverride
         val clipOutChanged = clipOutInterior != newClipOutInterior
         val sizeAnimatingChanged = isSizeAnimating != newIsSizeAnimating
+        val verticalSplitChanged = verticalSplitStretch != newVerticalSplitStretch
         elementId = newId
         shape = newShape
         targetLift = newLift
@@ -996,6 +1130,7 @@ private class ClothLiftElementNode(
         darkThemeOverride = newDarkThemeOverride
         clipOutInterior = newClipOutInterior
         isSizeAnimating = newIsSizeAnimating
+        verticalSplitStretch = newVerticalSplitStretch
 
         if (idChanged) {
             // LazyColumn/LazyRow 노드 재사용 시 이전 카드의 스프링만 즉시 초기화.
@@ -1035,7 +1170,7 @@ private class ClothLiftElementNode(
             val resolvedDark = newDarkThemeOverride ?: currentValueOf(LocalClothLiftConfig)?.isDarkTheme ?: false
             themeAnimStarted = animState.syncLightTarget(!resolvedDark, nowMs)
         }
-        if (isAttached && (targetChanged || shapeChanged || darkOverrideChanged || clipOutChanged || sizeAnimatingChanged || themeAnimStarted)) {
+        if (isAttached && (targetChanged || shapeChanged || darkOverrideChanged || clipOutChanged || sizeAnimatingChanged || verticalSplitChanged || themeAnimStarted)) {
             if (hasPendingAnimationWork()) {
                 scheduleAnimationOnCoordinator()
             }
@@ -1141,9 +1276,24 @@ private class ClothLiftElementNode(
         val caps = vulkanCaps ?: VulkanRenderEngine.peekCapabilities()
         val shadowSteps = caps.clothShadowSteps
 
+        val useVerticalSplit = verticalSplitStretch &&
+            currentShape is ClothLiftShape.RoundedRect &&
+            cardH * sc >= currentShape.cornerRadius.value * densityPx * sc * 2f - 1f
+
+        val bakeTargetH = if (useVerticalSplit && currentShape is ClothLiftShape.RoundedRect) {
+            computeVerticalSplitRefHeightPx(
+                actualCardW = cardW,
+                sc = sc,
+                shape = currentShape,
+                densityPx = densityPx
+            )
+        } else {
+            cardH
+        }
+
         val spec = computeClothBakeSpec(
             actualCardW = cardW,
-            actualCardH = cardH,
+            actualCardH = bakeTargetH,
             sc = sc,
             shape = currentShape,
             liftH = animState.liftH,
@@ -1152,6 +1302,8 @@ private class ClothLiftElementNode(
             densityPx = densityPx,
             shadowSteps = shadowSteps
         ) ?: return@section
+
+        val actualDrawHh = cardH * 0.5f * sc
 
         // API 33+에서 백그라운드 셰이더 워밍업 완료 전(첫 프레임)이라면 폴백으로 즉시 그리고
         // clothLiftShaderReadySignal 구독을 통해 준비 직후 Draw 페이즈만 자동 업그레이드합니다.
@@ -1174,7 +1326,7 @@ private class ClothLiftElementNode(
             agslReadyForPool &&
             caps.useGpuLayerCaching &&
             !activelyAnimating &&
-            !isSizeAnimating &&
+            (useVerticalSplit || !isSizeAnimating) &&
             spec.layerW in 2..MAX_GPU_CACHE_DIM_PX &&
             spec.layerH in 2..MAX_GPU_CACHE_DIM_PX
 
@@ -1245,7 +1397,7 @@ private class ClothLiftElementNode(
                                 cx = cardW * 0.5f,
                                 cy = cardH * 0.5f,
                                 hw = spec.hw,
-                                hh = spec.hh,
+                                hh = actualDrawHh,
                                 type = spec.shapeType,
                                 param = spec.shapeParam,
                                 H = spec.effectiveH,
@@ -1285,7 +1437,7 @@ private class ClothLiftElementNode(
                             cx = cardW * 0.5f,
                             cy = cardH * 0.5f,
                             hw = spec.hw,
-                            hh = spec.hh,
+                            hh = actualDrawHh,
                             type = spec.shapeType,
                             param = spec.shapeParam,
                             H = spec.effectiveH,
@@ -1295,17 +1447,45 @@ private class ClothLiftElementNode(
                         )
                         val alphaInt = (fadeT * 255f).roundToInt().coerceIn(0, 255)
                         val nativeCanvas = drawContext.canvas.nativeCanvas
+                        val saveLeft = spec.drawOriginX - 2f
+                        val saveRight = spec.drawOriginX + spec.layerW.toFloat() + 2f
+                        val saveTop = if (useVerticalSplit) {
+                            cardH * 0.5f * (1f - sc) - (spec.cyLayer - spec.hh) - 2f
+                        } else {
+                            spec.drawOriginY
+                        }
+                        val saveBottom = if (useVerticalSplit) {
+                            cardH * 0.5f * (1f + sc) - (spec.cyLayer + spec.hh) + spec.layerH.toFloat() + 2f
+                        } else {
+                            spec.drawOriginY + spec.layerH.toFloat()
+                        }
                         val saveId = nativeCanvas.saveLayerAlpha(
-                            spec.drawOriginX,
-                            spec.drawOriginY,
-                            spec.drawOriginX + spec.layerW.toFloat(),
-                            spec.drawOriginY + spec.layerH.toFloat(),
+                            saveLeft,
+                            saveTop,
+                            saveRight,
+                            saveBottom,
                             alphaInt
                         )
-                        translate(left = spec.drawOriginX, top = spec.drawOriginY) {
-                            drawLayer(layerToDraw)
+                        if (useVerticalSplit) {
+                            drawVerticallySplitLayer(
+                                layer = layerToDraw,
+                                spec = spec,
+                                actualCardH = cardH,
+                                sc = sc
+                            )
+                        } else {
+                            translate(left = spec.drawOriginX, top = spec.drawOriginY) {
+                                drawLayer(layerToDraw)
+                            }
                         }
                         nativeCanvas.restoreToCount(saveId)
+                    } else if (useVerticalSplit) {
+                        drawVerticallySplitLayer(
+                            layer = layerToDraw,
+                            spec = spec,
+                            actualCardH = cardH,
+                            sc = sc
+                        )
                     } else {
                         translate(left = spec.drawOriginX, top = spec.drawOriginY) {
                             drawLayer(layerToDraw)
@@ -1334,9 +1514,9 @@ private class ClothLiftElementNode(
             val reach = 0.44f * spec.effectiveRef + 4f
             val shPad = 16.0f * spec.uSh * 0.75f + 4f
             val drawLeft = cx - spec.hw - reach
-            val drawTop = cy - spec.hh - reach
+            val drawTop = cy - actualDrawHh - reach
             val drawRight = cx + spec.hw + reach + shPad
-            val drawBottom = cy + spec.hh + reach + shPad
+            val drawBottom = cy + actualDrawHh + reach + shPad
 
             val holder = shaderHolder
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && holder != null) {
@@ -1349,7 +1529,7 @@ private class ClothLiftElementNode(
                     cx = cx,
                     cy = cy,
                     hw = spec.hw,
-                    hh = spec.hh,
+                    hh = actualDrawHh,
                     shapeType = spec.shapeType,
                     shapeParam = spec.shapeParam,
                     effectiveH = spec.effectiveH,
@@ -1365,7 +1545,7 @@ private class ClothLiftElementNode(
                     cx = cx,
                     cy = cy,
                     hw = spec.hw,
-                    hh = spec.hh,
+                    hh = actualDrawHh,
                     type = spec.shapeType,
                     param = spec.shapeParam,
                     H = spec.effectiveH,
