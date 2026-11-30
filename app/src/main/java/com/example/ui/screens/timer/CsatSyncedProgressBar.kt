@@ -348,6 +348,7 @@ fun CsatSyncedExamProgressBar(
             .height(containerHeightDp)
             .graphicsLayer { alpha = barAlpha }
             .pointerInput(Unit) {
+                val tapSlopPx = viewConfiguration.touchSlop.coerceAtLeast(18f)
                 awaitEachGesture {
                     val down = awaitFirstDown(requireUnconsumed = false)
                     val activeModel = latestModel
@@ -375,19 +376,24 @@ fun CsatSyncedExamProgressBar(
                     val distToTracker = hypot(down.position.x - trackerCenterX, down.position.y - trackerCenterY)
 
                     if (!latestCanScrub || curExpand < 0.65f || distToTracker > touchHitRadiusPx) {
-                        val up = withTimeoutOrNull(280L) {
-                            var released = false
-                            while (!released) {
+                        var movedTooFar = false
+                        val releasedInTime = withTimeoutOrNull(550L) {
+                            while (true) {
                                 val ev = awaitPointerEvent()
-                                if (ev.changes.all { !it.pressed }) released = true
+                                val ch = ev.changes.firstOrNull()
+                                if (ch != null && hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > tapSlopPx) {
+                                    movedTooFar = true
+                                }
+                                if (ev.changes.all { !it.pressed }) break
                             }
                         }
-                        if (up != null) latestOnShortTap()
+                        if (releasedInTime != null && !movedTooFar) latestOnShortTap()
                         return@awaitEachGesture
                     }
 
                     // 시침·분침·초침과 동일한 180ms 롱프레스 진입 판정
                     var cancelledBeforeLongPress = false
+                    var movedTooFarBeforeLongPress = false
                     val beforeLongPress = withTimeoutOrNull(180L) {
                         while (true) {
                             val ev = awaitPointerEvent()
@@ -396,15 +402,18 @@ fun CsatSyncedExamProgressBar(
                                 cancelledBeforeLongPress = true
                                 break
                             }
-                            if (hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > 18f) {
+                            if (hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > tapSlopPx) {
                                 cancelledBeforeLongPress = true
+                                movedTooFarBeforeLongPress = true
                                 break
                             }
                         }
                     }
 
                     if (cancelledBeforeLongPress || beforeLongPress != null) {
-                        latestOnShortTap()
+                        if (!movedTooFarBeforeLongPress) {
+                            latestOnShortTap()
+                        }
                         return@awaitEachGesture
                     }
 

@@ -91,7 +91,7 @@ fun CsatExamHallPlaybackPopupCard(
     val isPausedOrDone = state.isPaused || state.isFinished
 
     val isKo = isKoreanLocale()
-    val modeSubtitle = remember(
+    val modeSubtitle: String? = remember(
         isKo,
         isRunningMain,
         isPausedOrDone,
@@ -106,44 +106,34 @@ fun CsatExamHallPlaybackPopupCard(
         if (isKo) {
             when {
                 isRunningMain -> when {
-                    !ehSettings.enabled -> "켜면 현재 진행 중인 타이머 구간에 즉시 연동됩니다"
-                    isPausedOrDone -> "실전 타이머 일시정지됨 · 대기 중"
+                    !ehSettings.enabled -> "켜면 진행 중인 타이머에 연동됩니다"
+                    isPausedOrDone -> "타이머 일시정지됨"
                     ehRuntime.syncPhase == CsatExamHallSyncPhase.PREPARE -> when {
-                        ehRuntime.syncElapsedSec < ehRuntime.prepareWindowStartSec ->
-                            "준비령 연동 · 파본검사 대기 중"
-                        ehRuntime.syncElapsedSec <= ehRuntime.prepareWindowEndSec ->
-                            "준비령 연동 · 파본검사 시험지 넘김 재생 중"
-                        else ->
-                            "준비령 연동 · 파본검사 완료 (본령까지 정숙 유지)"
+                        ehRuntime.syncElapsedSec < ehRuntime.prepareWindowStartSec -> "준비령 대기 중"
+                        ehRuntime.syncElapsedSec <= ehRuntime.prepareWindowEndSec -> "시험지 넘김 재생 중"
+                        else -> "정숙 유지"
                     }
-                    ehRuntime.syncPhase == CsatExamHallSyncPhase.MAIN ->
-                        "본령 실전 연동 중 · 1× 실시간"
-                    else ->
-                        "타이머 연동 중 · 정숙 구간"
+                    ehRuntime.syncPhase == CsatExamHallSyncPhase.MAIN -> "타이머 연동 중"
+                    else -> "정숙 구간"
                 }
-                ehRuntime.standaloneRunning -> "단독 재생 중 · ×${ehSettings.standaloneSpeed} 배속"
-                else -> "준비령 파본검사 · 본령 풀이 입체음향 자동 연동"
+                ehRuntime.standaloneRunning -> "미리 듣기 중 · ${ehSettings.standaloneSpeed}×"
+                else -> null
             }
         } else {
             when {
                 isRunningMain -> when {
-                    !ehSettings.enabled -> "Enable to sync immediately with the active timer"
-                    isPausedOrDone -> "Timer paused · Standing by"
+                    !ehSettings.enabled -> "Enable to sync with the active timer"
+                    isPausedOrDone -> "Timer paused"
                     ehRuntime.syncPhase == CsatExamHallSyncPhase.PREPARE -> when {
-                        ehRuntime.syncElapsedSec < ehRuntime.prepareWindowStartSec ->
-                            "Prep sync · Waiting for booklet check"
-                        ehRuntime.syncElapsedSec <= ehRuntime.prepareWindowEndSec ->
-                            "Prep sync · Playing booklet inspection rustle"
-                        else ->
-                            "Prep sync · Inspection done (Quiet until main bell)"
+                        ehRuntime.syncElapsedSec < ehRuntime.prepareWindowStartSec -> "Waiting for prep bell"
+                        ehRuntime.syncElapsedSec <= ehRuntime.prepareWindowEndSec -> "Playing page rustle"
+                        else -> "Quiet until start"
                     }
-                    ehRuntime.syncPhase == CsatExamHallSyncPhase.MAIN ->
-                        "Synced with active exam · 1× real-time"
-                    else ->
-                        "Timer synced · Quiet interval"
+                    ehRuntime.syncPhase == CsatExamHallSyncPhase.MAIN -> "Timer synced"
+                    else -> "Quiet interval"
                 }
-                ehRuntime.standaloneRunning -> "Standalone playback · ×${ehSettings.standaloneSpeed} speed"
-                else -> "Auto-synced spatial exam room ambience"
+                ehRuntime.standaloneRunning -> "Previewing · ${ehSettings.standaloneSpeed}×"
+                else -> null
             }
         }
     }
@@ -157,9 +147,9 @@ fun CsatExamHallPlaybackPopupCard(
     }
 
     val playBtnLabel = if (isRunningMain) {
-        if (ehSettings.enabled) tr("실전 연동 중", "Synced") else tr("연동 켜기", "Sync On")
+        if (ehSettings.enabled) tr("연동 중", "Synced") else tr("연동 켜기", "Sync On")
     } else {
-        if (ehRuntime.standaloneRunning) tr("단독 정지", "Stop") else tr("단독 재생", "Preview")
+        if (ehRuntime.standaloneRunning) tr("정지", "Stop") else tr("미리 듣기", "Preview")
     }
     val playBtnActive = if (isRunningMain) ehSettings.enabled else ehRuntime.standaloneRunning
 
@@ -255,19 +245,21 @@ fun CsatExamHallPlaybackPopupCard(
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
                                 Text(
-                                    text = tr("시험장 모드 (타이머 연동)", "Exam Room Mode (Timer Sync)"),
+                                    text = tr("시험장 모드", "Exam Room Mode"),
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
                                     letterSpacing = (-0.2).sp,
                                     color = palette.tollInk
                                 )
-                                Text(
-                                    text = modeSubtitle,
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    lineHeight = 14.sp,
-                                    color = palette.tollMuted
-                                )
+                                if (modeSubtitle != null) {
+                                    Text(
+                                        text = modeSubtitle,
+                                        fontSize = 10.5.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        lineHeight = 14.sp,
+                                        color = palette.tollMuted
+                                    )
+                                }
                             }
                             CsatGlassCheckbox(
                                 checked = ehSettings.enabled,
@@ -291,12 +283,6 @@ fun CsatExamHallPlaybackPopupCard(
                                     .padding(end = 10.dp),
                                 verticalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
-                                Text(
-                                    text = tr("현재 타이머 과목 자동 적용", "Auto-matched to active section"),
-                                    fontSize = 10.5.sp,
-                                    fontWeight = FontWeight.Medium,
-                                    color = palette.tollInk2
-                                )
                                 Row(
                                     verticalAlignment = Alignment.CenterVertically,
                                     horizontalArrangement = Arrangement.spacedBy(5.dp)
@@ -353,7 +339,7 @@ fun CsatExamHallPlaybackPopupCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = tr("자리 선택 (4열×7행)", "Seat Position (4×7 Grid)"),
+                                text = tr("자리 선택", "Seat Position"),
                                 fontSize = 11.5.sp,
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = (-0.2).sp,
@@ -370,7 +356,7 @@ fun CsatExamHallPlaybackPopupCard(
                         }
 
                         Text(
-                            text = tr("▲ 앞 (교탁)", "▲ Front (Podium)"),
+                            text = tr("▲ 교탁", "▲ Front"),
                             fontSize = 10.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = palette.tollInk2,
@@ -422,7 +408,7 @@ fun CsatExamHallPlaybackPopupCard(
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         ExamHallSliderRow(
-                            label = tr("소음 음량", "Volume"),
+                            label = tr("소음 크기", "Volume"),
                             fraction = ehSettings.volume / 100f,
                             valueText = "${ehSettings.volume}%",
                             palette = palette,
@@ -444,14 +430,9 @@ fun CsatExamHallPlaybackPopupCard(
                         )
 
                         ExamHallSliderRow(
-                            label = tr("평균 실력 L", "Avg Skill L"),
+                            label = tr("주변 학생 실력", "Peer Skill"),
                             fraction = ehSettings.skillMean.coerceIn(0f, 1f),
-                            valueText = String.format(
-                                Locale.US,
-                                "%.2f (%s)",
-                                ehSettings.skillMean,
-                                CsatExamHallSimulation.formatSkillLabel(ehSettings.skillMean, isKo)
-                            ),
+                            valueText = "${CsatExamHallSimulation.formatSkillLabel(ehSettings.skillMean, isKo)} ${(ehSettings.skillMean * 100f).roundToInt()}%",
                             palette = palette,
                             onFractionChange = { frac ->
                                 val rounded = (frac * 100f).roundToInt() / 100f
@@ -461,9 +442,9 @@ fun CsatExamHallPlaybackPopupCard(
                         )
 
                         ExamHallSliderRow(
-                            label = tr("집단 편차 σ", "Skill Std σ"),
+                            label = tr("실력 차이", "Skill Gap"),
                             fraction = (ehSettings.skillStd / 0.35f).coerceIn(0f, 1f),
-                            valueText = String.format(Locale.US, "±%.2f", ehSettings.skillStd),
+                            valueText = "±${(ehSettings.skillStd * 100f).roundToInt()}%",
                             palette = palette,
                             onFractionChange = { frac ->
                                 val rounded = ((frac * 0.35f) * 100f).roundToInt() / 100f
@@ -473,9 +454,9 @@ fun CsatExamHallPlaybackPopupCard(
                         )
 
                         ExamHallSliderRow(
-                            label = tr("단독 배속", "Speed"),
+                            label = tr("재생 속도", "Speed"),
                             fraction = if (isRunningMain) 0f else (ehSettings.standaloneSpeed - 1) / 29f,
-                            valueText = if (isRunningMain) tr("1× 고정", "1× Lock") else "×${ehSettings.standaloneSpeed}",
+                            valueText = if (isRunningMain) "1×" else "${ehSettings.standaloneSpeed}×",
                             palette = palette,
                             locked = isRunningMain,
                             onFractionChange = { frac ->
@@ -731,7 +712,7 @@ private fun ExamHallSliderRow(
             letterSpacing = (-0.2).sp,
             color = palette.tollInk,
             maxLines = 1,
-            modifier = Modifier.width(68.dp)
+            modifier = Modifier.width(80.dp)
         )
         Box(modifier = Modifier.weight(1f)) {
             CsatGlassSlider(
@@ -751,7 +732,7 @@ private fun ExamHallSliderRow(
             color = palette.tollInk2,
             textAlign = TextAlign.End,
             maxLines = 1,
-            modifier = Modifier.defaultMinSize(minWidth = 66.dp)
+            modifier = Modifier.defaultMinSize(minWidth = 54.dp)
         )
     }
 }

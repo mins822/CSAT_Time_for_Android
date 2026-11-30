@@ -1,20 +1,13 @@
 package com.example.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -27,6 +20,11 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -43,8 +41,7 @@ private class TopSearchBarLatestRef(
     var onDragDelta: (Float) -> Unit,
     var onDragEnd: (Float) -> Unit,
     var onDragCancel: () -> Unit,
-    var onOpenSearch: () -> Unit,
-    var onOpenDrawer: () -> Unit
+    var onOpenSearch: () -> Unit
 )
 
 /**
@@ -65,7 +62,6 @@ fun AppTopSearchBar(
     onDragEnd: (Float) -> Unit,
     onDragCancel: () -> Unit,
     onOpenSearch: () -> Unit,
-    onOpenDrawer: () -> Unit = {},
     horizontalOuterPadding: Dp = if (isWideScreen) 16.dp else 18.dp,
     forceDarkTheme: Boolean? = null,
     isWidthAnimating: Boolean = false,
@@ -77,8 +73,7 @@ fun AppTopSearchBar(
             onDragDelta = onDragDelta,
             onDragEnd = onDragEnd,
             onDragCancel = onDragCancel,
-            onOpenSearch = onOpenSearch,
-            onOpenDrawer = onOpenDrawer
+            onOpenSearch = onOpenSearch
         )
     }.apply {
         this.onDragStart = onDragStart
@@ -86,7 +81,6 @@ fun AppTopSearchBar(
         this.onDragEnd = onDragEnd
         this.onDragCancel = onDragCancel
         this.onOpenSearch = onOpenSearch
-        this.onOpenDrawer = onOpenDrawer
     }
 
     val isPullingActive = searchPullPx > 2f
@@ -97,12 +91,9 @@ fun AppTopSearchBar(
         else -> 1.04f
     }
 
-    // 사운드 탭 카드와 동일한 중립 무채색 내부 데이터 박스 토큰 (타종 탭 테마 오버라이드 연동)
+    // 사운드 탭 카드와 동일한 중립 무채색 표면 토큰 (타종 탭 테마 오버라이드 연동)
     val isDarkCloth = forceDarkTheme ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
     val barSurfaceBg = if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
-    val innerBoxBg = if (isDarkCloth) Color(0x16FFFFFF) else Color(0x0D000000)
-    val innerBoxBorder = if (isDarkCloth) Color(0x22FFFFFF) else Color(0x14000000)
-    val activePullBoxBg = if (isDarkCloth) Color(0x22FFFFFF) else Color(0x14000000)
     val primaryContentColor = if (forceDarkTheme != null) {
         if (isDarkCloth) Color(0xFFF2F0EC) else Color(0xFF1A1A1A)
     } else {
@@ -120,12 +111,19 @@ fun AppTopSearchBar(
     val barShape = RoundedCornerShape(barRadius)
     val interactionSource = remember { MutableInteractionSource() }
 
+    val searchOpenCd = tr("검색 열기", "Open search")
+
     Box(
         modifier = modifier
             .then(if (!isWideScreen) Modifier.statusBarsPadding() else Modifier)
             .padding(horizontal = horizontalOuterPadding, vertical = 12.dp)
             .width(searchBarWidth)
             .height(barHeight)
+            .testTag("app_top_search_bar")
+            .semantics {
+                contentDescription = searchOpenCd
+                role = Role.Button
+            }
             .graphicsLayer {
                 clip = false
                 compositingStrategy = CompositingStrategy.Auto
@@ -177,92 +175,20 @@ fun AppTopSearchBar(
                 latestRef.onOpenSearch()
             }
     ) {
-        if (isWideScreen) {
-            Row(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Start
-            ) {
-                // 사운드 탭 카드 좌측 데이터 박스와 통일된 원형 내부 아이콘 박스
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(CircleShape)
-                        .background(if (isExpandedPull) activePullBoxBg else innerBoxBg),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = tr("검색 열기", "Open search"),
-                        tint = primaryContentColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Spacer(modifier = Modifier.width(14.dp))
-
-                Text(
-                    text = if (isExpandedPull) tr("놓아서 검색", "Release to search") else tr("검색", "Search"),
-                    color = if (isExpandedPull) primaryContentColor else secondaryContentColor,
-                    fontSize = 18.sp,
-                    fontWeight = if (isExpandedPull) FontWeight.ExtraBold else FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false
-                )
-            }
-        } else {
-            Box(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(horizontal = 10.dp)
-            ) {
-                // 좌측 메뉴 드로어 열기 아이콘 (사운드 탭 카드 내부 데이터 박스 스타일)
-                IconButton(
-                    onClick = { latestRef.onOpenDrawer() },
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(innerBoxBg)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Menu,
-                        contentDescription = tr("전체 메뉴 열기", "Open menu"),
-                        tint = primaryContentColor,
-                        modifier = Modifier.size(24.dp)
-                    )
-                }
-
-                // 중앙 타이틀 / 놓아서 검색 안내
-                Text(
-                    text = if (isExpandedPull) tr("놓아서 검색", "Release to search") else tr("검색", "Search"),
-                    color = if (isExpandedPull) primaryContentColor else secondaryContentColor,
-                    fontSize = 18.sp,
-                    fontWeight = if (isExpandedPull) FontWeight.ExtraBold else FontWeight.Bold,
-                    maxLines = 1,
-                    softWrap = false,
-                    modifier = Modifier.align(Alignment.Center)
-                )
-
-                // 우측 돋보기 아이콘 (사운드 탭 카드 내부 데이터 박스 스타일)
-                IconButton(
-                    onClick = { latestRef.onOpenSearch() },
-                    modifier = Modifier
-                        .align(Alignment.CenterEnd)
-                        .size(48.dp)
-                        .clip(CircleShape)
-                        .background(if (isExpandedPull) activePullBoxBg else innerBoxBg)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Search,
-                        contentDescription = tr("검색 열기", "Open search"),
-                        tint = primaryContentColor,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-            }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = if (isWideScreen) 24.dp else 20.dp),
+            contentAlignment = if (isWideScreen) Alignment.CenterStart else Alignment.Center
+        ) {
+            Text(
+                text = if (isExpandedPull) tr("놓아서 검색", "Release to search") else tr("검색", "Search"),
+                color = if (isExpandedPull) primaryContentColor else secondaryContentColor,
+                fontSize = 18.sp,
+                fontWeight = if (isExpandedPull) FontWeight.ExtraBold else FontWeight.Bold,
+                maxLines = 1,
+                softWrap = false
+            )
         }
     }
 }

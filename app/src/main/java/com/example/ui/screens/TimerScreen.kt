@@ -13,6 +13,8 @@ import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -33,6 +35,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
@@ -373,12 +376,33 @@ fun TimerScreen(
 
         val stageBlurRadius by animateDpAsState(
             targetValue = when {
-                state.isInfoModalOpen -> 8.dp
+                state.isInfoModalOpen -> 10.dp
+                state.isMenuOpen -> 8.dp
                 state.isBuilderOpen -> 6.dp
                 else -> 0.dp
             },
             animationSpec = tween(240),
             label = "stageModalBlur"
+        )
+        val modalOnlyBlurRadius by animateDpAsState(
+            targetValue = when {
+                state.isInfoModalOpen -> 10.dp
+                state.isBuilderOpen -> 6.dp
+                else -> 0.dp
+            },
+            animationSpec = tween(240),
+            label = "topLeftMenuModalBlur"
+        )
+        val menuBackdropScrim by animateColorAsState(
+            targetValue = when {
+                !state.isMenuOpen -> Color.Transparent
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.S ->
+                    if (palette.isDark) Color.Black.copy(alpha = 0.14f) else Color.Black.copy(alpha = 0.04f)
+                else ->
+                    if (palette.isDark) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.16f)
+            },
+            animationSpec = tween(220),
+            label = "topLeftMenuBackdropScrim"
         )
 
         val stageCoordsHolder = remember { arrayOfNulls<LayoutCoordinates>(1) }
@@ -422,36 +446,35 @@ fun TimerScreen(
                     clip = false
                     compositingStrategy = CompositingStrategy.Auto
                 }
-                .then(
-                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && stageBlurRadius > 0.dp) {
-                        Modifier.blur(stageBlurRadius)
-                    } else {
-                        Modifier
-                    }
-                )
         ) {
-            // 1. Center Clock Stage + Full-Screen Cloth Lift Membrane Background
-            CsatClockStage(
-                state = state,
-                palette = palette,
-                metrics = metrics,
-                timetablePanelWidthPx = timetableWidthPx,
-                bottomSafePx = bottomSafePx,
-                leftInsetPx = leftInsetPx,
-                pauseCancelLeftPx = pauseCancelLeftPx,
-                pauseCancelTopPx = pauseCancelTopPx,
-                pauseCancelWidthPx = pauseCancelWidthPx,
-                onHandDragStart = timerVm::onHandDragStart,
-                onHandDragDeltaSec = timerVm::onHandDragDeltaSeconds,
-                onHandDragEnd = timerVm::onHandDragEnd,
-                onStageTapWhileRunning = {
-                    if (state.isMenuOpen) timerVm.closeMenu()
-                    if (state.isPlaybackSettingsOpen) timerVm.closePlaybackSettings()
-                    if (isRunning) {
-                        timerVm.revealRunAuxBriefly()
-                    }
-                }
-            )
+            // Stage layer blurred behind Top-Left Options Menu, Builder Modal, and Info Modal
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && stageBlurRadius > 0.dp) {
+                            Modifier.blur(stageBlurRadius)
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                // 1. Center Clock Stage + Full-Screen Cloth Lift Membrane Background
+                CsatClockStage(
+                    state = state,
+                    palette = palette,
+                    metrics = metrics,
+                    timetablePanelWidthPx = timetableWidthPx,
+                    bottomSafePx = bottomSafePx,
+                    leftInsetPx = leftInsetPx,
+                    pauseCancelLeftPx = pauseCancelLeftPx,
+                    pauseCancelTopPx = pauseCancelTopPx,
+                    pauseCancelWidthPx = pauseCancelWidthPx,
+                    onHandDragStart = timerVm::onHandDragStart,
+                    onHandDragDeltaSec = timerVm::onHandDragDeltaSeconds,
+                    onHandDragEnd = timerVm::onHandDragEnd,
+                    onStageTapWhileRunning = timerVm::onStageTapped
+                )
 
             // 2. Bottom Dock (smoothly shifts left on tablet/foldable or lifts above mobile sheet)
             val dockBottomPadding by animateDpAsState(
@@ -590,49 +613,82 @@ fun TimerScreen(
                     .statusBarsPadding()
                     .padding(top = topControlPadDp, end = metrics.sideEdgePadDp)
             )
+            }
 
-            // 6. Top-Left Hamburger + Fullscreen + List-Detail Pill Menu Overlay
-            CsatTopLeftMenuOverlay(
-                state = state,
-                palette = palette,
-                metrics = metrics,
-                onToggleMenu = timerVm::toggleMenu,
-                onToggleFullscreen = timerVm::toggleFullscreen,
-                onSelectCategory = timerVm::selectMenuCategory,
-                onOpenBuilder = { timerVm.openBuilder(initialStep = 1) },
-                onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
-                onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
-                onBellVolumeChange = timerVm::setBellVolume,
-                onEnglishVolumeChange = timerVm::setEnglishVolume,
-                onScheduleTimeChange = timerVm::setScheduledStartHm,
-                onToggleScheduleActive = timerVm::toggleScheduledStart,
-                onToggleBookmarkDrawer = timerVm::toggleBookmarkDrawerExpanded,
-                onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
-                onCreateFolder = timerVm::createBookmarkFolder,
-                onDeleteFolder = timerVm::deleteBookmarkFolder,
-                onSaveCurrentBookmark = { name -> timerVm.saveCurrentAsBookmark(name) },
-                onApplyBookmark = { bm -> timerVm.applyBookmark(bm, toDraftOnly = false) },
-                onRenameBookmark = timerVm::renameBookmark,
-                onOverwriteBookmark = timerVm::overwriteBookmarkWithCurrent,
-                onDuplicateBookmark = timerVm::duplicateBookmark,
-                onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
-                onUndoDeleteBookmark = timerVm::restoreDeletedBookmark,
-                onSelectTheme = timerVm::setThemePref,
-                onToggleKeepScreenOn = timerVm::setKeepScreenOn,
-                onToggleMainBlur = timerVm::setMainBellBlurAnim,
-                onTogglePrepBlur = timerVm::setPrepBellBlurAnim,
-                onOpenInfoModal = timerVm::openInfoModal,
-                onExportJson = { exportJsonLauncher.launch("csat_timer_settings.json") },
-                onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
-                onOpenReservationTab = {
-                    timerVm.closeMenu()
-                    onNavigateToReservationTab()
-                },
+            // Dismiss backdrop for Top-Left Options Menu (sits above blurred stage, below menu overlay)
+            if (state.isMenuOpen || menuBackdropScrim.alpha > 0.005f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .background(menuBackdropScrim)
+                        .then(
+                            if (state.isMenuOpen) {
+                                Modifier.clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = null,
+                                    onClick = timerVm::closeMenu
+                                )
+                            } else {
+                                Modifier
+                            }
+                        )
+                )
+            }
+
+            // 6. Top-Left Hamburger + Fullscreen + List-Detail Pill Menu Overlay (stays crisp above blurred stage; blurs behind full-screen modals)
+            Box(
                 modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .statusBarsPadding()
-                    .padding(top = topControlPadDp, start = leftColumnTopBtnStart)
-            )
+                    .fillMaxSize()
+                    .then(
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalOnlyBlurRadius > 0.dp) {
+                            Modifier.blur(modalOnlyBlurRadius)
+                        } else {
+                            Modifier
+                        }
+                    )
+            ) {
+                CsatTopLeftMenuOverlay(
+                    state = state,
+                    palette = palette,
+                    metrics = metrics,
+                    onToggleMenu = timerVm::toggleMenu,
+                    onToggleFullscreen = timerVm::toggleFullscreen,
+                    onSelectCategory = timerVm::selectMenuCategory,
+                    onOpenBuilder = { timerVm.openBuilder(initialStep = 1) },
+                    onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
+                    onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
+                    onBellVolumeChange = timerVm::setBellVolume,
+                    onEnglishVolumeChange = timerVm::setEnglishVolume,
+                    onScheduleTimeChange = timerVm::setScheduledStartHm,
+                    onToggleScheduleActive = timerVm::toggleScheduledStart,
+                    onToggleBookmarkDrawer = timerVm::toggleBookmarkDrawerExpanded,
+                    onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
+                    onCreateFolder = timerVm::createBookmarkFolder,
+                    onDeleteFolder = timerVm::deleteBookmarkFolder,
+                    onSaveCurrentBookmark = { name -> timerVm.saveCurrentAsBookmark(name) },
+                    onApplyBookmark = { bm -> timerVm.applyBookmark(bm, toDraftOnly = false) },
+                    onRenameBookmark = timerVm::renameBookmark,
+                    onOverwriteBookmark = timerVm::overwriteBookmarkWithCurrent,
+                    onDuplicateBookmark = timerVm::duplicateBookmark,
+                    onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
+                    onUndoDeleteBookmark = timerVm::restoreDeletedBookmark,
+                    onSelectTheme = timerVm::setThemePref,
+                    onToggleKeepScreenOn = timerVm::setKeepScreenOn,
+                    onToggleMainBlur = timerVm::setMainBellBlurAnim,
+                    onTogglePrepBlur = timerVm::setPrepBellBlurAnim,
+                    onOpenInfoModal = timerVm::openInfoModal,
+                    onExportJson = { exportJsonLauncher.launch("csat_timer_settings.json") },
+                    onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                    onOpenReservationTab = {
+                        timerVm.closeMenu()
+                        onNavigateToReservationTab()
+                    },
+                    modifier = Modifier
+                        .align(Alignment.TopStart)
+                        .statusBarsPadding()
+                        .padding(top = topControlPadDp, start = leftColumnTopBtnStart)
+                )
+            }
         }
 
         // 7. 3-Step Custom Sequence Builder Modal

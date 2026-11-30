@@ -987,6 +987,16 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         revealRunAuxBriefly()
     }
 
+    fun onStageTapped() {
+        val s = _uiState.value
+        if (s.isMenuOpen) closeMenu()
+        if (s.isPlaybackSettingsOpen) closePlaybackSettings()
+        val isRunning = s.phase == CsatTimerPhase.RISE || s.phase == CsatTimerPhase.HOLD
+        if (isRunning && !s.isStopwatchMode) {
+            revealRunAuxBriefly()
+        }
+    }
+
     fun revealRunAuxBriefly() {
         runAuxHideJob?.cancel()
         _uiState.update { it.copy(isRunAuxVisible = true) }
@@ -1256,11 +1266,13 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                                     )
                                 }
                             } else {
-                                // 백그라운드 서브초 진행분은 내부 경과값만 가볍게 유지
-                                _uiState.value = s.copy(
-                                    elapsedSec = elapsed,
-                                    currentClockSec = s.activePreset.startSec + elapsed
-                                )
+                                // 백그라운드 서브초 진행분은 내부 경과값만 가볍게 유지 (원자적 update로 동시 UI 상태 덮어쓰기 방지)
+                                _uiState.update {
+                                    it.copy(
+                                        elapsedSec = elapsed,
+                                        currentClockSec = it.activePreset.startSec + elapsed
+                                    )
+                                }
                             }
 
                             syncExamHallWithRunningTimer()

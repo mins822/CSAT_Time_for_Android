@@ -3,6 +3,11 @@ package com.example.alarm
 import android.content.Context
 import android.content.res.Configuration
 import android.os.Build
+import android.text.SpannableStringBuilder
+import android.text.Spanned
+import android.text.style.ForegroundColorSpan
+import android.text.style.RelativeSizeSpan
+import android.text.style.ScaleXSpan
 import com.example.ui.screens.timer.CsatEmbeddedData
 import com.example.ui.screens.timer.CsatPreset
 import com.example.ui.screens.timer.CsatPresetStep
@@ -333,6 +338,47 @@ object CsatLiveUpdateBuilder {
             contentText = contentText,
             subText = subText
         )
+    }
+
+    /**
+     * Samsung One UI 8+ Live Update(`Notification.ProgressStyle`) 카드에서 OS Chronometer가
+     * `contentTitle` 바로 오른쪽에 여백 없이 붙어 렌더링되는 현상(예: `국어 영역 · 본령1:19:56`)을 방지합니다.
+     * - Samsung 기기 + Live Update + Chronometer 활성 시에만 줄바꿈 불가 공백(`\u00A0`)과 은은한 구분선(`|`)을 삽입하여
+     *   제목과 실시간 타이머를 시각적으로 선명하게 분리합니다.
+     * - AOSP/Pixel 등 별도 헤더 행에 타이머를 표시하는 기기나 일시정지/종료 상태에서는 원본 제목을 그대로 반환합니다.
+     */
+    fun formatTitleWithChronometerSeparation(
+        title: String,
+        isLiveUpdate: Boolean,
+        isChronometerShown: Boolean
+    ): CharSequence {
+        if (!isLiveUpdate || !isChronometerShown || title.isBlank()) {
+            return title
+        }
+        val isSamsung = Build.MANUFACTURER.equals("samsung", ignoreCase = true)
+        if (!isSamsung) {
+            return title
+        }
+        val isCompactTitle = title.length > 12
+        val gap = if (isCompactTitle) "\u00A0\u00A0" else "\u00A0\u00A0\u00A0"
+        val gapScaleX = if (isCompactTitle) 1.15f else 1.25f
+
+        val sb = SpannableStringBuilder(title)
+
+        val leadStart = sb.length
+        sb.append(gap)
+        sb.setSpan(ScaleXSpan(gapScaleX), leadStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val divStart = sb.length
+        sb.append("|")
+        sb.setSpan(RelativeSizeSpan(0.76f), divStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        sb.setSpan(ForegroundColorSpan(0x889BA3AE.toInt()), divStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        val trailStart = sb.length
+        sb.append(gap)
+        sb.setSpan(ScaleXSpan(gapScaleX), trailStart, sb.length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+
+        return sb
     }
 
     /**

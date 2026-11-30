@@ -332,8 +332,6 @@ fun SearchOverlay(
         ) {
             if (isSearchActive) {
                 val barSurfaceBg = if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
-                val innerBoxBg = if (isDarkCloth) Color(0x16FFFFFF) else Color(0x0D000000)
-                val innerBoxBorder = if (isDarkCloth) Color(0x22FFFFFF) else Color(0x14000000)
                 val primaryContentColor = if (forceDarkTheme != null) {
                     if (isDarkCloth) Color(0xFFF2F0EC) else Color(0xFF1A1A1A)
                 } else {
@@ -365,25 +363,12 @@ fun SearchOverlay(
                     Row(
                         modifier = Modifier
                             .fillMaxSize()
-                            .padding(horizontal = if (isNarrowSearchBar) 8.dp else 14.dp),
+                            .padding(
+                                start = if (isNarrowSearchBar) 18.dp else 24.dp,
+                                end = if (isNarrowSearchBar) 6.dp else 10.dp
+                            ),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Box(
-                            modifier = Modifier
-                                .size(if (isNarrowSearchBar) 40.dp else 44.dp)
-                                .clip(androidx.compose.foundation.shape.CircleShape)
-                                .background(innerBoxBg)
-                                .border(1.dp, innerBoxBorder, androidx.compose.foundation.shape.CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Search,
-                                contentDescription = tr("검색", "Search"),
-                                tint = primaryContentColor,
-                                modifier = Modifier.size(if (isNarrowSearchBar) 20.dp else 22.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(if (isNarrowSearchBar) 8.dp else 12.dp))
                         val inputCd = tr("검색어 입력창", "Search input")
                         BasicTextField(
                             value = searchQuery,

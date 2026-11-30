@@ -1375,9 +1375,14 @@ class TimerWakeLockService : Service() {
         val iconCancel = cachedIconCancel ?: Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel)
 
         if (Build.VERSION.SDK_INT >= 34) {
+            val formattedTitle = CsatLiveUpdateBuilder.formatTitleWithChronometerSeparation(
+                title = safeTitle,
+                isLiveUpdate = applyLiveUpdate && Build.VERSION.SDK_INT >= 36,
+                isChronometerShown = activeChronometerRunning
+            )
             val builder = Notification.Builder(this, CHANNEL_ID)
                 .setSmallIcon(R.drawable.ic_notification)
-                .setContentTitle(safeTitle)
+                .setContentTitle(formattedTitle)
                 .setContentText(safeContent)
                 .setSubText(safeSub)
                 .setOngoing(true)

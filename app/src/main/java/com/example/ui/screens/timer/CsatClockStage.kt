@@ -241,6 +241,10 @@ fun CsatClockStage(
         val latestCx by rememberUpdatedState(animCx)
         val latestCy by rememberUpdatedState(animCy)
         val latestR by rememberUpdatedState(animR)
+        val latestOnHandDragStart by rememberUpdatedState(onHandDragStart)
+        val latestOnHandDragDeltaSec by rememberUpdatedState(onHandDragDeltaSec)
+        val latestOnHandDragEnd by rememberUpdatedState(onHandDragEnd)
+        val latestOnStageTap by rememberUpdatedState(onStageTapWhileRunning)
 
         // 1. 연속 천 들림(Membrane) 배경 캔버스
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -274,26 +278,34 @@ fun CsatClockStage(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
+                    val tapSlopPx = viewConfiguration.touchSlop.coerceAtLeast(18f)
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
-                        if (latestPhase != CsatTimerPhase.HOLD || latestFinished) {
-                            return@awaitEachGesture
-                        }
+                        val phase = latestPhase
+                        val finished = latestFinished
+                        val isStopwatch = latestStopwatchMode
 
+                        val canHandDrag = phase == CsatTimerPhase.HOLD && !finished && !isStopwatch
                         val cx = latestCx
                         val cy = latestCy
                         val r = latestR
                         val dist = hypot(down.position.x - cx, down.position.y - cy)
 
-                        if (latestStopwatchMode || dist > r * 1.18f) {
-                            val up = withTimeoutOrNull(280L) {
-                                var released = false
-                                while (!released) {
+                        if (!canHandDrag || dist > r * 1.18f) {
+                            var movedTooFar = false
+                            val releasedInTime = withTimeoutOrNull(550L) {
+                                while (true) {
                                     val ev = awaitPointerEvent()
-                                    if (ev.changes.all { !it.pressed }) released = true
+                                    val ch = ev.changes.firstOrNull()
+                                    if (ch != null && hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > tapSlopPx) {
+                                        movedTooFar = true
+                                    }
+                                    if (ev.changes.all { !it.pressed }) break
                                 }
                             }
-                            if (up != null) onStageTapWhileRunning()
+                            if (releasedInTime != null && !movedTooFar) {
+                                latestOnStageTap()
+                            }
                             return@awaitEachGesture
                         }
 
@@ -307,6 +319,7 @@ fun CsatClockStage(
                         )
 
                         var cancelledBeforeLongPress = false
+                        var movedTooFarBeforeLongPress = false
                         val beforeLongPress = withTimeoutOrNull(180L) {
                             while (true) {
                                 val ev = awaitPointerEvent()
@@ -315,22 +328,25 @@ fun CsatClockStage(
                                     cancelledBeforeLongPress = true
                                     break
                                 }
-                                if (hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > 18f) {
+                                if (hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > tapSlopPx) {
                                     cancelledBeforeLongPress = true
+                                    movedTooFarBeforeLongPress = true
                                     break
                                 }
                             }
                         }
 
                         if (cancelledBeforeLongPress || beforeLongPress != null) {
-                            onStageTapWhileRunning()
+                            if (!movedTooFarBeforeLongPress) {
+                                latestOnStageTap()
+                            }
                             return@awaitEachGesture
                         }
 
                         val activeHand = hitHand ?: DragHandType.MINUTE
                         grabbedHand = activeHand
                         triggerShortHaptic(context)
-                        onHandDragStart()
+                        latestOnHandDragStart()
 
                         try {
                             var prevAngle = atan2((down.position.y - cy).toDouble(), (down.position.x - cx).toDouble())
@@ -352,12 +368,12 @@ fun CsatClockStage(
                                 val deltaSec = (dAngle / (2.0 * PI)) * revSec
                                 if (deltaSec != 0.0) {
                                     ch.consume()
-                                    onHandDragDeltaSec(deltaSec)
+                                    latestOnHandDragDeltaSec(deltaSec)
                                 }
                             }
                         } finally {
                             grabbedHand = null
-                            onHandDragEnd()
+                            latestOnHandDragEnd()
                         }
                     }
                 }

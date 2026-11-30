@@ -625,11 +625,24 @@ fun MainLayout(
                                 )).copy(isDarkTheme = effectiveChromeIsDark)
                             }
                             CompositionLocalProvider(LocalClothLiftConfig provides searchBarClothConfig) {
+                                // Offscreen 레이어를 검색 바 본체(width=searchBarWidth, 가로 여백 0dp)가 아닌
+                                // 충분한 상·하·좌·우 그림자 여백을 포함한 상단 전체 너비 래퍼에 적용하여
+                                // 햄버거 바 펼침/닫힘 페이드 중 우측·하단 ClothLift 그림자가 잘리는 현상을 방지
                                 Box(
                                     modifier = Modifier
-                                        .fillMaxSize()
+                                        .fillMaxWidth()
+                                        .align(Alignment.TopStart)
+                                        .graphicsLayer {
+                                            clip = false
+                                            alpha = tabletSearchAlpha
+                                            compositingStrategy = if (tabletSearchAlpha < 0.995f) {
+                                                CompositingStrategy.Offscreen
+                                            } else {
+                                                CompositingStrategy.Auto
+                                            }
+                                        }
                                         .statusBarsPadding()
-                                        .padding(start = sidebarSlotWidth)
+                                        .padding(start = sidebarSlotWidth, bottom = 48.dp)
                                 ) {
                                     AppTopSearchBar(
                                         isWideScreen = true,
@@ -662,15 +675,6 @@ fun MainLayout(
                                         modifier = Modifier
                                             .padding(start = animatedStartFromSidebar)
                                             .align(Alignment.TopStart)
-                                            .graphicsLayer {
-                                                clip = false
-                                                alpha = tabletSearchAlpha
-                                                compositingStrategy = if (tabletSearchAlpha < 0.995f) {
-                                                    CompositingStrategy.Offscreen
-                                                } else {
-                                                    CompositingStrategy.Auto
-                                                }
-                                            }
                                     )
                                 }
                             }
@@ -954,41 +958,11 @@ fun MainLayout(
                                         )).copy(isDarkTheme = effectiveChromeIsDark)
                                     }
                                     CompositionLocalProvider(LocalClothLiftConfig provides mobileSearchClothConfig) {
-                                        AppTopSearchBar(
-                                            isWideScreen = false,
-                                            searchBarWidth = animatedMobileSearchWidth,
-                                            gestureSearchEnabled = gestureSearchEnabled,
-                                            searchPullPx = searchPullPx,
-                                            searchPullThresholdPx = searchPullThresholdPx,
-                                            searchPullMaxPx = searchPullMaxPx,
-                                            onDragStart = { if (shouldShowMobileSearchBar) isPullingSearch = true },
-                                            onDragDelta = { delta ->
-                                                if (shouldShowMobileSearchBar && (delta > 0f || searchPullPx > 0f)) {
-                                                    searchPullPx = (searchPullPx + delta).coerceIn(0f, currentSearchPullMaxPx)
-                                                }
-                                            },
-                                            onDragEnd = { _ ->
-                                                if (shouldShowMobileSearchBar && searchPullPx >= currentSearchPullThresholdPx) {
-                                                    isSearchActive = true
-                                                }
-                                                searchPullPx = 0f
-                                                isPullingSearch = false
-                                            },
-                                            onDragCancel = {
-                                                searchPullPx = 0f
-                                                isPullingSearch = false
-                                            },
-                                            onOpenSearch = { if (shouldShowMobileSearchBar) isSearchActive = true },
-                                            onOpenDrawer = {
-                                                if (shouldShowMobileSearchBar) {
-                                                    isSearchActive = false
-                                                    isMobileDrawerOpen = true
-                                                }
-                                            },
-                                            horizontalOuterPadding = 0.dp,
-                                            forceDarkTheme = if (isTimerTab) effectiveChromeIsDark else null,
-                                            isWidthAnimating = isMobileWidthAnimating,
+                                        // 모바일 상단 검색 바도 전체 너비 + 하단 그림자 여백 래퍼에 Offscreen 레이어를 적용해
+                                        // 햄버거 바 펼침/닫힘 애니메이션 중 좌·우·하단 그림자 잘림 방지
+                                        Box(
                                             modifier = Modifier
+                                                .fillMaxWidth()
                                                 .align(Alignment.TopCenter)
                                                 .graphicsLayer {
                                                     clip = false
@@ -997,13 +971,46 @@ fun MainLayout(
                                                     val s = 0.94f + 0.06f * mobileSearchVisibility
                                                     scaleX = s
                                                     scaleY = s
+                                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.35f)
                                                     compositingStrategy = if (mobileSearchVisibility < 0.995f) {
                                                         CompositingStrategy.Offscreen
                                                     } else {
                                                         CompositingStrategy.Auto
                                                     }
                                                 }
-                                        )
+                                                .padding(bottom = 48.dp)
+                                        ) {
+                                            AppTopSearchBar(
+                                                isWideScreen = false,
+                                                searchBarWidth = animatedMobileSearchWidth,
+                                                gestureSearchEnabled = gestureSearchEnabled,
+                                                searchPullPx = searchPullPx,
+                                                searchPullThresholdPx = searchPullThresholdPx,
+                                                searchPullMaxPx = searchPullMaxPx,
+                                                onDragStart = { if (shouldShowMobileSearchBar) isPullingSearch = true },
+                                                onDragDelta = { delta ->
+                                                    if (shouldShowMobileSearchBar && (delta > 0f || searchPullPx > 0f)) {
+                                                        searchPullPx = (searchPullPx + delta).coerceIn(0f, currentSearchPullMaxPx)
+                                                    }
+                                                },
+                                                onDragEnd = { _ ->
+                                                    if (shouldShowMobileSearchBar && searchPullPx >= currentSearchPullThresholdPx) {
+                                                        isSearchActive = true
+                                                    }
+                                                    searchPullPx = 0f
+                                                    isPullingSearch = false
+                                                },
+                                                onDragCancel = {
+                                                    searchPullPx = 0f
+                                                    isPullingSearch = false
+                                                },
+                                                onOpenSearch = { if (shouldShowMobileSearchBar) isSearchActive = true },
+                                                horizontalOuterPadding = 0.dp,
+                                                forceDarkTheme = if (isTimerTab) effectiveChromeIsDark else null,
+                                                isWidthAnimating = isMobileWidthAnimating,
+                                                modifier = Modifier.align(Alignment.TopCenter)
+                                            )
+                                        }
                                     }
                                 }
 

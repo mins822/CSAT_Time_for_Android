@@ -1920,7 +1920,12 @@ class AlarmExecutionService : Service() {
                 }
             } else {
                 // Android 16 & 17 라이브 업데이트 (Rich Ongoing Notification / FLAG_PROMOTED_ONGOING) 규격 적용
-                builder.setContentTitle(safeTitle)
+                val liveAlarmTitle = CsatLiveUpdateBuilder.formatTitleWithChronometerSeparation(
+                    title = safeTitle,
+                    isLiveUpdate = true,
+                    isChronometerShown = isOngoingActive && activeTargetRemainingMs > 0L
+                )
+                builder.setContentTitle(liveAlarmTitle)
                     .setContentText(displayText)
                     .setSmallIcon(com.example.R.drawable.ic_notification)
                     .setOngoing(isOngoingActive)
@@ -2534,8 +2539,13 @@ class AlarmExecutionService : Service() {
                     elapsedGrayColor = probePalette.elapsedGrayColor
                 )
                 val probeEndEpochMs = System.currentTimeMillis() + 300_000L
+                val formattedProbeTitle = CsatLiveUpdateBuilder.formatTitleWithChronometerSeparation(
+                    title = probeTitle,
+                    isLiveUpdate = Build.VERSION.SDK_INT >= 36,
+                    isChronometerShown = true
+                )
                 val builder = Notification.Builder(context, CHANNEL_ID)
-                    .setContentTitle(probeTitle)
+                    .setContentTitle(formattedProbeTitle)
                     .setContentText(probeText)
                     .setSubText(probeSub)
                     .setSmallIcon(com.example.R.drawable.ic_notification)

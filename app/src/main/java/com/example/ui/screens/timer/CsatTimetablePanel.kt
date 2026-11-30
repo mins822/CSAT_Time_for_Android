@@ -5,6 +5,8 @@ import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
@@ -19,6 +21,8 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -49,8 +53,10 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -63,11 +69,18 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.Velocity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.utils.AppLocale
@@ -131,7 +144,29 @@ fun BoxScope.CsatAdaptiveTimetablePanel(
     onTogglePreviewBell: (String) -> Unit,
     onExportSplits: () -> Unit = {}
 ) {
+    val density = LocalDensity.current
+    val latestOnClose by rememberUpdatedState(onClose)
+
     if (metrics.useRightTimetablePanel) {
+        var wideDragOffsetX by remember { mutableFloatStateOf(0f) }
+        var wideIsDragging by remember { mutableStateOf(false) }
+
+        LaunchedEffect(state.isTimetableOpen) {
+            if (state.isTimetableOpen) {
+                wideDragOffsetX = 0f
+                wideIsDragging = false
+            }
+        }
+
+        val wideAnimatedOffsetX by animateFloatAsState(
+            targetValue = wideDragOffsetX,
+            animationSpec = if (wideIsDragging) snap() else spring(dampingRatio = 0.84f, stiffness = 420f),
+            label = "rtWideSwipeDismissX"
+        )
+        val panelWidthPx = with(density) { metrics.timetableWideWidthDp.toPx() }.coerceAtLeast(1f)
+        val wideDismissThresholdPx = minOf(panelWidthPx * 0.28f, with(density) { 96.dp.toPx() })
+        val wideFlingMinOffsetPx = with(density) { 16.dp.toPx() }
+
         AnimatedVisibility(
             visible = state.isTimetableOpen,
             enter = slideInHorizontally(animationSpec = tween(380)) { it } + fadeIn(tween(260)),
@@ -151,21 +186,153 @@ fun BoxScope.CsatAdaptiveTimetablePanel(
                 .width(metrics.timetableWideWidthDp)
                 .fillMaxHeight()
         ) {
-            TimetablePanelContent(
-                state = state,
-                palette = palette,
-                isCompactMobile = false,
-                cornerRadius = 24.dp,
-                onSelectMode = onSelectMode,
-                onToggleOptionsCollapsed = onToggleOptionsCollapsed,
-                onOpenBuilder = onOpenBuilder,
-                onStartFromNodeId = onStartFromNodeId,
-                onStartFromRowIndex = onStartFromRowIndex,
-                onTogglePreviewBell = onTogglePreviewBell,
-                onExportSplits = onExportSplits
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationX = wideAnimatedOffsetX
+                        alpha = (1f - (wideAnimatedOffsetX / (panelWidthPx * 1.4f))).coerceIn(0.35f, 1f)
+                    }
+                    .pointerInput(panelWidthPx) {
+                        val velocityTracker = VelocityTracker()
+                        detectHorizontalDragGestures(
+                            onDragStart = {
+                                velocityTracker.resetTracking()
+                                wideIsDragging = true
+                            },
+                            onHorizontalDrag = { change, dragAmount ->
+                                val next = (wideDragOffsetX + dragAmount).coerceAtLeast(0f)
+                                if (next > 0f || dragAmount > 0f) {
+                                    change.consume()
+                                    wideDragOffsetX = next
+                                    velocityTracker.addPosition(change.uptimeMillis, Offset(next, 0f))
+                                }
+                            },
+                            onDragEnd = {
+                                val vx = velocityTracker.calculateVelocity().x
+                                val shouldDismiss = wideDragOffsetX >= wideDismissThresholdPx ||
+                                    (vx >= 650f && wideDragOffsetX >= wideFlingMinOffsetPx)
+                                wideIsDragging = false
+                                if (shouldDismiss) {
+                                    latestOnClose()
+                                } else {
+                                    wideDragOffsetX = 0f
+                                }
+                            },
+                            onDragCancel = {
+                                wideIsDragging = false
+                                wideDragOffsetX = 0f
+                            }
+                        )
+                    }
+            ) {
+                TimetablePanelContent(
+                    state = state,
+                    palette = palette,
+                    isCompactMobile = false,
+                    cornerRadius = 24.dp,
+                    onSelectMode = onSelectMode,
+                    onToggleOptionsCollapsed = onToggleOptionsCollapsed,
+                    onOpenBuilder = onOpenBuilder,
+                    onStartFromNodeId = onStartFromNodeId,
+                    onStartFromRowIndex = onStartFromRowIndex,
+                    onTogglePreviewBell = onTogglePreviewBell,
+                    onExportSplits = onExportSplits
+                )
+            }
         }
     } else {
+        var mobileDragOffsetY by remember { mutableFloatStateOf(0f) }
+        var mobileIsDragging by remember { mutableStateOf(false) }
+
+        LaunchedEffect(state.isTimetableOpen) {
+            if (state.isTimetableOpen) {
+                mobileDragOffsetY = 0f
+                mobileIsDragging = false
+            }
+        }
+
+        val mobileAnimatedOffsetY by animateFloatAsState(
+            targetValue = mobileDragOffsetY,
+            animationSpec = if (mobileIsDragging) snap() else spring(dampingRatio = 0.84f, stiffness = 420f),
+            label = "rtMobileSwipeDismissY"
+        )
+        val sheetHeightPx = with(density) { mobileHeightDp.toPx() }.coerceAtLeast(1f)
+        val mobileDismissThresholdPx = minOf(sheetHeightPx * 0.25f, with(density) { 84.dp.toPx() })
+        val mobileFlingMinOffsetPx = with(density) { 14.dp.toPx() }
+
+        val finishMobileDrag: (Float) -> Unit = { velocityY ->
+            val shouldDismiss = mobileDragOffsetY >= mobileDismissThresholdPx ||
+                (velocityY >= 650f && mobileDragOffsetY >= mobileFlingMinOffsetPx)
+            mobileIsDragging = false
+            if (shouldDismiss) {
+                latestOnClose()
+            } else {
+                mobileDragOffsetY = 0f
+            }
+        }
+
+        val mobileNestedScrollConnection = remember(sheetHeightPx, mobileDismissThresholdPx, mobileFlingMinOffsetPx) {
+            object : NestedScrollConnection {
+                override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
+                    if (source == NestedScrollSource.UserInput && mobileDragOffsetY > 0f && available.y < 0f) {
+                        val next = (mobileDragOffsetY + available.y).coerceAtLeast(0f)
+                        val consumedY = next - mobileDragOffsetY
+                        mobileDragOffsetY = next
+                        mobileIsDragging = next > 0f
+                        return Offset(0f, consumedY)
+                    }
+                    return Offset.Zero
+                }
+
+                override fun onPostScroll(
+                    consumed: Offset,
+                    available: Offset,
+                    source: NestedScrollSource
+                ): Offset {
+                    if (source == NestedScrollSource.UserInput && available.y > 0f) {
+                        mobileIsDragging = true
+                        mobileDragOffsetY = (mobileDragOffsetY + available.y).coerceAtLeast(0f)
+                        return Offset(0f, available.y)
+                    }
+                    return Offset.Zero
+                }
+
+                override suspend fun onPreFling(available: Velocity): Velocity {
+                    if (mobileDragOffsetY > 0f || mobileIsDragging) {
+                        finishMobileDrag(available.y)
+                        return available
+                    }
+                    return Velocity.Zero
+                }
+            }
+        }
+
+        val mobileDismissDragModifier = Modifier.pointerInput(sheetHeightPx) {
+            val velocityTracker = VelocityTracker()
+            detectVerticalDragGestures(
+                onDragStart = {
+                    velocityTracker.resetTracking()
+                    mobileIsDragging = true
+                },
+                onVerticalDrag = { change, dragAmount ->
+                    val next = (mobileDragOffsetY + dragAmount).coerceAtLeast(0f)
+                    if (next > 0f || dragAmount > 0f) {
+                        change.consume()
+                        mobileDragOffsetY = next
+                        velocityTracker.addPosition(change.uptimeMillis, Offset(0f, next))
+                    }
+                },
+                onDragEnd = {
+                    finishMobileDrag(velocityTracker.calculateVelocity().y)
+                },
+                onDragCancel = {
+                    mobileIsDragging = false
+                    mobileDragOffsetY = 0f
+                }
+            )
+        }
+
         AnimatedVisibility(
             visible = state.isTimetableOpen,
             enter = slideInVertically(animationSpec = tween(380)) { it } + fadeIn(tween(260)),
@@ -176,19 +343,30 @@ fun BoxScope.CsatAdaptiveTimetablePanel(
                 .fillMaxWidth()
                 .height(mobileHeightDp)
         ) {
-            TimetablePanelContent(
-                state = state,
-                palette = palette,
-                isCompactMobile = true,
-                cornerRadius = 22.dp,
-                onSelectMode = onSelectMode,
-                onToggleOptionsCollapsed = onToggleOptionsCollapsed,
-                onOpenBuilder = onOpenBuilder,
-                onStartFromNodeId = onStartFromNodeId,
-                onStartFromRowIndex = onStartFromRowIndex,
-                onTogglePreviewBell = onTogglePreviewBell,
-                onExportSplits = onExportSplits
-            )
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .graphicsLayer {
+                        translationY = mobileAnimatedOffsetY
+                        alpha = (1f - (mobileAnimatedOffsetY / (sheetHeightPx * 1.45f))).coerceIn(0.35f, 1f)
+                    }
+                    .nestedScroll(mobileNestedScrollConnection)
+            ) {
+                TimetablePanelContent(
+                    state = state,
+                    palette = palette,
+                    isCompactMobile = true,
+                    cornerRadius = 22.dp,
+                    onSelectMode = onSelectMode,
+                    onToggleOptionsCollapsed = onToggleOptionsCollapsed,
+                    onOpenBuilder = onOpenBuilder,
+                    onStartFromNodeId = onStartFromNodeId,
+                    onStartFromRowIndex = onStartFromRowIndex,
+                    onTogglePreviewBell = onTogglePreviewBell,
+                    onExportSplits = onExportSplits,
+                    mobileDismissDragModifier = mobileDismissDragModifier
+                )
+            }
         }
     }
 }
@@ -205,7 +383,8 @@ private fun TimetablePanelContent(
     onStartFromNodeId: (String) -> Unit,
     onStartFromRowIndex: (Int) -> Unit,
     onTogglePreviewBell: (String) -> Unit,
-    onExportSplits: () -> Unit = {}
+    onExportSplits: () -> Unit = {},
+    mobileDismissDragModifier: Modifier = Modifier
 ) {
     var expandedKey by remember { mutableStateOf<String?>(null) }
     var infoExpandedKey by remember { mutableStateOf<String?>(null) }
@@ -296,6 +475,7 @@ private fun TimetablePanelContent(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(rtHeadBg)
+                    .then(mobileDismissDragModifier)
             ) {
                 if (isCompactMobile) {
                     Box(
@@ -415,6 +595,7 @@ private fun TimetablePanelContent(
                     palette = palette,
                     tollGlassSoft = tollGlassSoft,
                     tollGlassInner = tollGlassInner,
+                    mobileDismissDragModifier = mobileDismissDragModifier,
                     modifier = Modifier
                         .weight(1f)
                         .fillMaxWidth()
@@ -430,6 +611,7 @@ private fun TimetablePanelContent(
                     modifier = Modifier
                         .fillMaxWidth()
                         .background(rtOptionsBg)
+                        .then(mobileDismissDragModifier)
                 ) {
                     Column(
                         modifier = Modifier
@@ -702,6 +884,7 @@ private fun TimetablePanelContent(
                         Box(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .then(mobileDismissDragModifier)
                                 .padding(listPad),
                             contentAlignment = Alignment.TopCenter
                         ) {
@@ -842,6 +1025,7 @@ private fun StopwatchSplitTimesBody(
     palette: CsatVisualPalette,
     tollGlassSoft: Color,
     tollGlassInner: Color,
+    mobileDismissDragModifier: Modifier = Modifier,
     modifier: Modifier = Modifier
 ) {
     val listPad = if (isCompactMobile) {
@@ -860,7 +1044,9 @@ private fun StopwatchSplitTimesBody(
 
     if (reversedSplits.isEmpty()) {
         Box(
-            modifier = modifier.padding(listPad),
+            modifier = modifier
+                .then(mobileDismissDragModifier)
+                .padding(listPad),
             contentAlignment = Alignment.TopCenter
         ) {
             val dashColor = palette.divider
