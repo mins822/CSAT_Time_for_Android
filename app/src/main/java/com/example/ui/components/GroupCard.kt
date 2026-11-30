@@ -252,14 +252,14 @@ fun GroupCard(
     val finalCardWidth = cardWidth ?: if (LocalConfiguration.current.screenWidthDp > 600) 220.dp else 160.dp
 
     val dynamicPrimary = MaterialTheme.colorScheme.primary
+    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
     val outlineVariant = MaterialTheme.colorScheme.outlineVariant
-    val themeColor = remember(group.colorHex, dynamicPrimary) {
-        try {
-            if (group.colorHex == "DYNAMIC" || group.colorHex.isNullOrBlank()) dynamicPrimary
-            else Color(android.graphics.Color.parseColor(group.colorHex))
-        } catch (e: Exception) {
-            dynamicPrimary
-        }
+    val themeColor = remember(group.colorHex, dynamicPrimary, isDark) {
+        com.example.ui.theme.resolveAchromaticGroupColor(
+            colorHex = group.colorHex,
+            isDark = isDark,
+            defaultColor = dynamicPrimary
+        )
     }
 
     val clothLift = when {

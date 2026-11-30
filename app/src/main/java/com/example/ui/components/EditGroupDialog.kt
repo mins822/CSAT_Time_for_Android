@@ -49,7 +49,7 @@ fun EditGroupDialog(
     onDismiss: () -> Unit
 ) {
     var name by remember { mutableStateOf(group?.name ?: "") }
-    var selectedColorHex by remember { mutableStateOf(group?.colorHex ?: "#7B61FF") }
+    var selectedColorHex by remember { mutableStateOf(group?.colorHex ?: "#4A4A4A") }
     var showGroupCountdown by remember { mutableStateOf(group?.showGroupCountdown ?: false) }
     var cardDisplayMode by remember { mutableStateOf(group?.cardDisplayMode ?: "PROGRESS_RING") }
     var targetDate by remember { mutableStateOf(group?.targetDate ?: "") }
@@ -57,7 +57,7 @@ fun EditGroupDialog(
     var categoryIcon by remember { mutableStateOf(group?.categoryIcon ?: "BELL") }
 
     val presetColors = listOf(
-        "#7B61FF", "#56CCF2", "#27AE60", "#F2994A", "#EB5757", "#BB6BD9"
+        "#1A1A1A", "#383838", "#585858", "#787878", "#9E9E9E", "#C8C8C8"
     )
 
     val context = LocalContext.current

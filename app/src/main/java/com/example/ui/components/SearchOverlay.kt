@@ -102,11 +102,72 @@ enum class SearchFilterType(val label: String, val enLabel: String, val category
 data class SettingSearchResult(
     val title: String,
     val description: String,
-    val category: String, // e.g. "디자인", "오디오", "보안"
+    val category: String, // e.g. "디자인", "오디오", "데이터", "검색", "권한"
     val tabIndex: Int,
-    val action: String, // e.g. "NAVIGATE", "OPEN_BACKUP"
-    val scrollIndex: Int = -1
+    val action: String, // e.g. "NAVIGATE", "OPEN_BELL_BUILDER", "OPEN_QUICK_DISPLAY_MENU", "OPEN_RESERVATION"
+    val scrollIndex: Int = -1,
+    val keywords: String = ""
 )
+
+private data class DayOfWeekSnapshot(
+    val todayDayOfWeek: Int,
+    val tomorrowDayOfWeek: Int,
+    val dayAfterTomorrowDayOfWeek: Int
+)
+
+internal fun normalizeSearchToken(raw: String): String {
+    if (raw.isEmpty()) return ""
+    val sb = StringBuilder(raw.length)
+    for (ch in raw) {
+        when (ch) {
+            '·', '•', 'ㆍ', '-', '_', '/', '(', ')', '[', ']', '{', '}', '.', ',', ':' -> sb.append(' ')
+            else -> sb.append(ch.lowercaseChar())
+        }
+    }
+    return sb.toString().trim()
+}
+
+internal fun splitSearchTokens(term: String): List<String> {
+    val normalized = normalizeSearchToken(term)
+    if (normalized.isEmpty()) return emptyList()
+    return normalized.split(Regex("\\s+")).filter { it.isNotEmpty() }
+}
+
+internal fun scoreSettingMatch(setting: SettingSearchResult, term: String): Int {
+    val rawTrimmed = term.trim()
+    if (rawTrimmed.isEmpty()) return 0
+    val tokens = splitSearchTokens(rawTrimmed)
+    if (tokens.isEmpty()) return 0
+
+    val normTitle = normalizeSearchToken(setting.title)
+    val normDesc = normalizeSearchToken(setting.description)
+    val normCat = normalizeSearchToken(setting.category)
+    val normKeywords = normalizeSearchToken(setting.keywords)
+    val combined = "$normTitle $normDesc $normCat $normKeywords"
+    val compactCombined = combined.replace(" ", "")
+    val compactTitle = normTitle.replace(" ", "")
+
+    // 모든 하위 토큰이 제목·설명·카테고리·키워드 중 하나 이상에 포함되어야 매칭 성공
+    val allTokensMatched = tokens.all { token ->
+        combined.contains(token) || compactCombined.contains(token)
+    }
+    if (!allTokensMatched) return 0
+
+    val fullNormQuery = tokens.joinToString(" ")
+    val compactQuery = tokens.joinToString("")
+    var score = 10
+    if (normTitle == fullNormQuery || compactTitle == compactQuery) score += 100
+    else if (normTitle.startsWith(fullNormQuery) || compactTitle.startsWith(compactQuery)) score += 70
+    else if (normTitle.contains(fullNormQuery) || compactTitle.contains(compactQuery)) score += 50
+
+    for (token in tokens) {
+        if (normTitle.contains(token) || compactTitle.contains(token)) score += 15
+        if (normKeywords.contains(token)) score += 10
+        if (normDesc.contains(token)) score += 5
+    }
+    if (setting.action != "NAVIGATE") score += 4 // 즉시 실행 바로가기 항목 미세 우선순위 부여
+    return score
+}
 
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -114,8 +175,6 @@ fun SearchOverlay(
     isSearchActive: Boolean,
     onClose: () -> Unit,
     viewModel: com.example.ui.viewmodel.SoundViewModel,
-    
-    
     selectedTab: Int = 0,
     globalSearchEnabled: Boolean = false,
     onClickSchedule: (SoundSchedule) -> Unit,
@@ -139,6 +198,7 @@ fun SearchOverlay(
     val schedules by if (isSearchActive) viewModel.allSchedules.collectAsState() else remember { mutableStateOf(emptyList()) }
     val groups by if (isSearchActive) viewModel.allGroups.collectAsState() else remember { mutableStateOf(emptyList()) }
     val customSounds by if (isSearchActive) viewModel.allCustomSounds.collectAsState() else remember { mutableStateOf(emptyList()) }
+    val developerModeEnabled by viewModel.developerModeEnabled.collectAsState()
 
     val sharedPrefs = remember { context.getSharedPreferences("search_prefs", Context.MODE_PRIVATE) }
     var searchHistory by remember { 
@@ -149,69 +209,401 @@ fun SearchOverlay(
     var selectedFilters by remember { mutableStateOf(SearchFilterType.values().toSet()) }
 
     val isKo = isKoreanLocale()
-    val allSettings = remember(isKo) {
+    val allSettings = remember(isKo, developerModeEnabled) {
         if (isKo) {
-            listOf(
-                // 최상단 별도 화면 이동
-                SettingSearchResult("예약 관리 (별도 화면)", "시간별 사운드 예약 및 그룹 관리 화면으로 이동", "오디오", 0, "OPEN_RESERVATION", -1),
-                // 01. 화면 · 테마
-                SettingSearchResult("앱 테마 모드 (화면 · 테마)", "라이트/다크 모드 및 시스템 설정 따름", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("동적 색상 (Dynamic Color)", "배경화면 컬러 팔레트를 UI에 실시간 적용", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("앰비언트 배경 효과 (화면 · 테마)", "파스텔 애니메이션 배경 활성화, 강도 및 색상 설정", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("앰비언트 단독 모드 진입", "네비게이션 바 등 모든 요소를 숨기고 앰비언트만 표시", "디자인", 5, "OPEN_AMBIENT", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("타종 화면 테마 (화면 · 테마)", "자동 · 라이트 · 다크 · 세피아 타종 전용 테마 선택", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME),
-                SettingSearchResult("본령·준비령 종료 전 블러 애니메이션", "타종 화면 시계 블러 애니메이션 및 바늘 조작 안내", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BLUR),
+            buildList {
+                // 즉시 실행 바로가기 (타종 햄버거 메뉴 · 예약 · 타종 빌더 · 시간표)
+                add(
+                    SettingSearchResult(
+                        title = "영역 · 타종 선택 구성 (바로가기)",
+                        description = "응시 과목 조합, 진행할 타종 단계 및 시간 간격 빌더 팝업을 즉시 엽니다",
+                        category = "오디오",
+                        tabIndex = 1,
+                        action = "OPEN_BELL_BUILDER",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG,
+                        keywords = "영역 타종 선택 구성 타종설정 빌더 과목 국어 수학 영어 한국사 탐구 제2외국어 간격 음소거 바로가기 햄버거"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "빠른 화면 설정 (타종 좌측 상단 메뉴)",
+                        description = "전체화면, 타종 테마(자동/라이트/다크/세피아), 화면 켜짐 유지, 시계 블러 효과를 시계 화면에서 즉시 전환",
+                        category = "디자인",
+                        tabIndex = 1,
+                        action = "OPEN_QUICK_DISPLAY_MENU",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME,
+                        keywords = "빠른 화면 설정 햄버거 메뉴 좌측 상단 전체화면 테마 세피아 라이트 다크 화면 켜짐 유지 블러 시계 전용"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "예약 관리 (별도 화면)",
+                        description = "시간별 사운드 · 타종 자동 시작 예약 및 그룹 관리 화면으로 이동",
+                        category = "오디오",
+                        tabIndex = 0,
+                        action = "OPEN_RESERVATION",
+                        scrollIndex = -1,
+                        keywords = "예약 관리 스케줄 알람 타종 예약 그룹 별도 화면 바로가기"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "전체 시간표 · 37개 타종 목록 (바로가기)",
+                        description = "수능 전체 시간표와 37개 타종 음원 미리듣기 및 타종·버전 정보 팝업을 즉시 엽니다",
+                        category = "데이터",
+                        tabIndex = 1,
+                        action = "OPEN_CSAT_INFO",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT,
+                        keywords = "전체 시간표 37개 타종 목록 수능 타종 정보 미리듣기 본령 준비령 예비령 종료령"
+                    )
+                )
+                // 01. 화면 · 테마 (일반 설정)
+                add(
+                    SettingSearchResult(
+                        title = "앱 테마 모드 (01. 화면 · 테마)",
+                        description = "일반 앱 화면 라이트/다크 모드 및 시스템 설정 따름",
+                        category = "디자인",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME,
+                        keywords = "앱 테마 모드 라이트 다크 시스템 화면 테마 일반 설정"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "동적 색상 (Dynamic Color)",
+                        description = "배경화면 컬러 팔레트를 UI에 실시간 적용",
+                        category = "디자인",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME,
+                        keywords = "동적 색상 다이내믹 컬러 dynamic color 팔레트"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "앰비언트 배경 효과 (01. 화면 · 테마)",
+                        description = "애니메이션 배경 활성화, 강도 및 색상 설정",
+                        category = "디자인",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME,
+                        keywords = "앰비언트 배경 효과 애니메이션 강도"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "앰비언트 단독 모드 진입",
+                        description = "네비게이션 바 등 모든 요소를 숨기고 앰비언트만 표시",
+                        category = "디자인",
+                        tabIndex = 5,
+                        action = "OPEN_AMBIENT",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME,
+                        keywords = "앰비언트 단독 모드 전체화면 배경"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "타종 화면 테마 (01. 화면 · 테마)",
+                        description = "자동 · 라이트 · 다크 · 세피아 타종 전용 테마 선택",
+                        category = "디자인",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME,
+                        keywords = "타종 화면 테마 자동 라이트 다크 세피아 시계 테마"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "본령·준비령 종료 전 블러 애니메이션",
+                        description = "타종 화면 시계 블러 애니메이션 및 바늘 조작 안내",
+                        category = "디자인",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BLUR,
+                        keywords = "본령 준비령 종료 전 블러 애니메이션 번짐 효과 시침 분침 초침"
+                    )
+                )
                 // 02. 타종 및 재생
-                SettingSearchResult("타종 구성 (영역 · 타종 선택 구성)", "시험 영역 및 개별 타종·음소거 구성 편집", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG),
-                SettingSearchResult("저장된 타종 구성 (프리셋 · 폴더 관리)", "저장된 타종 프리셋 빠른 적용, 저장, 폴더·항목 관리", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS),
-                SettingSearchResult("영어 듣기 음원 (타종 및 재생)", "3교시 13:07 영어 듣기 자동 재생 음원 선택 및 해제", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO),
-                SettingSearchResult("타종 음량 · 듣기 음량", "수능 타종 소리와 영어 듣기 음원의 개별 음량 조절", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME),
-                SettingSearchResult("일반 알람 오디오 (스트림 · 기본 음량)", "알람/미디어 오디오 스트림 선택 및 기본 음량 미리듣기", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO),
-                SettingSearchResult("시작 예약 (타종 및 재생)", "특정 시각(HH:mm:ss)에 타종 자동 시작 예약", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE),
-                SettingSearchResult("실행 중 화면 켜짐 유지", "타종 진행 중 화면이 자동으로 꺼지지 않도록 유지", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON),
-                SettingSearchResult("타종 설정 파일 (JSON 저장 · 불러오기)", "타종 구성과 프리셋을 JSON 파일로 내보내기·가져오기", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON),
+                add(
+                    SettingSearchResult(
+                        title = "타종 구성 (02. 타종 및 재생)",
+                        description = "시험 영역 및 개별 타종·음소거 구성 편집 및 전체 활성 초기화",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG,
+                        keywords = "타종 구성 영역 타종 선택 구성 음소거 전체 활성 타이머 및 재생"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "저장된 타종 구성 (프리셋 · 폴더 관리)",
+                        description = "저장된 타종 프리셋 빠른 적용, 저장, 폴더·항목 관리",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS,
+                        keywords = "저장된 타종 구성 프리셋 북마크 폴더 자주 쓰는 구성"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "영어 듣기 음원 (02. 타종 및 재생)",
+                        description = "3교시 13:07 영어 듣기 자동 재생 음원 선택 및 해제",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO,
+                        keywords = "영어 듣기 음원 3교시 13:07 듣기평가 mp3 wav"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "타종 음량 · 듣기 음량",
+                        description = "수능 타종 소리와 영어 듣기 음원의 개별 음량 조절",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME,
+                        keywords = "타종 음량 타이머 음량 듣기 음량 볼륨 소리 크기"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "일반 알람 오디오 (스트림 · 기본 음량)",
+                        description = "알람/미디어 오디오 스트림 선택 및 기본 음량 미리듣기",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO,
+                        keywords = "일반 알람 오디오 스트림 미디어 기본 음량 미리듣기"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "시작 예약 (02. 타종 및 재생)",
+                        description = "특정 시각(HH:mm:ss)에 타종 자동 시작 예약",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE,
+                        keywords = "시작 예약 자동 시작 타종 예약 시각"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "실행 중 동작 · 화면 켜짐 유지",
+                        description = "타종 진행 중 화면이 자동으로 꺼지지 않도록 유지",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON,
+                        keywords = "실행 중 동작 화면 켜짐 유지 슬립 방지 깨어있음"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "타종 설정 파일 (JSON 저장 · 불러오기)",
+                        description = "타종 구성과 프리셋을 JSON 파일로 내보내기·가져오기",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON,
+                        keywords = "타종 설정 파일 타이머 설정 파일 json 저장 불러오기 백업 내보내기 가져오기"
+                    )
+                )
                 // 03. 진동
-                SettingSearchResult("진동 (통합 진동 및 햅틱)", "알람 동시 진동 및 내비게이션·터치 햅틱 세부 선택", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION),
+                add(
+                    SettingSearchResult(
+                        title = "진동 (03. 통합 진동 및 햅틱)",
+                        description = "알람 동시 진동 및 내비게이션·터치 햅틱 세부 선택",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION,
+                        keywords = "진동 햅틱 터치 피드백"
+                    )
+                )
                 // 04. 편의 기능
-                SettingSearchResult("전체 검색 · 제스처 검색 (편의 기능)", "예약, 그룹, 사운드 통합 검색 및 당겨서 검색 설정", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH),
-                SettingSearchResult("최근 사용 설정 기억 (편의 기능)", "새 예약 추가 시 이전 설정 자동 로드 및 유지 시간", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER),
+                add(
+                    SettingSearchResult(
+                        title = "전체 검색 · 제스처 검색 (04. 편의 기능)",
+                        description = "예약, 그룹, 사운드 통합 검색 및 당겨서 검색 설정",
+                        category = "검색",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH,
+                        keywords = "전체 검색 통합 검색 제스처 검색 당겨서 검색 편의 기능"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "최근 사용 설정 기억 (04. 편의 기능)",
+                        description = "새 예약 추가 시 이전 설정 자동 로드 및 유지 시간",
+                        category = "검색",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER,
+                        keywords = "최근 사용 설정 기억 자동 로드 유지 시간 편의 기능"
+                    )
+                )
                 // 05. 데이터 관리
-                SettingSearchResult("사운드 목록 (데이터 관리)", "내 기기의 .mp3, .wav 파일 및 기본 프리셋 음원 관리", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
-                SettingSearchResult("데이터 백업 및 복구 (데이터 관리)", "백업 폴더 지정, 앱 데이터 내보내기·복원 및 저장공간 정리", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
+                add(
+                    SettingSearchResult(
+                        title = "사운드 목록 (05. 데이터 관리)",
+                        description = "내 기기의 .mp3, .wav 파일 및 기본 프리셋 음원 관리",
+                        category = "데이터",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT,
+                        keywords = "사운드 목록 보관함 커스텀 음원 mp3 wav 데이터 관리"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "데이터 백업 및 복구 (05. 데이터 관리)",
+                        description = "백업 폴더 지정, 앱 데이터 JSON 내보내기·복원 및 저장공간 정리",
+                        category = "데이터",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT,
+                        keywords = "데이터 백업 복구 복원 내보내기 가져오기 json 캐시 정리 초기화"
+                    )
+                )
                 // 06. 권한
-                SettingSearchResult("정확한 시각 예약 권한 (권한)", "정확한 시각 재생을 위한 시스템 권한 관리", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
-                SettingSearchResult("앱 알림 · Android 16 실시간 정보", "시스템 알림 허용 및 Live Update 실시간 알림 관리", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
+                add(
+                    SettingSearchResult(
+                        title = "정확한 시각 예약 권한 (06. 권한)",
+                        description = "정확한 시각 재생을 위한 시스템 권한 관리",
+                        category = "권한",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS,
+                        keywords = "정확한 시각 예약 권한 알람 권한 exact alarm"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "앱 알림 · Android 16 실시간 정보",
+                        description = "시스템 알림 허용 및 Live Update 실시간 알림 관리",
+                        category = "권한",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS,
+                        keywords = "앱 알림 실시간 정보 라이브 업데이트 live update 권한"
+                    )
+                )
                 // 07. 앱 정보
-                SettingSearchResult("수능 타종 정보 (전체 시간표 · 타종 정보)", "전체 시간표, 37개 타종 목록 및 타종·버전 정보 보기", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT),
-                SettingSearchResult("앱 정보 · 버전 및 연락처", "수능타임 앱 버전, 오디오 엔진 사양 및 개발자 연락처", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION)
-            )
+                add(
+                    SettingSearchResult(
+                        title = "수능 타종 정보 (07. 앱 정보)",
+                        description = "전체 시간표, 37개 타종 목록 및 타종·버전 정보 보기",
+                        category = "데이터",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT,
+                        keywords = "수능 타종 정보 전체 시간표 37개 타종 앱 정보"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "앱 정보 · 버전 및 연락처",
+                        description = "수능타임 앱 버전, 오디오 엔진 사양 및 개발자 연락처",
+                        category = "데이터",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION,
+                        keywords = "앱 정보 버전 연락처 이메일 오디오 엔진"
+                    )
+                )
+                if (developerModeEnabled) {
+                    add(
+                        SettingSearchResult(
+                            title = "개발자 옵션 (08. 진단 및 로그)",
+                            description = "실시간 알림 강제 제어, 10초 테스트 예약 및 시스템 로그 진단",
+                            category = "데이터",
+                            tabIndex = 5,
+                            action = "NAVIGATE",
+                            scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DEVELOPER,
+                            keywords = "개발자 옵션 진단 로그 빌드 타임스탬프 테스트"
+                        )
+                    )
+                }
+            }
         } else {
-            listOf(
-                SettingSearchResult("Schedule Manager (Separate Screen)", "Open dedicated sound schedule and group manager", "오디오", 0, "OPEN_RESERVATION", -1),
-                SettingSearchResult("App Theme Mode (Display & Theme)", "Light/Dark mode and system default", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("Dynamic Color", "Apply wallpaper color palette in real time", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("Ambient Backdrop (Display & Theme)", "Animated pastel backdrop toggle, intensity, and palette", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("Ambient Only Mode", "Hide navigation chrome and show ambient backdrop only", "디자인", 5, "OPEN_AMBIENT", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME),
-                SettingSearchResult("Bell Screen Theme (Display & Theme)", "Auto, Light, Dark, or Sepia bell screen theme", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME),
-                SettingSearchResult("Bell Blur Animations", "Main/prep bell countdown blur animations and clock tip", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BLUR),
-                SettingSearchResult("Bell Sequence (Areas & Bells)", "Configure exam subjects, bells, and muted cues", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG),
-                SettingSearchResult("Saved Bell Presets & Folders", "Quickly apply, save, and manage bell preset folders", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS),
-                SettingSearchResult("English Listening Audio", "Select or clear Period 3 13:07 listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO),
-                SettingSearchResult("Bell & Listening Volume", "Adjust independent volume for bells and listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME),
-                SettingSearchResult("General Alarm Audio", "Alarm/media stream selection and default volume preview", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO),
-                SettingSearchResult("Scheduled Start (Bell & Playback)", "Auto-start bell at a scheduled time (HH:mm:ss)", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE),
-                SettingSearchResult("Keep Screen On While Running", "Prevent screen sleep while bell sequence is active", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON),
-                SettingSearchResult("Bell Settings File (JSON Export/Import)", "Save or load bell configuration as JSON", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON),
-                SettingSearchResult("Vibration & Haptics", "Configure schedule vibration and touch haptics", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION),
-                SettingSearchResult("Global & Gesture Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH),
-                SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER),
-                SettingSearchResult("Sound Library (Data Management)", "Manage device .mp3/.wav files and presets", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
-                SettingSearchResult("Backup & Restore (Data Management)", "Backup folder, selective export, restore, and storage cleanup", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT),
-                SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
-                SettingSearchResult("Notifications & Live Updates", "Manage notifications and Android 16/17 Live Updates", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS),
-                SettingSearchResult("CSAT Bell Info (Timetable & 37 Bells)", "View full timetable, 37 bell specs, and bell version", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT),
-                SettingSearchResult("App Info, Version & Contact", "CSAT Time version, audio engine specs, and contact", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION)
-            )
+            buildList {
+                add(
+                    SettingSearchResult(
+                        title = "Area & Bell Selection Configuration (Shortcut)",
+                        description = "Open the 3-step exam subject, bell step, and interval builder modal directly",
+                        category = "오디오",
+                        tabIndex = 1,
+                        action = "OPEN_BELL_BUILDER",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG,
+                        keywords = "area bell selection configuration builder subjects steps intervals shortcut"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "Quick Display Settings (Top-Left Bell Menu)",
+                        description = "Toggle fullscreen, bell theme, keep screen on, and clock blur directly on the clock view",
+                        category = "디자인",
+                        tabIndex = 1,
+                        action = "OPEN_QUICK_DISPLAY_MENU",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME,
+                        keywords = "quick display settings hamburger menu fullscreen theme sepia keep screen on blur"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "Schedule Manager (Separate Screen)",
+                        description = "Open dedicated sound schedule and group manager",
+                        category = "오디오",
+                        tabIndex = 0,
+                        action = "OPEN_RESERVATION",
+                        scrollIndex = -1,
+                        keywords = "schedule manager reservation alarm bell trigger group"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "Full Timetable & 37 Bells (Shortcut)",
+                        description = "Open full CSAT timetable and 37 bell audio preview modal directly",
+                        category = "데이터",
+                        tabIndex = 1,
+                        action = "OPEN_CSAT_INFO",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT,
+                        keywords = "full timetable 37 bells csat info preview"
+                    )
+                )
+                add(SettingSearchResult("App Theme Mode (Display & Theme)", "Light/Dark mode and system default", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME, "app theme mode light dark system"))
+                add(SettingSearchResult("Dynamic Color", "Apply wallpaper color palette in real time", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME, "dynamic color wallpaper palette"))
+                add(SettingSearchResult("Ambient Backdrop (Display & Theme)", "Animated pastel backdrop toggle, intensity, and palette", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME, "ambient backdrop background animation"))
+                add(SettingSearchResult("Ambient Only Mode", "Hide navigation chrome and show ambient backdrop only", "디자인", 5, "OPEN_AMBIENT", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME, "ambient only mode fullscreen"))
+                add(SettingSearchResult("Bell Screen Theme (Display & Theme)", "Auto, Light, Dark, or Sepia bell screen theme", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME, "bell screen theme auto light dark sepia"))
+                add(SettingSearchResult("Bell Blur Animations", "Main/prep bell countdown blur animations and clock tip", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BLUR, "bell blur animation main prep clock hands"))
+                add(SettingSearchResult("Bell Sequence (Areas & Bells)", "Configure exam subjects, bells, and muted cues", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG, "bell sequence areas bells mute timer playback"))
+                add(SettingSearchResult("Saved Bell Presets & Folders", "Quickly apply, save, and manage bell preset folders", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS, "saved bell presets bookmarks folders"))
+                add(SettingSearchResult("English Listening Audio", "Select or clear Period 3 13:07 listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO, "english listening audio period 3 13:07"))
+                add(SettingSearchResult("Bell & Listening Volume", "Adjust independent volume for bells and listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME, "bell timer listening volume"))
+                add(SettingSearchResult("General Alarm Audio", "Alarm/media stream selection and default volume preview", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO, "general alarm audio stream media volume"))
+                add(SettingSearchResult("Scheduled Start (Bell & Playback)", "Auto-start bell at a scheduled time (HH:mm:ss)", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE, "scheduled start auto start bell time"))
+                add(SettingSearchResult("Keep Screen On While Running", "Prevent screen sleep while bell sequence is active", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON, "keep screen on awake running"))
+                add(SettingSearchResult("Bell Settings File (JSON Export/Import)", "Save or load bell configuration as JSON", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON, "bell timer settings file json export import"))
+                add(SettingSearchResult("Vibration & Haptics", "Configure schedule vibration and touch haptics", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION, "vibration haptics touch feedback"))
+                add(SettingSearchResult("Global & Gesture Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH, "global gesture search pull convenience"))
+                add(SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER, "remember last settings duration"))
+                add(SettingSearchResult("Sound Library (Data Management)", "Manage device .mp3/.wav files and presets", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT, "sound library custom audio mp3 wav"))
+                add(SettingSearchResult("Backup & Restore (Data Management)", "Backup folder, selective export, restore, and storage cleanup", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT, "backup restore json export import cache"))
+                add(SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS, "exact alarm permission"))
+                add(SettingSearchResult("Notifications & Live Updates", "Manage notifications and Android 16/17 Live Updates", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS, "notifications live updates android 16"))
+                add(SettingSearchResult("CSAT Bell Info (Timetable & 37 Bells)", "View full timetable, 37 bell specs, and bell version", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT, "csat bell info timetable 37 bells"))
+                add(SettingSearchResult("App Info, Version & Contact", "CSAT Time version, audio engine specs, and contact", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION, "app info version contact email"))
+                if (developerModeEnabled) {
+                    add(SettingSearchResult("Developer Options (08. Diagnostics)", "Live update controls, 10s test alarm, and system logs", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DEVELOPER, "developer options diagnostics logs build timestamp"))
+                }
+            }
         }
     }
     
@@ -472,9 +864,10 @@ fun SearchOverlay(
         } else {
             when (selectedTab) {
                 0, 3 -> listOf(SearchCategory.ALARM, SearchCategory.GROUP)
+                1, 2 -> listOf(SearchCategory.ALARM, SearchCategory.GROUP, SearchCategory.SETTING)
                 4 -> listOf(SearchCategory.SOUND)
                 5 -> listOf(SearchCategory.SETTING)
-                else -> listOf(SearchCategory.ALARM, SearchCategory.GROUP)
+                else -> listOf(SearchCategory.ALARM, SearchCategory.GROUP, SearchCategory.SETTING)
             }
         }
     }
@@ -595,6 +988,121 @@ fun SearchOverlay(
 
                     Spacer(modifier = Modifier.height(12.dp))
 
+                    // 🔍 검색 필터링 및 랭킹 결과를 remember로 메모이제이션하여 애니메이션 프레임마다 불필요한 재연산 방지
+                    val queryTerms = remember(searchQuery) {
+                        searchQuery.split(",").map { it.trim() }.filter { it.isNotEmpty() }
+                    }
+                    val daySnapshot = remember(searchQuery) {
+                        val cal = Calendar.getInstance()
+                        val today = cal.get(Calendar.DAY_OF_WEEK)
+                        cal.add(Calendar.DAY_OF_YEAR, 1)
+                        val tomorrow = cal.get(Calendar.DAY_OF_WEEK)
+                        cal.add(Calendar.DAY_OF_YEAR, 1)
+                        val dayAfter = cal.get(Calendar.DAY_OF_WEEK)
+                        DayOfWeekSnapshot(today, tomorrow, dayAfter)
+                    }
+
+                    val includeAlarmsAndGroups = globalSearchEnabled || (selectedTab != 4 && selectedTab != 5)
+                    val includeSoundFiles = globalSearchEnabled || selectedTab == 4
+                    val includeSettings = globalSearchEnabled || selectedTab == 5 || selectedTab == 1 || selectedTab == 2
+
+                    val matchingSchedules = remember(
+                        schedules,
+                        queryTerms,
+                        selectedFilters,
+                        includeAlarmsAndGroups,
+                        daySnapshot
+                    ) {
+                        if (!includeAlarmsAndGroups || queryTerms.isEmpty()) {
+                            emptyList()
+                        } else {
+                            schedules.filter { schedule ->
+                                queryTerms.any { term ->
+                                    matchesAlarmSearch(schedule, term, selectedFilters, daySnapshot)
+                                }
+                            }
+                        }
+                    }
+
+                    val matchingGroups = remember(
+                        groups,
+                        queryTerms,
+                        selectedFilters,
+                        includeAlarmsAndGroups
+                    ) {
+                        if (!includeAlarmsAndGroups || queryTerms.isEmpty()) {
+                            emptyList()
+                        } else {
+                            groups.filter { group ->
+                                queryTerms.any { term ->
+                                    matchesGroupSearch(group, term, selectedFilters)
+                                }
+                            }
+                        }
+                    }
+
+                    val matchingSounds = remember(
+                        customSounds,
+                        queryTerms,
+                        selectedFilters,
+                        includeSoundFiles
+                    ) {
+                        if (!includeSoundFiles || queryTerms.isEmpty()) {
+                            emptyList()
+                        } else {
+                            val checkFileName = selectedFilters.contains(SearchFilterType.SOUND_FILE_NAME)
+                            val checkExt = selectedFilters.contains(SearchFilterType.SOUND_EXT)
+                            if (!checkFileName && !checkExt) {
+                                emptyList()
+                            } else {
+                                customSounds.filter { sound ->
+                                    val normName = normalizeSearchToken(sound.name)
+                                    val ext = sound.uriPath.substringAfterLast(".").lowercase()
+                                    queryTerms.any { term ->
+                                        val tokens = splitSearchTokens(term)
+                                        (checkFileName && (sound.name.contains(term, ignoreCase = true) || (tokens.isNotEmpty() && tokens.all { normName.contains(it) }))) ||
+                                            (checkExt && ext.contains(term.trim().removePrefix("."), ignoreCase = true))
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    val matchingSettings = remember(
+                        allSettings,
+                        queryTerms,
+                        selectedFilters,
+                        includeSettings
+                    ) {
+                        if (!includeSettings || queryTerms.isEmpty()) {
+                            emptyList()
+                        } else {
+                            val catFilterActive = selectedFilters.any { it.category == SearchCategory.SETTING }
+                            if (!catFilterActive) {
+                                emptyList()
+                            } else {
+                                allSettings.mapNotNull { setting ->
+                                    val matchesCategory = when (setting.category) {
+                                        "디자인" -> selectedFilters.contains(SearchFilterType.SETTING_DESIGN) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                        "오디오" -> selectedFilters.contains(SearchFilterType.SETTING_AUDIO) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                        "데이터" -> selectedFilters.contains(SearchFilterType.SETTING_DATA) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                        "검색" -> selectedFilters.contains(SearchFilterType.SETTING_SEARCH) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                        "권한" -> selectedFilters.contains(SearchFilterType.SETTING_PERMISSION) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                        else -> selectedFilters.contains(SearchFilterType.SETTING_NAME)
+                                    }
+                                    if (!matchesCategory) {
+                                        null
+                                    } else {
+                                        val bestScore = queryTerms.maxOfOrNull { term -> scoreSettingMatch(setting, term) } ?: 0
+                                        if (bestScore > 0) setting to bestScore else null
+                                    }
+                                }
+                                    .sortedByDescending { it.second }
+                                    .map { it.first }
+                            }
+                        }
+                    }
+
                     // Search History or Search Results Panel
                     Surface(
                         modifier = Modifier
@@ -685,62 +1193,6 @@ fun SearchOverlay(
                         }
                     } else {
                         // Results View
-                        val queryTerms = searchQuery.split(",").map { it.trim() }.filter { it.isNotEmpty() }
-                        
-                        // Scope constraints based on user request:
-                        // If globalSearchEnabled is true, search everything.
-                        // If not, restrict by tab.
-                        // Special rule: if in Setting tab and global search OFF, do NOT search alarms/groups.
-                        val includeAlarmsAndGroups = globalSearchEnabled || (selectedTab != 4 && selectedTab != 5)
-                        val includeSoundFiles = globalSearchEnabled || selectedTab == 4
-                        val includeSettings = globalSearchEnabled || selectedTab == 5
-
-                        val matchingSchedules = if (includeAlarmsAndGroups) {
-                            schedules.filter { schedule ->
-                                queryTerms.any { term -> matchesAlarmSearch(schedule, term, selectedFilters) }
-                            }
-                        } else emptyList()
-
-                        val matchingGroups = if (includeAlarmsAndGroups) {
-                            groups.filter { group ->
-                                queryTerms.any { term -> matchesGroupSearch(group, term, selectedFilters) }
-                            }
-                        } else emptyList()
-
-                        val matchingSounds = if (includeSoundFiles) {
-                            customSounds.filter { sound ->
-                                val matchesFilter = (selectedFilters.contains(SearchFilterType.SOUND_FILE_NAME)) ||
-                                                (selectedFilters.contains(SearchFilterType.SOUND_EXT))
-                                
-                                matchesFilter && queryTerms.any { term -> 
-                                    (selectedFilters.contains(SearchFilterType.SOUND_FILE_NAME) && sound.name.contains(term, ignoreCase = true)) ||
-                                    (selectedFilters.contains(SearchFilterType.SOUND_EXT) && sound.uriPath.substringAfterLast(".").contains(term, ignoreCase = true))
-                                }
-                            }
-                        } else emptyList()
-
-                        val matchingSettings = if (includeSettings) {
-                            allSettings.filter { setting ->
-                                val catFilterActive = selectedFilters.any { it.category == SearchCategory.SETTING }
-                                if (!catFilterActive) return@filter false
-
-                                val matchesCategory = when (setting.category) {
-                                    "디자인" -> selectedFilters.contains(SearchFilterType.SETTING_DESIGN) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
-                                    "오디오" -> selectedFilters.contains(SearchFilterType.SETTING_AUDIO) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
-                                    "데이터" -> selectedFilters.contains(SearchFilterType.SETTING_DATA) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
-                                    "검색" -> selectedFilters.contains(SearchFilterType.SETTING_SEARCH) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
-                                    "권한" -> selectedFilters.contains(SearchFilterType.SETTING_PERMISSION) || selectedFilters.contains(SearchFilterType.SETTING_NAME)
-                                    else -> selectedFilters.contains(SearchFilterType.SETTING_NAME)
-                                }
-
-                                matchesCategory && queryTerms.any { term -> 
-                                    setting.title.contains(term, ignoreCase = true) || 
-                                    setting.description.contains(term, ignoreCase = true) ||
-                                    setting.category.contains(term, ignoreCase = true)
-                                }
-                            }
-                        } else emptyList()
-
                         val trimmedQuery = searchQuery.trim()
                         val isDeveloperModeQuery = trimmedQuery == "20080202" || trimmedQuery == "1985020520080202"
 
@@ -1300,27 +1752,43 @@ fun DeveloperActivationDialog(
     )
 }
 
+private val DAY_NAMES_SHORT = mapOf(1 to "일", 2 to "월", 3 to "화", 4 to "수", 5 to "목", 6 to "금", 7 to "토")
+private val DAY_NAMES_FULL = mapOf(1 to "일요일", 2 to "월요일", 3 to "화요일", 4 to "수요일", 5 to "목요일", 6 to "금요일", 7 to "토요일")
+private val DAY_NAMES_EN = mapOf(1 to "sunday", 2 to "monday", 3 to "tuesday", 4 to "wednesday", 5 to "thursday", 6 to "friday", 7 to "saturday")
+
 private fun matchesAlarmSearch(
     schedule: SoundSchedule,
     query: String,
-    selectedFilters: Set<SearchFilterType>
+    selectedFilters: Set<SearchFilterType>,
+    daySnapshot: DayOfWeekSnapshot
 ): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return false
+    val tokens = splitSearchTokens(q)
 
-    // 1. Title / Name
-    if (selectedFilters.contains(SearchFilterType.NAME) && schedule.title.contains(q, ignoreCase = true)) {
-        return true
+    // 1. Title / Name + 타종(BELL) 예약 유형 및 시작 노드 매칭
+    if (selectedFilters.contains(SearchFilterType.NAME)) {
+        if (schedule.title.contains(q, ignoreCase = true)) return true
+        val normTitle = normalizeSearchToken(schedule.title)
+        if (tokens.isNotEmpty() && tokens.all { normTitle.contains(it) }) return true
+        if (schedule.normalizedReservationType() == "BELL") {
+            val bellActionKeywords = "타종 수능타종 시뮬레이션 bell csat ${schedule.bellStartNodeId.orEmpty()}"
+            if (bellActionKeywords.contains(q, ignoreCase = true)) return true
+        }
     }
 
     // 2. Memo
-    if (selectedFilters.contains(SearchFilterType.MEMO) && schedule.memo.contains(q, ignoreCase = true)) {
-        return true
+    if (selectedFilters.contains(SearchFilterType.MEMO)) {
+        if (schedule.memo.contains(q, ignoreCase = true)) return true
+        val normMemo = normalizeSearchToken(schedule.memo)
+        if (tokens.isNotEmpty() && tokens.all { normMemo.contains(it) }) return true
     }
 
     // 3. Audio Title / File Name
-    if (selectedFilters.contains(SearchFilterType.AUDIO) && schedule.soundTitle.contains(q, ignoreCase = true)) {
-        return true
+    if (selectedFilters.contains(SearchFilterType.AUDIO)) {
+        if (schedule.soundTitle.contains(q, ignoreCase = true)) return true
+        val normSound = normalizeSearchToken(schedule.soundTitle)
+        if (tokens.isNotEmpty() && tokens.all { normSound.contains(it) }) return true
     }
 
     // 4. Alarm Time (Hour & Minute)
@@ -1343,22 +1811,10 @@ private fun matchesAlarmSearch(
         if (timeFormatted.contains(q)) return true
     }
 
-    // 5. Ringing Days
+    // 5. Ringing Days (사전 계산된 요일 스냅샷 사용으로 Calendar.getInstance 반복 생성 제거)
     if (selectedFilters.contains(SearchFilterType.DAYS)) {
-        val dayNames = mapOf(1 to "일", 2 to "월", 3 to "화", 4 to "수", 5 to "목", 6 to "금", 7 to "토")
-        val fullDayNames = mapOf(1 to "일요일", 2 to "월요일", 3 to "화요일", 4 to "수요일", 5 to "목요일", 6 to "금요일", 7 to "토요일")
-        val enDayNames = mapOf(1 to "sunday", 2 to "monday", 3 to "tuesday", 4 to "wednesday", 5 to "thursday", 6 to "friday", 7 to "saturday")
         val qLower = q.lowercase()
         val activeDaysList = schedule.activeDays
-
-        val calendar = Calendar.getInstance()
-        val todayDayOfWeek = calendar.get(Calendar.DAY_OF_WEEK) // 1:Sun, 2:Mon ... 7:Sat
-        
-        calendar.add(Calendar.DAY_OF_YEAR, 1)
-        val tomorrowDayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
-        
-        calendar.add(Calendar.DAY_OF_YEAR, 1)
-        val dayAfterTomorrowDayOfWeek = calendar.get(Calendar.DAY_OF_WEEK)
 
         val isEveryday = activeDaysList.size == 7 || activeDaysList.isEmpty()
         val isWeekday = activeDaysList.containsAll(listOf(2, 3, 4, 5, 6)) && activeDaysList.size == 5
@@ -1367,39 +1823,33 @@ private fun matchesAlarmSearch(
         if (q == "매일" || q == "하루" || q == "항상" || qLower == "daily" || qLower == "everyday") {
             if (isEveryday) return true
         }
-        
         if (q == "평일" || q == "주중" || qLower == "weekdays" || qLower == "weekday") {
             if (isWeekday || isEveryday) return true
         }
-
         if (q == "주말" || q == "휴일" || qLower == "weekends" || qLower == "weekend") {
             if (isWeekend || isEveryday) return true
         }
-
         if (q == "오늘" || qLower == "today") {
-            if (isEveryday || activeDaysList.contains(todayDayOfWeek)) return true
+            if (isEveryday || activeDaysList.contains(daySnapshot.todayDayOfWeek)) return true
         }
-
         if (q == "내일" || qLower == "tomorrow") {
-            if (isEveryday || activeDaysList.contains(tomorrowDayOfWeek)) return true
+            if (isEveryday || activeDaysList.contains(daySnapshot.tomorrowDayOfWeek)) return true
         }
-
         if (q == "모레") {
-            if (isEveryday || activeDaysList.contains(dayAfterTomorrowDayOfWeek)) return true
+            if (isEveryday || activeDaysList.contains(daySnapshot.dayAfterTomorrowDayOfWeek)) return true
         }
 
-        // Specific days
         for (dayInt in activeDaysList) {
-            val shortName = dayNames[dayInt] ?: ""
-            val fullName = fullDayNames[dayInt] ?: ""
-            val enName = enDayNames[dayInt] ?: ""
+            val shortName = DAY_NAMES_SHORT[dayInt] ?: ""
+            val fullName = DAY_NAMES_FULL[dayInt] ?: ""
+            val enName = DAY_NAMES_EN[dayInt] ?: ""
             if (shortName == q || fullName == q || fullName.contains(q) || (qLower.length >= 2 && enName.startsWith(qLower))) {
                 return true
             }
         }
-        
+
         if (isEveryday) {
-            if (dayNames.values.any { it == q } || fullDayNames.values.any { it == q || it.contains(q) } || (qLower.length >= 2 && enDayNames.values.any { it.startsWith(qLower) })) {
+            if (DAY_NAMES_SHORT.values.any { it == q } || DAY_NAMES_FULL.values.any { it == q || it.contains(q) } || (qLower.length >= 2 && DAY_NAMES_EN.values.any { it.startsWith(qLower) })) {
                 return true
             }
         }
@@ -1441,10 +1891,13 @@ private fun matchesGroupSearch(
 ): Boolean {
     val q = query.trim()
     if (q.isEmpty()) return false
+    val tokens = splitSearchTokens(q)
 
     // 1. Group Name
-    if (selectedFilters.contains(SearchFilterType.GROUP_NAME) && group.name.contains(q, ignoreCase = true)) {
-        return true
+    if (selectedFilters.contains(SearchFilterType.GROUP_NAME)) {
+        if (group.name.contains(q, ignoreCase = true)) return true
+        val normName = normalizeSearchToken(group.name)
+        if (tokens.isNotEmpty() && tokens.all { normName.contains(it) }) return true
     }
 
     // 2. Group Card Option (D-Day, Time Range, Progress Ring, Category Icon, Next Alarm)
@@ -1455,7 +1908,7 @@ private fun matchesGroupSearch(
             "TIME_RANGE" -> "시간 범위 시간범위 time_range range"
             "PROGRESS_RING" -> "진행률 프로그레스 링 진행률 링 달성률 progress_ring ring"
             "CATEGORY_ICON" -> "카테고리 아이콘 아이콘 category_icon icon"
-            "NEXT_ALARM" -> "다음 알람 다음알람 next_alarm"
+            "NEXT_ALARM" -> "다음 알람 다음알람 다음 예약 next_alarm"
             else -> mode
         }
         if (mode.contains(q, ignoreCase = true) || modeKorean.contains(q, ignoreCase = true)) return true

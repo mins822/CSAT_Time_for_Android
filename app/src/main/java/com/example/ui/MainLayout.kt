@@ -97,7 +97,10 @@ fun MainLayout(
             val navigationViewModel: NavigationViewModel = viewModel(viewModelStoreOwner = navBackStackEntry)
             // 타종 ViewModel을 메인 네비게이션 루트에 상주시켜 타종·설정 간 단일 상태(Single Source of Truth) 및 예약 시각 자동 시작 보장
             val persistentCsatTimerVm: com.example.ui.screens.timer.CsatTimerViewModel = viewModel(viewModelStoreOwner = navBackStackEntry)
+            val csatUiState by persistentCsatTimerVm.uiState.collectAsStateWithLifecycle()
+            val isCsatModalOpen = csatUiState.isBuilderOpen || csatUiState.isInfoModalOpen
             val selectedTab by navigationViewModel.activeTabIndex.collectAsStateWithLifecycle()
+            val reservationOriginTab by navigationViewModel.parentBellTabIndex.collectAsStateWithLifecycle()
             val selectedSettingsCategoryId by navigationViewModel.selectedSettingsCategoryId.collectAsStateWithLifecycle()
             val mobileSettingsDetailCategoryId by navigationViewModel.mobileSettingsDetailCategoryId.collectAsStateWithLifecycle()
 
@@ -577,6 +580,7 @@ fun MainLayout(
                     ) {
                         MainContentScreen(
                             selectedTab = selectedTab,
+                            reservationOriginTab = reservationOriginTab,
                             onNavigateToTab = navigateToTab,
                             onOpenReservationFromBell = openReservationFromBell,
                             selectedSettingsCategoryId = selectedSettingsCategoryId,
@@ -609,6 +613,7 @@ fun MainLayout(
 
                         // 🔍 Top Floating Search Bar (Wide Screen: 좌측 위치·높이·내부 요소 고정, 타종 탭 전환 시 우측 끝만 수축하여 우측 상단 버튼 가림 방지)
                         val shouldShowTabletSearchBar = !isSearchActive &&
+                            !isCsatModalOpen &&
                             !(isTimerTab && (isTimerFullscreen || isTimerModalOpen))
                         val tabletSearchAlpha by animateFloatAsState(
                             targetValue = if (shouldShowTabletSearchBar) 1f else 0f,
@@ -732,6 +737,28 @@ fun MainLayout(
                                             isSearchActive = false
                                             openReservationFromBell()
                                         }
+                                        "OPEN_BELL_BUILDER" -> {
+                                            isSearchActive = false
+                                            if (selectedTab != NavigationViewModel.BELL_TAB_INDEX && selectedTab != 5) {
+                                                navigateToTab(NavigationViewModel.BELL_TAB_INDEX)
+                                            }
+                                            persistentCsatTimerVm.openBuilder(initialStep = 1)
+                                        }
+                                        "OPEN_QUICK_DISPLAY_MENU" -> {
+                                            isSearchActive = false
+                                            navigateToTab(NavigationViewModel.BELL_TAB_INDEX)
+                                            persistentCsatTimerVm.setStopwatchMode(false)
+                                            if (!persistentCsatTimerVm.uiState.value.isMenuOpen) {
+                                                persistentCsatTimerVm.toggleMenu()
+                                            }
+                                        }
+                                        "OPEN_CSAT_INFO" -> {
+                                            isSearchActive = false
+                                            if (selectedTab != NavigationViewModel.BELL_TAB_INDEX && selectedTab != 5) {
+                                                navigateToTab(NavigationViewModel.BELL_TAB_INDEX)
+                                            }
+                                            persistentCsatTimerVm.openInfoModal()
+                                        }
                                         else -> {
                                             navigateToTab(setting.tabIndex)
                                             viewModel.setPendingSettingsScrollIndex(setting.scrollIndex)
@@ -754,7 +781,8 @@ fun MainLayout(
                     }
 
                     // Layer 3: 📌 Floating 3-Icon Capsule Sidebar (Wide Screen — 높이 60%, 너비 +20%, 상단 타종 옵션[☰]과 하단 재생 설정[🎚️] 사이 수직 배치)
-                    val isWideSidebarVisible = !(isTimerTab && (isTimerFullscreen || isTimerLeftOverlayActive))
+                    val isWideSidebarVisible = !isCsatModalOpen &&
+                        !(isTimerTab && (isTimerFullscreen || isTimerLeftOverlayActive))
                     val sidebarVisibilityAlpha by animateFloatAsState(
                         targetValue = if (isWideSidebarVisible) 1f else 0f,
                         animationSpec = if (isWideSidebarVisible) {
@@ -820,6 +848,7 @@ fun MainLayout(
                                 ) {
                                     AppSidebarRail(
                                         selectedTab = selectedTab,
+                                        reservationOriginTab = reservationOriginTab,
                                         onTabSelected = { tabIndex ->
                                             navigateToTab(tabIndex)
                                             isSearchActive = false
@@ -901,6 +930,7 @@ fun MainLayout(
                             ) {
                                 MainContentScreen(
                                     selectedTab = selectedTab,
+                                    reservationOriginTab = reservationOriginTab,
                                     onNavigateToTab = navigateToTab,
                                     onOpenReservationFromBell = openReservationFromBell,
                                     selectedSettingsCategoryId = selectedSettingsCategoryId,
@@ -950,6 +980,7 @@ fun MainLayout(
 
                                 val shouldShowMobileSearchBar = !isSearchActive &&
                                     !isSelectionMode &&
+                                    !isCsatModalOpen &&
                                     !(isTimerTab && (isTimerRunning || isTimerFullscreen || isTimerModalOpen))
                                 val mobileSearchVisibility by animateFloatAsState(
                                     targetValue = if (shouldShowMobileSearchBar) 1f else 0f,
@@ -1098,6 +1129,28 @@ fun MainLayout(
                                                         isSearchActive = false
                                                         openReservationFromBell()
                                                     }
+                                                    "OPEN_BELL_BUILDER" -> {
+                                                        isSearchActive = false
+                                                        if (selectedTab != NavigationViewModel.BELL_TAB_INDEX && selectedTab != 5) {
+                                                            navigateToTab(NavigationViewModel.BELL_TAB_INDEX)
+                                                        }
+                                                        persistentCsatTimerVm.openBuilder(initialStep = 1)
+                                                    }
+                                                    "OPEN_QUICK_DISPLAY_MENU" -> {
+                                                        isSearchActive = false
+                                                        navigateToTab(NavigationViewModel.BELL_TAB_INDEX)
+                                                        persistentCsatTimerVm.setStopwatchMode(false)
+                                                        if (!persistentCsatTimerVm.uiState.value.isMenuOpen) {
+                                                            persistentCsatTimerVm.toggleMenu()
+                                                        }
+                                                    }
+                                                    "OPEN_CSAT_INFO" -> {
+                                                        isSearchActive = false
+                                                        if (selectedTab != NavigationViewModel.BELL_TAB_INDEX && selectedTab != 5) {
+                                                            navigateToTab(NavigationViewModel.BELL_TAB_INDEX)
+                                                        }
+                                                        persistentCsatTimerVm.openInfoModal()
+                                                    }
                                                     else -> {
                                                         navigateToTab(setting.tabIndex)
                                                         viewModel.setPendingSettingsScrollIndex(setting.scrollIndex)
@@ -1120,7 +1173,7 @@ fun MainLayout(
                             }
 
                             // 📱 Floating Navigation Bar for Mobile (독립 하드웨어 그래픽 레이어로 스크롤 목록과 완전 분리 + 열린 창 디스플레이 모드 연동)
-                            if (!(isTimerTab && isTimerFullscreen)) {
+                            if (!isCsatModalOpen && !(isTimerTab && isTimerFullscreen)) {
                                 val baseClothConfig = LocalClothLiftConfig.current
                                 val bottomNavClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
                                     (baseClothConfig ?: ClothLiftSurfaceConfig(
@@ -1131,6 +1184,7 @@ fun MainLayout(
                                 CompositionLocalProvider(LocalClothLiftConfig provides bottomNavClothConfig) {
                                     AppBottomNavigationBar(
                                         selectedTab = selectedTab,
+                                        reservationOriginTab = reservationOriginTab,
                                         onTabSelected = { tabIndex ->
                                             navigateToTab(tabIndex)
                                             isSearchActive = false
@@ -1277,6 +1331,7 @@ fun MainLayout(
                             CompositionLocalProvider(LocalClothLiftConfig provides drawerClothConfig) {
                                 AppModalDrawerSheet(
                                     selectedTab = selectedTab,
+                                    reservationOriginTab = reservationOriginTab,
                                     onTabSelected = { tabIndex ->
                                         navigateToTab(tabIndex)
                                         isMobileDrawerOpen = false
@@ -1314,6 +1369,7 @@ private fun MainContentScreen(
     csatTimerVm: com.example.ui.screens.timer.CsatTimerViewModel,
     selectedGroupFilter: Long?,
     isTestingSound: Boolean,
+    reservationOriginTab: Int = NavigationViewModel.BELL_TAB_INDEX,
     testingSoundUri: String? = null,
     availableContentWidthDp: Int? = null,
     wideSidebarInsetDp: androidx.compose.ui.unit.Dp = 0.dp,
@@ -1401,7 +1457,12 @@ private fun MainContentScreen(
         targetState = selectedTab,
         stateOrderSelector = { tabIndex ->
             when (tabIndex) {
-                0, 1, 3 -> 0  // 타종 (+ 종속: 예약, 그룹 관리)
+                0, 3 -> when (reservationOriginTab) {
+                    NavigationViewModel.SETTINGS_TAB_INDEX -> 2
+                    NavigationViewModel.STOPWATCH_TAB_INDEX -> 1
+                    else -> 0
+                }
+                1 -> 0        // 타종
                 2 -> 1        // 스톱워치
                 4, 5 -> 2     // 설정 (+ 종속: 사운드 보관함)
                 else -> 0
@@ -1749,7 +1810,7 @@ private fun ReservationExitBackButton(
     val hitSize = maxOf(48.dp, sizeDp)
     val hitPadInset = (hitSize - sizeDp) * 0.5f
 
-    val exitBackDesc = tr("타종으로 나가기", "Back to Bell Timer")
+    val exitBackDesc = tr("이전 화면으로 나가기", "Back to previous screen")
     Box(
         modifier = modifier
             .statusBarsPadding()

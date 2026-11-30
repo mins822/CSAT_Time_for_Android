@@ -233,6 +233,14 @@ object VulkanRenderEngine {
             }
             // 루트 DecorView가 소프트웨어 레이어로 폴백되지 않도록 LAYER_TYPE_NONE 보장
             window.decorView.setLayerType(View.LAYER_TYPE_NONE, null)
+            // Android 15+(API 35) Edge-to-Edge 규격 호환: API 30+에서 지원 중단된 SHORT_EDGES 대신 ALWAYS 보장
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                val lp = window.attributes
+                if (lp.layoutInDisplayCutoutMode != WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS) {
+                    lp.layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+                    window.attributes = lp
+                }
+            }
         }
         return configureHighRefreshRateWindow(activity)
     }

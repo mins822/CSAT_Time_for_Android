@@ -121,7 +121,7 @@ internal fun SettingsClothCard(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val effectiveLift = if (isSelected) (lift + 0.12f).coerceAtMost(1.14f) else lift
     val resolvedContainerColor = containerColor ?: if (isDark) {
-        if (isSelected) Color(0xE82F3036) else Color(0xD8242529)
+        if (isSelected) Color(0xE82E2E2E) else Color(0xD8242424)
     } else {
         if (isSelected) Color(0xFFFFFFFF) else Color(0xF5FFFFFF)
     }
@@ -178,7 +178,7 @@ internal fun SettingsClothSubTile(
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val effectiveLift = if (isSelected) (lift + 0.10f).coerceAtMost(0.74f) else lift
     val resolvedContainerColor = containerColor ?: if (isDark) {
-        if (isSelected) Color(0xF01C1D22) else Color(0xE215161A)
+        if (isSelected) Color(0xF01E1E1E) else Color(0xE2161616)
     } else {
         if (isSelected) Color(0xFFFFFFFF) else Color(0xF2F5F5F5)
     }
@@ -303,10 +303,10 @@ internal fun SettingsClothSlider(
             val activeEnd = colorScheme.primary
             val dotActiveColor = colorScheme.onPrimary.copy(alpha = 0.55f)
             val dotInactiveColor = colorScheme.onSurfaceVariant.copy(alpha = 0.34f)
-            val thumbTopColor = if (isDark) Color(0xFFF6F7FB) else Color(0xFFFFFFFF)
-            val thumbBottomColor = if (isDark) Color(0xFFDCE1EE) else Color(0xFFF0F3FA)
+            val thumbTopColor = if (isDark) Color(0xFFF6F6F6) else Color(0xFFFFFFFF)
+            val thumbBottomColor = if (isDark) Color(0xFFE0E0E0) else Color(0xFFF2F2F2)
             val thumbBorderColor = colorScheme.primary.copy(alpha = if (isDark) 0.65f else 0.50f)
-            val thumbGripColor = colorScheme.primary.copy(alpha = 0.80f)
+            val thumbGripColor = if (isDark) Color(0xFF222222) else colorScheme.primary.copy(alpha = 0.80f)
 
             Canvas(
                 modifier = Modifier

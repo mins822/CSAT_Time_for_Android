@@ -90,6 +90,7 @@ fun AppSidebarRail(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    reservationOriginTab: Int = 1,
     capsuleHeight: Dp = 420.dp,
     isSidebarExpanded: Boolean = false,
     onToggleSidebar: () -> Unit = {},
@@ -133,7 +134,7 @@ fun AppSidebarRail(
     var dragImpulseVelocity by remember { mutableFloatStateOf(0f) }
 
     val effectiveSelectedTab = when (selectedTab) {
-        0, 3 -> 1
+        0, 3 -> reservationOriginTab
         4 -> 5
         else -> selectedTab
     }
@@ -458,6 +459,7 @@ fun AppModalDrawerSheet(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
     onCloseDrawer: () -> Unit,
+    reservationOriginTab: Int = 1,
     enableHaptic: Boolean = true,
     onGestureStateChange: (GestureScaleState) -> Unit = {},
     forceDarkTheme: Boolean? = null
@@ -495,7 +497,7 @@ fun AppModalDrawerSheet(
     var dragImpulseVelocity by remember { mutableFloatStateOf(0f) }
 
     val effectiveDrawerSelectedTab = when (selectedTab) {
-        0, 3 -> 1
+        0, 3 -> reservationOriginTab
         4 -> 5
         else -> selectedTab
     }

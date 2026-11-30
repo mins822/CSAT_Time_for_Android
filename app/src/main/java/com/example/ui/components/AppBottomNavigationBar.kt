@@ -78,6 +78,7 @@ fun AppBottomNavigationBar(
     selectedTab: Int,
     onTabSelected: (Int) -> Unit,
     modifier: Modifier = Modifier,
+    reservationOriginTab: Int = 1,
     enableHaptic: Boolean = true,
     onGestureStateChange: (GestureScaleState) -> Unit = {},
     forceDarkTheme: Boolean? = null,
@@ -116,7 +117,7 @@ fun AppBottomNavigationBar(
     var dragImpulseVelocity by remember { mutableFloatStateOf(0f) }
 
     val effectiveSelectedTab = when (selectedTab) {
-        0, 3 -> 1
+        0, 3 -> reservationOriginTab
         4 -> 5
         else -> selectedTab
     }

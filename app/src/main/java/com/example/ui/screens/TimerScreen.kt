@@ -322,9 +322,8 @@ fun TimerScreen(
 
         val stageBlurRadius by animateDpAsState(
             targetValue = when {
-                state.isInfoModalOpen -> 10.dp
+                state.isBuilderOpen || state.isInfoModalOpen -> 18.dp
                 state.isMenuOpen -> 8.dp
-                state.isBuilderOpen -> 6.dp
                 else -> 0.dp
             },
             animationSpec = tween(240),
@@ -332,8 +331,7 @@ fun TimerScreen(
         )
         val modalOnlyBlurRadius by animateDpAsState(
             targetValue = when {
-                state.isInfoModalOpen -> 10.dp
-                state.isBuilderOpen -> 6.dp
+                state.isBuilderOpen || state.isInfoModalOpen -> 18.dp
                 else -> 0.dp
             },
             animationSpec = tween(240),
@@ -603,6 +601,13 @@ fun TimerScreen(
                     onToggleKeepScreenOn = timerVm::setKeepScreenOn,
                     onToggleMainBlur = timerVm::setMainBellBlurAnim,
                     onTogglePrepBlur = timerVm::setPrepBellBlurAnim,
+                    onOpenReservation = {
+                        timerVm.closeMenu()
+                        onNavigateToReservationTab()
+                    },
+                    onOpenBuilder = {
+                        timerVm.openBuilder(initialStep = 1)
+                    },
                     modifier = Modifier
                         .align(Alignment.TopStart)
                         .statusBarsPadding()

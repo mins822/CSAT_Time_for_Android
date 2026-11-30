@@ -314,12 +314,14 @@ fun ExportDataDialog(
                                                     onCheckedChange = { selectedGroups[group.id] = it }
                                                 )
                                                 Spacer(modifier = Modifier.width(8.dp))
-                                                val color = remember(group.colorHex) {
-                                                    try {
-                                                        Color(android.graphics.Color.parseColor(group.colorHex))
-                                                    } catch (e: Exception) {
-                                                        Color(0xFF7B61FF)
-                                                    }
+                                                val isDarkExport = MaterialTheme.colorScheme.background.red < 0.5f
+                                                val defaultPrimary = MaterialTheme.colorScheme.primary
+                                                val color = remember(group.colorHex, isDarkExport, defaultPrimary) {
+                                                    com.example.ui.theme.resolveAchromaticGroupColor(
+                                                        colorHex = group.colorHex,
+                                                        isDark = isDarkExport,
+                                                        defaultColor = defaultPrimary
+                                                    )
                                                 }
                                                 Box(
                                                     modifier = Modifier

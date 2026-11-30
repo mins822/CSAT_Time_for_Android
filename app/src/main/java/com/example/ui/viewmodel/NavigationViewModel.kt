@@ -42,32 +42,32 @@ class NavigationViewModel(
 
     fun selectTab(tabIndex: Int) {
         val sanitized = if (tabIndex in 0..5) tabIndex else DEFAULT_TAB_INDEX
-        if (sanitized == BELL_TAB_INDEX || sanitized == STOPWATCH_TAB_INDEX) {
+        if (sanitized == BELL_TAB_INDEX || sanitized == STOPWATCH_TAB_INDEX || sanitized == SETTINGS_TAB_INDEX) {
             savedStateHandle[KEY_PARENT_BELL_TAB_INDEX] = sanitized
         }
         savedStateHandle[KEY_ACTIVE_TAB_INDEX] = sanitized
     }
 
-    /** 타종(1) 또는 스톱워치(2)에서 종속 하위 화면인 예약(0)으로 진입 */
+    /** 타종(1), 스톱워치(2), 또는 설정(5)에서 예약 관리(0) 화면으로 진입하며 호출 화면을 기록 */
     fun openReservationFromBell(fromTabIndex: Int = parentBellTabIndex.value) {
-        val ownerBellTab = if (fromTabIndex == STOPWATCH_TAB_INDEX) {
-            STOPWATCH_TAB_INDEX
-        } else {
-            BELL_TAB_INDEX
+        val ownerTab = when (fromTabIndex) {
+            STOPWATCH_TAB_INDEX -> STOPWATCH_TAB_INDEX
+            SETTINGS_TAB_INDEX -> SETTINGS_TAB_INDEX
+            else -> BELL_TAB_INDEX
         }
-        savedStateHandle[KEY_PARENT_BELL_TAB_INDEX] = ownerBellTab
+        savedStateHandle[KEY_PARENT_BELL_TAB_INDEX] = ownerTab
         savedStateHandle[KEY_ACTIVE_TAB_INDEX] = RESERVATION_TAB_INDEX
     }
 
-    /** 예약(0) 하위 화면을 종료하고 소속된 상위 타종/스톱워치 탭으로 복귀 */
+    /** 예약 관리(0) 화면을 종료하고 진입했던 이전 상위 화면(타종/스톱워치/설정)으로 복귀 */
     fun exitReservationToBell(): Int {
-        val targetBellTab = if (parentBellTabIndex.value == STOPWATCH_TAB_INDEX) {
-            STOPWATCH_TAB_INDEX
-        } else {
-            BELL_TAB_INDEX
+        val targetTab = when (parentBellTabIndex.value) {
+            STOPWATCH_TAB_INDEX -> STOPWATCH_TAB_INDEX
+            SETTINGS_TAB_INDEX -> SETTINGS_TAB_INDEX
+            else -> BELL_TAB_INDEX
         }
-        savedStateHandle[KEY_ACTIVE_TAB_INDEX] = targetBellTab
-        return targetBellTab
+        savedStateHandle[KEY_ACTIVE_TAB_INDEX] = targetTab
+        return targetTab
     }
 
     fun selectSettingsCategory(categoryId: String?) {
@@ -86,6 +86,7 @@ class NavigationViewModel(
         const val RESERVATION_TAB_INDEX = 0
         const val BELL_TAB_INDEX = 1
         const val STOPWATCH_TAB_INDEX = 2
+        const val SETTINGS_TAB_INDEX = 5
         const val DEFAULT_TAB_INDEX = BELL_TAB_INDEX
 
         fun isBellOwnedTab(tabIndex: Int): Boolean =

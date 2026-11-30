@@ -531,9 +531,9 @@ internal fun DisplayThemeDetailPane(
                                                             horizontalArrangement = Arrangement.spacedBy(6.dp),
                                                             verticalAlignment = Alignment.CenterVertically
                                                         ) {
-                                                            val c1 = if (index == 0) MaterialTheme.colorScheme.primary else palette.primary
-                                                            val c2 = if (index == 0) MaterialTheme.colorScheme.secondary else palette.secondary
-                                                            val c3 = if (index == 0) MaterialTheme.colorScheme.tertiary else palette.tertiary
+                                                            val c1 = MaterialTheme.colorScheme.primary
+                                                            val c2 = MaterialTheme.colorScheme.secondary
+                                                            val c3 = MaterialTheme.colorScheme.outlineVariant
                                                             Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(c1))
                                                             Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(c2))
                                                             Box(modifier = Modifier.size(16.dp).clip(CircleShape).background(c3))
@@ -1207,8 +1207,8 @@ internal fun VibrationSettingsDetailPane(
         else -> tr("꺼짐", "Off")
     }
     val masterTileShape = remember { RoundedCornerShape(28.dp) }
-    val iconCircleBg = if (isDark) Color(0xFF28292F) else Color(0xFFFFFFFF)
-    val badgeBg = if (isDark) Color(0xFF2B2C32) else Color(0xFFEEEEEE)
+    val iconCircleBg = if (isDark) Color(0xFF282828) else Color(0xFFFFFFFF)
+    val badgeBg = if (isDark) Color(0xFF2C2C2C) else Color(0xFFEEEEEE)
 
     SettingsClothCard(
         id = "settings_unified_vibration_card",

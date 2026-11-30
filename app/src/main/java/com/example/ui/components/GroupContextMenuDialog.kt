@@ -34,11 +34,12 @@ fun GroupContextMenuDialog(
     onBulkEditSchedules: (() -> Unit)? = null,
     onShiftAlarms: (() -> Unit)? = null
 ) {
-    val accentColor = try {
-        Color(android.graphics.Color.parseColor(group.colorHex))
-    } catch (e: Exception) {
-        MaterialTheme.colorScheme.primary
-    }
+    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
+    val accentColor = com.example.ui.theme.resolveAchromaticGroupColor(
+        colorHex = group.colorHex,
+        isDark = isDark,
+        defaultColor = MaterialTheme.colorScheme.primary
+    )
 
     AlertDialog(
         onDismissRequest = onDismiss,

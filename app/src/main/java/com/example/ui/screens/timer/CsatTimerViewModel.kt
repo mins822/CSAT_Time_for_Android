@@ -77,7 +77,7 @@ data class CsatTimerUiState(
 
     // Preferences
     val themePref: CsatThemePref = CsatThemePref.AUTO,
-    val keepScreenOn: Boolean = false,
+    val keepScreenOn: Boolean = true,
     val mainBellBlurAnim: Boolean = true,
     val prepBellBlurAnim: Boolean = true,
     val bellVolume: Float = 1.0f,
@@ -606,7 +606,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
             activePreset = preset,
             currentClockSec = preset.startSec.toDouble(),
             themePref = CsatThemePref.fromKey(prefs.getString("themePref", "auto")),
-            keepScreenOn = prefs.getBoolean("keepScreenOn", false),
+            keepScreenOn = prefs.getBoolean("keepScreenOn", true),
             mainBellBlurAnim = prefs.getBoolean("mainBellBlurAnim", true),
             prepBellBlurAnim = prefs.getBoolean("prepBellBlurAnim", true),
             bellVolume = prefs.getFloat("bellVolume", 1.0f).coerceIn(0f, 1f),

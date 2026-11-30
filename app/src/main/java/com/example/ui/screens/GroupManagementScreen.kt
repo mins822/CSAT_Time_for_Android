@@ -367,11 +367,11 @@ fun GroupManagementListModule(
                     verticalAlignment = Alignment.CenterVertically,
                     modifier = Modifier.weight(1f)
                 ) {
-                    val groupColor = try {
-                        Color(android.graphics.Color.parseColor(group.colorHex))
-                    } catch (e: Exception) {
-                        MaterialTheme.colorScheme.primary
-                    }
+                    val groupColor = com.example.ui.theme.resolveAchromaticGroupColor(
+                        colorHex = group.colorHex,
+                        isDark = isDark,
+                        defaultColor = MaterialTheme.colorScheme.primary
+                    )
                     val folderBgColor = if (group.isEnabled) {
                         groupColor.copy(alpha = if (isDark) 0.24f else 0.16f)
                     } else {

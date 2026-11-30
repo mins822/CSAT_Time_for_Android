@@ -1103,16 +1103,17 @@ fun DeveloperOptionsSection(
                                 }
                             )
                             Spacer(modifier = Modifier.width(8.dp))
+                            val isDarkDev = MaterialTheme.colorScheme.background.red < 0.5f
                             Box(
                                 modifier = Modifier
                                     .size(16.dp)
                                     .clip(CircleShape)
                                     .background(
-                                        try {
-                                            Color(android.graphics.Color.parseColor(group.colorHex))
-                                        } catch (e: Exception) {
-                                            MaterialTheme.colorScheme.primary
-                                        }
+                                        com.example.ui.theme.resolveAchromaticGroupColor(
+                                            colorHex = group.colorHex,
+                                            isDark = isDarkDev,
+                                            defaultColor = MaterialTheme.colorScheme.primary
+                                        )
                                     )
                             )
                             Spacer(modifier = Modifier.width(8.dp))

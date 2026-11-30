@@ -194,7 +194,7 @@ data class CsatExportSettingsPayload(
     val themePref: String = "auto",
     val bellVolume: Float = 1f,
     val englishVolume: Float = 1f,
-    val keepScreenOn: Boolean = false,
+    val keepScreenOn: Boolean = true,
     val mainBellBlurAnim: Boolean = true,
     val prepBellBlurAnim: Boolean = true,
     val examHallSettings: CsatExamHallSettings? = null

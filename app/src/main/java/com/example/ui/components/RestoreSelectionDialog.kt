@@ -412,12 +412,14 @@ fun RestoreSelectionDialog(
                                                         onCheckedChange = { selectedGroups[group.id] = it }
                                                     )
                                                     Spacer(modifier = Modifier.width(8.dp))
-                                                    val color = remember(group.colorHex) {
-                                                        try {
-                                                            Color(android.graphics.Color.parseColor(group.colorHex))
-                                                        } catch (e: Exception) {
-                                                            Color(0xFF7B61FF)
-                                                        }
+                                                    val isDarkRestore = MaterialTheme.colorScheme.background.red < 0.5f
+                                                    val defaultPrimary = MaterialTheme.colorScheme.primary
+                                                    val color = remember(group.colorHex, isDarkRestore, defaultPrimary) {
+                                                        com.example.ui.theme.resolveAchromaticGroupColor(
+                                                            colorHex = group.colorHex,
+                                                            isDark = isDarkRestore,
+                                                            defaultColor = defaultPrimary
+                                                        )
                                                     }
                                                     Box(
                                                         modifier = Modifier

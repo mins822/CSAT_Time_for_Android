@@ -10,6 +10,7 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -36,6 +37,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
@@ -608,13 +610,28 @@ fun SettingsScreen(
             systemIsDark = isSettingsDark
         )
     }
+    val settingsModalBlurRadius by animateDpAsState(
+        targetValue = if (csatState.isBuilderOpen || csatState.isInfoModalOpen) 18.dp else 0.dp,
+        animationSpec = tween(240),
+        label = "settingsModalBlurRadius"
+    )
 
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val modalMetrics = remember(maxWidth, maxHeight) {
             CsatAdaptiveMetrics.from(maxWidth, maxHeight)
         }
 
-        BasePageLayout(modifier = Modifier.fillMaxSize()) {
+        BasePageLayout(
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && settingsModalBlurRadius > 0.dp) {
+                        Modifier.blur(settingsModalBlurRadius)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
             if (isWideScreen) {
                 // 🖥️ 태블릿 및 폴더블 내부 대화면: 상단 공통 헤더 아래에서 좌측(예약 관리 + 8대 카테고리)과 우측(하위 세부정보) 수평 라인 1:1 정렬
                 Column(
@@ -927,6 +944,8 @@ private fun SettingsReservationQuickNavCard(
     onClick: () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val iconCircleBg = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)
+    val badgeBg = if (isDark) Color(0xFF2D2D2D) else Color(0xFFEEEEEE)
     SettingsClothCard(
         id = "settings_reservation_quick_nav",
         onClick = onClick,
@@ -937,7 +956,7 @@ private fun SettingsReservationQuickNavCard(
         shape = CircleShape,
         clothShape = ClothLiftShape.Pill,
         lift = 0.98f,
-        isSelected = true
+        isSelected = false
     ) {
         Row(
             modifier = Modifier
@@ -955,20 +974,17 @@ private fun SettingsReservationQuickNavCard(
                         .size(42.dp)
                         .settingsClothPill(
                             id = "settings_reservation_quick_nav_icon",
-                            lift = 0.56f,
+                            lift = 0.52f,
                             shape = ClothLiftShape.Circle
                         )
                         .clip(CircleShape)
-                        .background(
-                            if (isDark) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.85f)
-                            else MaterialTheme.colorScheme.primaryContainer
-                        ),
+                        .background(iconCircleBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
                         imageVector = Icons.Default.EventNote,
                         contentDescription = null,
-                        tint = MaterialTheme.colorScheme.onPrimaryContainer,
+                        tint = MaterialTheme.colorScheme.onSurface,
                         modifier = Modifier.size(22.dp)
                     )
                 }
@@ -987,12 +1003,12 @@ private fun SettingsReservationQuickNavCard(
                         )
                         Surface(
                             shape = CircleShape,
-                            color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                            color = badgeBg
                         ) {
                             Text(
                                 text = tr("별도 화면", "Screen"),
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.primary,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
                             )
                         }
@@ -1011,7 +1027,7 @@ private fun SettingsReservationQuickNavCard(
             Icon(
                 imageVector = Icons.AutoMirrored.Filled.OpenInNew,
                 contentDescription = tr("예약 관리 화면 열기", "Open schedule manager"),
-                tint = MaterialTheme.colorScheme.primary,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp)
             )
         }
@@ -1059,7 +1075,7 @@ private fun SettingsMasterCategoryCard(
                             shape = ClothLiftShape.Circle
                         )
                         .clip(CircleShape)
-                        .background(if (isDark) Color(0xFF17181C) else Color(0xFFFFFFFF)),
+                        .background(if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -1134,7 +1150,7 @@ private fun SettingsDetailBannerHeader(
                         shape = ClothLiftShape.Circle
                     )
                     .clip(CircleShape)
-                    .background(if (isDark) Color(0xFF17181C) else Color(0xFFFFFFFF)),
+                    .background(if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -1184,7 +1200,7 @@ private fun SettingsMobileDetailHeader(
             FilledTonalIconButton(
                 onClick = onBack,
                 colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (isDark) Color(0xFF17181C) else Color(0xFFFFFFFF),
+                    containerColor = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF),
                     contentColor = MaterialTheme.colorScheme.onSurface
                 ),
                 modifier = Modifier

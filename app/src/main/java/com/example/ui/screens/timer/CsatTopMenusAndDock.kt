@@ -66,9 +66,9 @@ import com.example.utils.tr
 import kotlin.math.roundToInt
 
 /**
- * 타종/스톱워치 좌측 상단 화면 설정 오버레이:
- * - 상단 원형 버튼(☰/✕) 탭 시 화면 설정(전체화면, 타종 테마, 화면 켜짐 유지, 블러 애니메이션, 시계 바늘 조작 안내)만 즉시 표시
- * - 타종 구성·프리셋·음량·듣기·예약·설정 파일 관리는 전용 설정 화면으로 통합
+ * 타종/스톱워치 좌측 상단 빠른 화면 설정 & 핵심 바로가기 오버레이:
+ * - 일반 앱 설정(음량·듣기·데이터·권한 등)과 명확히 구분되는 '빠른 화면 설정 (화면 전용)' 역할을 상단 배지 및 섹션 헤더로 명시
+ * - 상단 원형 버튼(☰/✕) 탭 시 핵심 바로가기(예약, 영역 · 타종 선택 구성)와 빠른 화면 설정(전체화면, 타종 테마, 화면 켜짐 유지, 블러 애니메이션, 시계 바늘 조작 안내)을 즉시 표시
  */
 @Composable
 fun CsatTopLeftMenuOverlay(
@@ -81,8 +81,11 @@ fun CsatTopLeftMenuOverlay(
     onToggleKeepScreenOn: (Boolean) -> Unit,
     onToggleMainBlur: (Boolean) -> Unit,
     onTogglePrepBlur: (Boolean) -> Unit,
+    onOpenReservation: () -> Unit = {},
+    onOpenBuilder: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
+    val isKo = isKoreanLocale()
     val drawerCardW = metrics.drawerCardWidthDp
     val maxDrawerH = (metrics.maxHeightDp - 130.dp).coerceIn(280.dp, 640.dp)
 
@@ -90,7 +93,7 @@ fun CsatTopLeftMenuOverlay(
         modifier = modifier,
         horizontalAlignment = Alignment.Start
     ) {
-        // 1. 상단 원형 버튼 행: ☰/✕ + 메뉴 오픈 시 전체화면(⤢) 버튼
+        // 1. 상단 원형 버튼 행: ☰/✕ + 메뉴 오픈 시 전체화면(⤢) 버튼 + '빠른 화면 설정' 역할 배지
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -114,23 +117,55 @@ fun CsatTopLeftMenuOverlay(
                 enter = fadeIn() + scaleIn(initialScale = 0.84f),
                 exit = fadeOut() + scaleOut(targetScale = 0.84f)
             ) {
-                CsatGlassCircleButton(
-                    palette = palette,
-                    sizeDp = metrics.fullscreenBtnDp,
-                    tier = if (state.isFullscreen) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
-                    onClick = onToggleFullscreen,
-                    modifier = Modifier.testTag("csat_fullscreen_btn")
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    CsatFullscreenArrowsIcon(
-                        isFullscreen = state.isFullscreen,
-                        color = if (state.isFullscreen) palette.controlActiveInk else palette.btnInk,
-                        sizeDp = if (metrics.isWide) 15.dp else 14.dp
-                    )
+                    CsatGlassCircleButton(
+                        palette = palette,
+                        sizeDp = metrics.fullscreenBtnDp,
+                        tier = if (state.isFullscreen) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
+                        onClick = onToggleFullscreen,
+                        modifier = Modifier.testTag("csat_fullscreen_btn")
+                    ) {
+                        CsatFullscreenArrowsIcon(
+                            isFullscreen = state.isFullscreen,
+                            color = if (state.isFullscreen) palette.controlActiveInk else palette.btnInk,
+                            sizeDp = if (metrics.isWide) 15.dp else 14.dp
+                        )
+                    }
+
+                    // 빠른 화면 설정 역할 명시 알약 배지 (일반 설정과 명확히 구분)
+                    CsatGlassSurface(
+                        palette = palette,
+                        tier = CsatGlassTier.STAGE_PILL,
+                        cornerRadius = 999.dp,
+                        modifier = Modifier.testTag("csat_quick_display_role_badge")
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = tr("빠른 화면 설정", "Quick Display"),
+                                fontSize = 11.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.tollInk
+                            )
+                            Text(
+                                text = tr("화면 전용", "Screen Only"),
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                color = palette.tollMuted
+                            )
+                        }
+                    }
                 }
             }
         }
 
-        // 2. 화면 설정 전용 플로팅 카드 스택 (태블릿·모바일 공통으로 즉시 전개)
+        // 2. 핵심 바로가기(예약, 영역 · 타종 선택 구성) + 빠른 화면 설정 플로팅 카드 스택
         AnimatedVisibility(
             visible = state.isMenuOpen,
             enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
@@ -155,6 +190,129 @@ fun CsatTopLeftMenuOverlay(
                 verticalArrangement = Arrangement.spacedBy(9.dp),
                 horizontalAlignment = Alignment.Start
             ) {
+                // [섹션 1] 핵심 바로가기 (예약 + 영역 · 타종 선택 구성)
+                Text(
+                    text = tr("바로가기", "Quick Shortcuts"),
+                    fontSize = 10.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = palette.tollMuted,
+                    modifier = Modifier.padding(start = 8.dp)
+                )
+
+                // 예약 화면 이동 알약 버튼
+                CsatGlassSurface(
+                    palette = palette,
+                    tier = CsatGlassTier.STAGE_PILL,
+                    cornerRadius = 999.dp,
+                    modifier = Modifier
+                        .width(drawerCardW)
+                        .clickable(onClick = onOpenReservation)
+                        .testTag("csat_menu_reservation_btn")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 11.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(
+                            modifier = Modifier.weight(1f),
+                            verticalArrangement = Arrangement.spacedBy(1.dp)
+                        ) {
+                            Text(
+                                text = tr("예약", "Schedule"),
+                                fontSize = 13.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.tollInk
+                            )
+                            Text(
+                                text = tr("타종 · 알람 자동 시작 예약 관리", "Manage scheduled bell & alarm triggers"),
+                                fontSize = 10.sp,
+                                color = palette.tollMuted,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        CsatChevronIcon(
+                            direction = ChevronDir.RIGHT,
+                            color = palette.tollInk2,
+                            sizeDp = 12.dp
+                        )
+                    }
+                }
+
+                // 영역 · 타종 선택 구성 바로가기 알약 버튼 (타종 모드에서 표시)
+                if (!state.isStopwatchMode) {
+                    val selectedCount = state.customConfig.selectedIds.size
+                    CsatGlassSurface(
+                        palette = palette,
+                        tier = CsatGlassTier.STAGE_PILL,
+                        cornerRadius = 999.dp,
+                        modifier = Modifier
+                            .width(drawerCardW)
+                            .clickable(onClick = onOpenBuilder)
+                            .testTag("csat_menu_builder_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = tr("영역 · 타종 선택 구성", "Area & Bell Selection Configuration"),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.tollInk
+                                )
+                                Text(
+                                    text = if (isKo) {
+                                        "응시 조합 · 진행 타종 단계 · 시간 간격 설정 (${selectedCount}개 선택됨)"
+                                    } else {
+                                        "Configure exam sections, steps & intervals ($selectedCount selected)"
+                                    },
+                                    fontSize = 10.sp,
+                                    color = palette.tollMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            CsatChevronIcon(
+                                direction = ChevronDir.RIGHT,
+                                color = palette.tollInk2,
+                                sizeDp = 12.dp
+                            )
+                        }
+                    }
+                }
+
+                // [섹션 2] 빠른 화면 설정 (일반 앱 설정과 구분 명시)
+                Column(
+                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
+                    verticalArrangement = Arrangement.spacedBy(1.dp)
+                ) {
+                    Text(
+                        text = tr("빠른 화면 설정", "Quick Display Settings"),
+                        fontSize = 10.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = palette.tollInk2
+                    )
+                    Text(
+                        text = tr(
+                            "현재 시계 화면 전용 · 일반 앱 설정은 설정 탭에서 관리",
+                            "Clock view only · Manage general app settings in Settings tab"
+                        ),
+                        fontSize = 9.5.sp,
+                        color = palette.tollMuted
+                    )
+                }
+
                 // 타종 테마 4종 선택 알약 (자동 / 라이트 / 다크 / 세피아)
                 CsatGlassSurface(
                     palette = palette,
@@ -285,310 +443,6 @@ private fun DrawerCheckOptionRow(
             onCheckedChange = onCheckedChange,
             palette = palette,
             sizeDp = 17.dp
-        )
-    }
-}
-
-@OptIn(ExperimentalLayoutApi::class)
-@Composable
-private fun BookmarkDrawerFloatingCard(
-    state: CsatTimerUiState,
-    palette: CsatVisualPalette,
-    cardWidth: Dp,
-    onSelectFolder: (String) -> Unit,
-    onCreateFolder: (String) -> Unit,
-    onDeleteFolder: (String) -> Unit,
-    onSaveCurrent: (String) -> Unit,
-    onApply: (CsatBookmark) -> Unit,
-    onRequestRename: (CsatBookmark) -> Unit,
-    onOverwrite: (String) -> Unit,
-    onDuplicate: (CsatBookmark) -> Unit,
-    onDelete: (CsatBookmark) -> Unit,
-    onUndoDelete: () -> Unit
-) {
-    val isKo = isKoreanLocale()
-    var saveName by remember { mutableStateOf("") }
-    var newFolderName by remember { mutableStateOf("") }
-    var showFolderInput by remember { mutableStateOf(false) }
-    var showSaveRow by remember { mutableStateOf(true) }
-
-    val filtered = remember(state.bookmarks, state.activeBookmarkFolderId) {
-        when (state.activeBookmarkFolderId) {
-            "ALL" -> state.bookmarks
-            "UNFILED" -> state.bookmarks.filter { it.folderId == null }
-            else -> state.bookmarks.filter { it.folderId == state.activeBookmarkFolderId }
-        }
-    }
-
-    CsatGlassSurface(
-        palette = palette,
-        tier = CsatGlassTier.DRAWER_CARD,
-        cornerRadius = 18.dp,
-        modifier = Modifier.width(cardWidth)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalArrangement = Arrangement.spacedBy(8.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = tr("자주 쓰는 타종 구성", "Saved Bell Presets"),
-                    fontSize = 11.5.sp,
-                    fontWeight = FontWeight.Bold,
-                    color = palette.tollInk
-                )
-                Row(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CsatGlassPillButton(
-                        palette = palette,
-                        tier = if (showFolderInput) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
-                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                        onClick = { showFolderInput = !showFolderInput }
-                    ) {
-                        Text(tr("+ 새 폴더", "+ Folder"), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = palette.controlInk)
-                    }
-                    CsatGlassPillButton(
-                        palette = palette,
-                        tier = if (showSaveRow) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
-                        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-                        onClick = { showSaveRow = !showSaveRow }
-                    ) {
-                        Text(tr("+ 구성 저장", "+ Save"), fontSize = 10.5.sp, fontWeight = FontWeight.Bold, color = palette.controlInk)
-                    }
-                }
-            }
-
-            if (showFolderInput) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CsatGlassPillTextField(
-                        value = newFolderName,
-                        onValueChange = { newFolderName = it },
-                        placeholder = tr("새 폴더 이름", "New folder name"),
-                        palette = palette,
-                        heightDp = 30.dp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CsatGlassPillButton(
-                        palette = palette,
-                        tier = CsatGlassTier.MODAL_ACTIVE,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.height(30.dp),
-                        onClick = {
-                            if (newFolderName.isNotBlank()) {
-                                onCreateFolder(newFolderName)
-                                newFolderName = ""
-                                showFolderInput = false
-                            }
-                        }
-                    ) {
-                        Text(tr("생성", "Create"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.controlActiveInk)
-                    }
-                }
-            }
-
-            if (showSaveRow) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    CsatGlassPillTextField(
-                        value = saveName,
-                        onValueChange = { saveName = it },
-                        placeholder = tr("구성 이름 (비우면 자동)", "Preset name (auto if empty)"),
-                        palette = palette,
-                        heightDp = 30.dp,
-                        modifier = Modifier.weight(1f)
-                    )
-                    CsatGlassPillButton(
-                        palette = palette,
-                        tier = CsatGlassTier.MODAL_CONTROL,
-                        contentPadding = PaddingValues(horizontal = 12.dp),
-                        modifier = Modifier.height(30.dp),
-                        onClick = {
-                            onSaveCurrent(saveName)
-                            saveName = ""
-                        }
-                    ) {
-                        Text(tr("저장", "Save"), fontSize = 11.sp, fontWeight = FontWeight.Bold, color = palette.controlInk)
-                    }
-                }
-            }
-
-            if (state.bookmarkFolders.isNotEmpty()) {
-                val unfiledCount = state.bookmarks.count { it.folderId == null }
-                FlowRow(
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    BookmarkFolderChip(if (isKo) "전체 (${state.bookmarks.size})" else "All (${state.bookmarks.size})", state.activeBookmarkFolderId == "ALL", palette) {
-                        onSelectFolder("ALL")
-                    }
-                    BookmarkFolderChip(if (isKo) "미분류 ($unfiledCount)" else "Unfiled ($unfiledCount)", state.activeBookmarkFolderId == "UNFILED", palette) {
-                        onSelectFolder("UNFILED")
-                    }
-                    state.bookmarkFolders.forEach { folder ->
-                        val cnt = state.bookmarks.count { it.folderId == folder.id }
-                        BookmarkFolderChip("${folder.name} ($cnt)", state.activeBookmarkFolderId == folder.id, palette) {
-                            onSelectFolder(folder.id)
-                        }
-                    }
-                }
-                if (state.activeBookmarkFolderId != "ALL" && state.activeBookmarkFolderId != "UNFILED") {
-                    Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
-                        Text(
-                            text = tr("선택 폴더 삭제", "Delete Selected Folder"),
-                            fontSize = 10.5.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            color = palette.dangerInk,
-                            modifier = Modifier.clickable { onDeleteFolder(state.activeBookmarkFolderId) }
-                        )
-                    }
-                }
-            }
-
-            state.deletedBookmarkUndo?.let { undo ->
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(palette.warnBg)
-                        .border(1.dp, palette.warnBorder, RoundedCornerShape(10.dp))
-                        .padding(horizontal = 9.dp, vertical = 6.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (isKo) "'${undo.bookmark.name}' 삭제됨" else "Deleted '${undo.bookmark.name}'",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = palette.warnInk,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
-                    )
-                    Text(
-                        text = tr("실행 취소", "Undo"),
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.tollInk,
-                        modifier = Modifier
-                            .clickable(onClick = onUndoDelete)
-                            .padding(start = 8.dp)
-                    )
-                }
-            }
-
-            if (filtered.isEmpty()) {
-                Text(
-                    text = tr("저장된 구성이 없습니다.", "No saved presets."),
-                    fontSize = 11.5.sp,
-                    color = palette.tollMuted,
-                    modifier = Modifier.padding(vertical = 4.dp)
-                )
-            } else {
-                filtered.forEach { bm ->
-                    Column(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .csatLiquidGlass(palette, CsatGlassTier.MODAL_NESTED, cornerRadius = 12.dp)
-                            .padding(horizontal = 10.dp, vertical = 8.dp),
-                        verticalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = bm.name,
-                                fontSize = 12.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.tollInk,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            Text(
-                                text = if (isKo) "${bm.config.selectedIds.size}단계" else "${bm.config.selectedIds.size} steps",
-                                fontSize = 10.5.sp,
-                                color = palette.tollMuted
-                            )
-                        }
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(4.dp),
-                            verticalArrangement = Arrangement.spacedBy(4.dp)
-                        ) {
-                            MiniActionPill(tr("적용", "Apply"), palette, isEmphasized = true) { onApply(bm) }
-                            MiniActionPill(tr("이름", "Rename"), palette) { onRequestRename(bm) }
-                            MiniActionPill(tr("덮어쓰기", "Overwrite"), palette) { onOverwrite(bm.id) }
-                            MiniActionPill(tr("복제", "Copy"), palette) { onDuplicate(bm) }
-                            MiniActionPill(tr("삭제", "Delete"), palette, isDanger = true) { onDelete(bm) }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun BookmarkFolderChip(
-    label: String,
-    active: Boolean,
-    palette: CsatVisualPalette,
-    onClick: () -> Unit
-) {
-    CsatGlassPillButton(
-        palette = palette,
-        tier = if (active) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
-        contentPadding = PaddingValues(horizontal = 9.dp, vertical = 4.dp),
-        onClick = onClick
-    ) {
-        Text(
-            text = label,
-            fontSize = 10.5.sp,
-            fontWeight = if (active) FontWeight.Bold else FontWeight.Medium,
-            color = if (active) palette.controlActiveInk else palette.tollInk
-        )
-    }
-}
-
-@Composable
-private fun MiniActionPill(
-    label: String,
-    palette: CsatVisualPalette,
-    isEmphasized: Boolean = false,
-    isDanger: Boolean = false,
-    onClick: () -> Unit
-) {
-    CsatGlassPillButton(
-        palette = palette,
-        tier = if (isEmphasized) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
-        contentPadding = PaddingValues(horizontal = 8.dp, vertical = 3.dp),
-        onClick = onClick
-    ) {
-        Text(
-            text = label,
-            fontSize = 10.5.sp,
-            fontWeight = FontWeight.SemiBold,
-            color = when {
-                isDanger -> palette.dangerInk
-                isEmphasized -> palette.controlActiveInk
-                else -> palette.tollInk
-            }
         )
     }
 }

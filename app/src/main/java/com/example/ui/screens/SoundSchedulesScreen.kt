@@ -756,10 +756,13 @@ fun SoundSchedulesScreen(
                     )
 
                     // Available Groups
+                    val isDarkMoveDialog = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     groups.forEach { group ->
-                        val accentColor = try {
-                            Color(android.graphics.Color.parseColor(group.colorHex))
-                        } catch (e: Exception) { MaterialTheme.colorScheme.primary }
+                        val accentColor = com.example.ui.theme.resolveAchromaticGroupColor(
+                            colorHex = group.colorHex,
+                            isDark = isDarkMoveDialog,
+                            defaultColor = MaterialTheme.colorScheme.primary
+                        )
 
                         M3DialogOptionTile(
                             title = group.name,
@@ -832,10 +835,13 @@ fun SoundSchedulesScreen(
                     )
 
                     // Available Groups
+                    val isDarkCopyDialog = MaterialTheme.colorScheme.background.luminance() < 0.5f
                     groups.forEach { group ->
-                        val accentColor = try {
-                            Color(android.graphics.Color.parseColor(group.colorHex))
-                        } catch (e: Exception) { MaterialTheme.colorScheme.primary }
+                        val accentColor = com.example.ui.theme.resolveAchromaticGroupColor(
+                            colorHex = group.colorHex,
+                            isDark = isDarkCopyDialog,
+                            defaultColor = MaterialTheme.colorScheme.primary
+                        )
 
                         M3DialogOptionTile(
                             title = group.name,

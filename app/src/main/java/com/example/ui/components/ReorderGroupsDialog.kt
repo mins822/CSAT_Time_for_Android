@@ -121,15 +121,12 @@ fun ReorderGroupsDialog(
                     ) {
                         itemsIndexed(groupList, key = { _, item -> item.id }) { index, group ->
                             val defaultPrimary = MaterialTheme.colorScheme.primary
-                            val color = try {
-                                if (group.colorHex == "DYNAMIC" || group.colorHex.isNullOrBlank()) {
-                                    defaultPrimary
-                                } else {
-                                    Color(android.graphics.Color.parseColor(group.colorHex))
-                                }
-                            } catch (e: Exception) {
-                                defaultPrimary
-                            }
+                            val isDark = MaterialTheme.colorScheme.background.red < 0.5f
+                            val color = com.example.ui.theme.resolveAchromaticGroupColor(
+                                colorHex = group.colorHex,
+                                isDark = isDark,
+                                defaultColor = defaultPrimary
+                            )
 
                             val itemPhysicsBody = remember(group.id) {
                                 physicsManager.getOrCreateBody(group.id)

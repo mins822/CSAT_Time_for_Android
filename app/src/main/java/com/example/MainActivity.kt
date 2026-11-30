@@ -22,6 +22,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.core.content.ContextCompat
+import androidx.core.content.IntentCompat
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.example.alarm.AppExecutionState
 import com.example.alarm.AppStateManager
@@ -45,6 +46,29 @@ class MainActivity : ComponentActivity() {
     private val viewModel: SoundViewModel by viewModels()
     private var targetRefreshRateHz: Float = 60f
     private lateinit var vulkanFramePacingController: VulkanFramePacingController
+
+    private val systemPermissionsLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions()
+    ) { resultMap ->
+        var extraDiagnosticInfo = ""
+        if (com.example.alarm.LiveUpdateSupport.canRequestPromotion) {
+            val nm = getSystemService(android.app.NotificationManager::class.java)
+            val canPromote = com.example.alarm.LiveUpdateSupport.canPostPromotedNotificationsSafely(nm)
+            val promotedPermissionGranted = resultMap["android.permission.POST_PROMOTED_NOTIFICATIONS"]
+
+            if (promotedPermissionGranted == false || !canPromote) {
+                extraDiagnosticInfo = " | [Android 16 POST_PROMOTED_NOTIFICATIONS 진단] Granted: $promotedPermissionGranted, canPostPromotedNotifications(): $canPromote. 원인 분석: POST_PROMOTED_NOTIFICATIONS는 normal|appops 보호 수준 권한으로 일반 런타임 팝업 승인만으로 바로 유효화되지 않을 수 있으며, 앱 알림 세부 설정('실시간 정보 / Live Update') 스위치가 꺼져있거나 AppOps 정책상 비활성화되어 있을 수 있습니다."
+            } else {
+                extraDiagnosticInfo = " | [Android 16 POST_PROMOTED_NOTIFICATIONS 진단] Granted: true, canPostPromotedNotifications(): true (정상 승격 가능 상태)"
+            }
+        }
+
+        PlaybackLogger.logEventIfEnabled(
+            this,
+            "APP_PERMISSION_RESULT",
+            "사용자 권한 요청 처리 결과 (ActivityResult, 결과: $resultMap$extraDiagnosticInfo)"
+        )
+    }
 
     private val screenStateReceiver = object : android.content.BroadcastReceiver() {
         override fun onReceive(context: Context?, intent: Intent?) {
@@ -395,7 +419,7 @@ class MainActivity : ComponentActivity() {
             PlaybackLogger.logEventIfEnabled(this, "APP_LAUNCH_FILE_OPEN", "외부 파일 열기 요청 (URI: $data)")
             onUriFound(data)
         } else if (android.content.Intent.ACTION_SEND == action) {
-            val uri = intent.getParcelableExtra<Uri>(android.content.Intent.EXTRA_STREAM)
+            val uri = IntentCompat.getParcelableExtra(intent, android.content.Intent.EXTRA_STREAM, Uri::class.java)
             if (uri != null) {
                 PlaybackLogger.logEventIfEnabled(this, "APP_LAUNCH_FILE_RECEIVE", "외부 파일 공유 요청 (URI: $uri)")
                 onUriFound(uri)
@@ -442,7 +466,7 @@ class MainActivity : ComponentActivity() {
         )
 
         if (ungrantedPermissions.isNotEmpty()) {
-            requestPermissions(ungrantedPermissions.toTypedArray(), 101)
+            systemPermissionsLauncher.launch(ungrantedPermissions.toTypedArray())
         }
     }
 
@@ -536,34 +560,6 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-    }
-
-    override fun onRequestPermissionsResult(
-        requestCode: Int,
-        permissions: Array<String>,
-        grantResults: IntArray
-    ) {
-        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
-        val resultMap = permissions.zip(grantResults.toList().map { it == PackageManager.PERMISSION_GRANTED }).toMap()
-        
-        var extraDiagnosticInfo = ""
-        if (com.example.alarm.LiveUpdateSupport.canRequestPromotion) {
-            val nm = getSystemService(android.app.NotificationManager::class.java)
-            val canPromote = com.example.alarm.LiveUpdateSupport.canPostPromotedNotificationsSafely(nm)
-            val promotedPermissionGranted = resultMap["android.permission.POST_PROMOTED_NOTIFICATIONS"]
-            
-            if (promotedPermissionGranted == false || !canPromote) {
-                extraDiagnosticInfo = " | [Android 16 POST_PROMOTED_NOTIFICATIONS 진단] Granted: $promotedPermissionGranted, canPostPromotedNotifications(): $canPromote. 원인 분석: POST_PROMOTED_NOTIFICATIONS는 normal|appops 보호 수준 권한으로 일반 런타임 팝업 승인만으로 바로 유효화되지 않을 수 있으며, 앱 알림 세부 설정('실시간 정보 / Live Update') 스위치가 꺼져있거나 AppOps 정책상 비활성화되어 있을 수 있습니다."
-            } else {
-                extraDiagnosticInfo = " | [Android 16 POST_PROMOTED_NOTIFICATIONS 진단] Granted: true, canPostPromotedNotifications(): true (정상 승격 가능 상태)"
-            }
-        }
-
-        PlaybackLogger.logEventIfEnabled(
-            this,
-            "APP_PERMISSION_RESULT",
-            "사용자 권한 요청 처리 결과 (RequestCode: $requestCode, 결과: $resultMap$extraDiagnosticInfo)"
-        )
     }
 
     private fun getFileNameFromUri(uri: Uri): String? {
