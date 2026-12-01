@@ -75,10 +75,12 @@ fun CsatExamHallPlaybackPopupCard(
     onToggleAmbientAir: (Boolean) -> Unit,
     onReseedSchedule: () -> Unit,
     onTestSound: () -> Unit,
+    maxPopupHeightOverride: Dp? = null,
     modifier: Modifier = Modifier
 ) {
     val popupWidth: Dp = (metrics.maxWidthDp - if (metrics.isWide) 36.dp else 24.dp).coerceIn(264.dp, 352.dp)
-    val maxPopupHeight: Dp = (metrics.maxHeightDp - if (metrics.isWide) 136.dp else 148.dp).coerceIn(280.dp, 548.dp)
+    val defaultMaxPopupHeight: Dp = (metrics.maxHeightDp - if (metrics.isWide) 136.dp else 240.dp).coerceIn(200.dp, 548.dp)
+    val maxPopupHeight: Dp = maxPopupHeightOverride ?: defaultMaxPopupHeight
     val scrollState = rememberScrollState()
 
     val ehSettings = state.examHallSettings

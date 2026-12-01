@@ -93,7 +93,7 @@ fun CsatTopLeftMenuOverlay(
         modifier = modifier,
         horizontalAlignment = Alignment.Start
     ) {
-        // 1. 상단 원형 버튼 행: ☰/✕ + 메뉴 오픈 시 전체화면(⤢) 버튼 + '빠른 화면 설정' 역할 배지
+        // 1. 상단 원형 버튼 행: ☰/✕ + 메뉴 오픈 시 전체화면(⤢) 버튼
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -117,55 +117,23 @@ fun CsatTopLeftMenuOverlay(
                 enter = fadeIn() + scaleIn(initialScale = 0.84f),
                 exit = fadeOut() + scaleOut(targetScale = 0.84f)
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                CsatGlassCircleButton(
+                    palette = palette,
+                    sizeDp = metrics.fullscreenBtnDp,
+                    tier = if (state.isFullscreen) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
+                    onClick = onToggleFullscreen,
+                    modifier = Modifier.testTag("csat_fullscreen_btn")
                 ) {
-                    CsatGlassCircleButton(
-                        palette = palette,
-                        sizeDp = metrics.fullscreenBtnDp,
-                        tier = if (state.isFullscreen) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
-                        onClick = onToggleFullscreen,
-                        modifier = Modifier.testTag("csat_fullscreen_btn")
-                    ) {
-                        CsatFullscreenArrowsIcon(
-                            isFullscreen = state.isFullscreen,
-                            color = if (state.isFullscreen) palette.controlActiveInk else palette.btnInk,
-                            sizeDp = if (metrics.isWide) 15.dp else 14.dp
-                        )
-                    }
-
-                    // 빠른 화면 설정 역할 명시 알약 배지 (일반 설정과 명확히 구분)
-                    CsatGlassSurface(
-                        palette = palette,
-                        tier = CsatGlassTier.STAGE_PILL,
-                        cornerRadius = 999.dp,
-                        modifier = Modifier.testTag("csat_quick_display_role_badge")
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(6.dp)
-                        ) {
-                            Text(
-                                text = tr("빠른 화면 설정", "Quick Display"),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.tollInk
-                            )
-                            Text(
-                                text = tr("화면 전용", "Screen Only"),
-                                fontSize = 10.sp,
-                                fontWeight = FontWeight.SemiBold,
-                                color = palette.tollMuted
-                            )
-                        }
-                    }
+                    CsatFullscreenArrowsIcon(
+                        isFullscreen = state.isFullscreen,
+                        color = if (state.isFullscreen) palette.controlActiveInk else palette.btnInk,
+                        sizeDp = if (metrics.isWide) 15.dp else 14.dp
+                    )
                 }
             }
         }
 
-        // 2. 핵심 바로가기(예약, 영역 · 타종 선택 구성) + 빠른 화면 설정 플로팅 카드 스택
+        // 2. 핵심 바로가기(예약, 영역 · 타종 선택 구성) + 화면 설정 플로팅 카드 스택
         AnimatedVisibility(
             visible = state.isMenuOpen,
             enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
@@ -292,27 +260,6 @@ fun CsatTopLeftMenuOverlay(
                     }
                 }
 
-                // [섹션 2] 빠른 화면 설정 (일반 앱 설정과 구분 명시)
-                Column(
-                    modifier = Modifier.padding(start = 8.dp, top = 4.dp),
-                    verticalArrangement = Arrangement.spacedBy(1.dp)
-                ) {
-                    Text(
-                        text = tr("빠른 화면 설정", "Quick Display Settings"),
-                        fontSize = 10.5.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = palette.tollInk2
-                    )
-                    Text(
-                        text = tr(
-                            "현재 시계 화면 전용 · 일반 앱 설정은 설정 탭에서 관리",
-                            "Clock view only · Manage general app settings in Settings tab"
-                        ),
-                        fontSize = 9.5.sp,
-                        color = palette.tollMuted
-                    )
-                }
-
                 // 타종 테마 4종 선택 알약 (자동 / 라이트 / 다크 / 세피아)
                 CsatGlassSurface(
                     palette = palette,
@@ -367,19 +314,11 @@ fun CsatTopLeftMenuOverlay(
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                text = tr("화면 유지 · 시계 블러 효과", "Screen Awake & Clock Blur"),
-                                fontSize = 11.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = palette.tollInk2
-                            )
-                            Text(
-                                text = tr("시침·분침·초침 길게 눌러 회전 가능", "Long-press clock hands to drag and seek time"),
-                                fontSize = 10.sp,
-                                color = palette.tollMuted
-                            )
-                        }
+                        Text(
+                            text = tr("시침·분침·초침 길게 눌러 회전 가능", "Long-press clock hands to drag and seek time"),
+                            fontSize = 10.sp,
+                            color = palette.tollMuted
+                        )
                         DrawerCheckOptionRow(
                             title = tr("화면 켜짐 유지", "Keep Screen On"),
                             subtitle = tr("타종 및 대기 중 기기 화면 자동 꺼짐 방지", "Prevent screen sleep while bell timer is active or waiting"),
@@ -934,6 +873,7 @@ fun CsatBottomLeftPlaybackButton(
     onToggleAmbientAir: (Boolean) -> Unit,
     onReseedSchedule: () -> Unit,
     onTestSound: () -> Unit,
+    maxPopupHeightDp: Dp? = null,
     modifier: Modifier = Modifier
 ) {
     val isRunningMain = state.phase == CsatTimerPhase.RISE || state.phase == CsatTimerPhase.HOLD
@@ -973,7 +913,8 @@ fun CsatBottomLeftPlaybackButton(
                 onStandaloneSpeedChange = onStandaloneSpeedChange,
                 onToggleAmbientAir = onToggleAmbientAir,
                 onReseedSchedule = onReseedSchedule,
-                onTestSound = onTestSound
+                onTestSound = onTestSound,
+                maxPopupHeightOverride = maxPopupHeightDp
             )
         }
 

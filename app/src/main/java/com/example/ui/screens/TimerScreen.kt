@@ -117,6 +117,7 @@ fun TimerScreen(
                 phase = CsatTimerPhase.IDLE,
                 isPaused = false,
                 isFinished = false,
+                isTimetableOpen = false,
                 clothLiftH = 0f,
                 kTicks = 0f,
                 kHands = 0f,
@@ -486,11 +487,24 @@ fun TimerScreen(
                 animationSpec = tween(260),
                 label = "playbackBtnLift"
             )
+            // 모바일에서 재생 설정창이 상단 검색 바(높이 68.dp + 상단 여백 12.dp + 안전 간격 14.dp = 94.dp)를 침범하지 않도록 최대 높이 제한
+            val topPopupClearance = if (state.isFullscreen) {
+                metrics.topEdgePadDp + metrics.topCircleBtnDp + 12.dp
+            } else if (metrics.isWide) {
+                92.dp
+            } else {
+                96.dp
+            }
+            val safePlaybackPopupMaxHeight = (
+                metrics.maxHeightDp - topPopupClearance - playbackBottomPad - metrics.playbackBtnDp - 14.dp
+            ).coerceIn(180.dp, if (metrics.isWide) 548.dp else 440.dp)
+
             if (showBottomLeftBtn) {
                 CsatBottomLeftPlaybackButton(
                     state = state,
                     palette = palette,
                     metrics = metrics,
+                    maxPopupHeightDp = safePlaybackPopupMaxHeight,
                     onToggleOpen = timerVm::togglePlaybackSettings,
                     onClose = timerVm::closePlaybackSettings,
                     onToggleExamHallEnabled = timerVm::setExamHallEnabled,
@@ -546,17 +560,30 @@ fun TimerScreen(
                 }
             )
 
-            // 5. Top-Right Timetable Toggle Button
-            CsatTopRightTimetableToggle(
-                isOpen = state.isTimetableOpen,
-                palette = palette,
-                metrics = metrics,
-                onToggle = timerVm::toggleTimetablePanel,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(top = topControlPadDp, end = metrics.sideEdgePadDp)
-            )
+            // 5. Timetable Toggle Button (태블릿·폴더블: 우측 상단, 스마트폰: 재생 설정 버튼과 동일한 높이의 우측 하단으로 평행이동)
+            if (metrics.useRightTimetablePanel) {
+                CsatTopRightTimetableToggle(
+                    isOpen = state.isTimetableOpen,
+                    palette = palette,
+                    metrics = metrics,
+                    onToggle = timerVm::toggleTimetablePanel,
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .statusBarsPadding()
+                        .padding(top = topControlPadDp, end = metrics.sideEdgePadDp)
+                )
+            } else if (showBottomLeftBtn) {
+                CsatTopRightTimetableToggle(
+                    isOpen = state.isTimetableOpen,
+                    palette = palette,
+                    metrics = metrics,
+                    onToggle = timerVm::toggleTimetablePanel,
+                    modifier = Modifier
+                        .align(Alignment.BottomEnd)
+                        .navigationBarsPadding()
+                        .padding(end = metrics.sideEdgePadDp, bottom = playbackBottomPad)
+                )
+            }
             }
 
             // Dismiss backdrop for Top-Left Options Menu (sits above blurred stage, below menu overlay)

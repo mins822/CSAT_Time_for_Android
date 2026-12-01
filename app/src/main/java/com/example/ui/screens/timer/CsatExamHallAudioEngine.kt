@@ -41,10 +41,18 @@ private data class SpriteClipDef(
     val lengthSec: Float
 )
 
+private class BufferClipDef(
+    val buffer: FloatArray,
+    val startSec: Float,
+    val lengthSec: Float
+)
+
 /**
  * 수능 시험장 3D 입체음향(Binaural ITD/ILD + 거리 감쇠 + 후방 차폐 Lowpass + 교실 잔향) 합성 오디오 엔진.
- * assets/exam_hall/paper_sprite.mp3 및 pencil_sprite.mp3를 메모리에 PCM FloatArray로 디코딩한 뒤,
- * 44.1kHz 스테레오 실시간 믹서에서 최대 28석 각 좌석의 위치별 입체음향과 실내 공조 소음을 합성합니다.
+ * assets/exam_hall/ 내 기본 스프라이트(paper_sprite.mp3, pencil_sprite.mp3)와
+ * 신규 6종 m4a 음원(paper.m4a, pencil_writing.m4a, pencil_underline.m4a, eraser.m4a, eraser_1.m4a, eraser_2.m4a)을
+ * 메모리에 PCM FloatArray로 디코딩한 뒤, 44.1kHz 스테레오 실시간 믹서에서 최대 28석 각 좌석의 위치별 입체음향과
+ * 실내 공조 소음을 합성합니다. 지우개 소리(erase / crumb)는 업로드된 3종의 eraser m4a 파일로 완전히 대체됩니다.
  */
 class CsatExamHallAudioEngine(
     private val context: Context,
@@ -124,17 +132,7 @@ class CsatExamHallAudioEngine(
             SpriteClipDef('k', 18.69f, 0.23f),
             SpriteClipDef('k', 19.02f, 0.22f),
             SpriteClipDef('k', 19.34f, 0.19f),
-            SpriteClipDef('k', 19.63f, 0.038f),
-            SpriteClipDef('E', 19.768f, 0.65f),
-            SpriteClipDef('E', 20.518f, 1.51f),
-            SpriteClipDef('E', 22.128f, 0.41f),
-            SpriteClipDef('E', 22.638f, 1.59f),
-            SpriteClipDef('E', 24.328f, 1.69f),
-            SpriteClipDef('E', 26.118f, 0.69f),
-            SpriteClipDef('C', 26.908f, 1.12f),
-            SpriteClipDef('C', 28.128f, 0.36f),
-            SpriteClipDef('C', 28.588f, 1.03f),
-            SpriteClipDef('C', 29.718f, 1.00f)
+            SpriteClipDef('k', 19.63f, 0.038f)
         )
     }
 
@@ -149,6 +147,13 @@ class CsatExamHallAudioEngine(
     private var paperPcm: FloatArray? = null
     private var pencilPcm: FloatArray? = null
     private var noisePcm: FloatArray? = null
+
+    // 업로드된 6종 m4a 음원에서 추출된 클립 풀
+    private var customPaperClips: List<BufferClipDef> = emptyList()
+    private var customWritingClips: List<BufferClipDef> = emptyList()
+    private var customUnderlineClips: List<BufferClipDef> = emptyList()
+    private var customEraserStrokeClips: List<BufferClipDef> = emptyList()
+    private var customEraserSweepClips: List<BufferClipDef> = emptyList()
 
     @Volatile
     private var masterGain: Float = computeMasterGain(70)
@@ -218,6 +223,109 @@ class CsatExamHallAudioEngine(
         wakeMixer()
     }
 
+    private fun normalizeBufferInPlace(pcm: FloatArray, targetPeak: Float = 0.65f): FloatArray {
+        if (pcm.isEmpty()) return pcm
+        var peak = 0f
+        for (v in pcm) {
+            val a = abs(v)
+            if (a > peak) peak = a
+        }
+        if (peak > 1e-5f) {
+            val scale = (targetPeak / peak).coerceIn(0.5f, 65f)
+            for (i in pcm.indices) {
+                pcm[i] = (pcm[i] * scale).coerceIn(-0.98f, 0.98f)
+            }
+        }
+        return pcm
+    }
+
+    /**
+     * 정규화된 PCM 배열에서 에너지가 활성화된 유효 소리 구간들을 자동 감지하여 클립 리스트로 반환합니다.
+     */
+    private fun extractActiveClips(
+        pcm: FloatArray,
+        minClipSec: Float,
+        maxClipSec: Float,
+        fallbackStepSec: Float
+    ): List<BufferClipDef> {
+        if (pcm.size < SAMPLE_RATE / 10) return emptyList()
+        val winFrames = (SAMPLE_RATE * 0.05f).toInt().coerceAtLeast(256)
+        val numWins = pcm.size / winFrames
+        if (numWins <= 0) return emptyList()
+
+        val energies = FloatArray(numWins)
+        for (w in 0 until numWins) {
+            val base = w * winFrames
+            var sumSq = 0.0
+            for (i in 0 until winFrames) {
+                val s = pcm[base + i]
+                sumSq += s * s
+            }
+            energies[w] = sqrt(sumSq / winFrames).toFloat()
+        }
+
+        val sorted = energies.copyOf().apply { sort() }
+        val noiseFloor = sorted[(numWins * 0.25f).toInt().coerceIn(0, numWins - 1)]
+        val maxE = sorted[numWins - 1]
+        val thresh = max(noiseFloor * 1.75f, maxE * 0.14f)
+
+        val rawRanges = mutableListOf<Pair<Float, Float>>()
+        var inSeg = false
+        var startWin = 0
+        for (w in 0 until numWins) {
+            if (energies[w] >= thresh && !inSeg) {
+                inSeg = true
+                startWin = w
+            } else if (energies[w] < thresh && inSeg) {
+                inSeg = false
+                val sSec = (startWin * winFrames).toFloat() / SAMPLE_RATE
+                val dSec = ((w - startWin) * winFrames).toFloat() / SAMPLE_RATE
+                if (dSec >= 0.10f) {
+                    rawRanges.add(sSec to dSec)
+                }
+            }
+        }
+        if (inSeg) {
+            val sSec = (startWin * winFrames).toFloat() / SAMPLE_RATE
+            val dSec = ((numWins - startWin) * winFrames).toFloat() / SAMPLE_RATE
+            if (dSec >= 0.10f) {
+                rawRanges.add(sSec to dSec)
+            }
+        }
+
+        val merged = mutableListOf<Pair<Float, Float>>()
+        for ((s, d) in rawRanges) {
+            if (merged.isNotEmpty()) {
+                val (prevS, prevD) = merged.last()
+                if (s - (prevS + prevD) < 0.16f) {
+                    merged[merged.lastIndex] = prevS to ((s + d) - prevS)
+                    continue
+                }
+            }
+            merged.add(s to d)
+        }
+
+        val totalSec = pcm.size.toFloat() / SAMPLE_RATE
+        val result = mutableListOf<BufferClipDef>()
+        for ((s, d) in merged) {
+            val paddedStart = (s - 0.02f).coerceAtLeast(0f)
+            val paddedDur = (d + 0.05f).coerceIn(minClipSec, min(maxClipSec, totalSec - paddedStart))
+            if (paddedDur >= minClipSec * 0.8f) {
+                result.add(BufferClipDef(pcm, paddedStart, paddedDur))
+            }
+        }
+
+        if (result.isEmpty() && totalSec >= minClipSec) {
+            var cur = 0f
+            while (cur + minClipSec <= totalSec) {
+                val len = min(fallbackStepSec, totalSec - cur).coerceAtMost(maxClipSec)
+                result.add(BufferClipDef(pcm, cur, len))
+                cur += fallbackStepSec
+            }
+        }
+        return result
+    }
+
     suspend fun ensureInitialized(): Boolean {
         if (isReleased) return false
         if (isInitialized) return true
@@ -225,23 +333,107 @@ class CsatExamHallAudioEngine(
             if (isReleased) return@withLock false
             if (isInitialized) return@withLock true
 
-            val decoded = runCatching {
+            val ok = runCatching {
                 val paper = decodeAssetToMonoFloat("exam_hall/paper_sprite.mp3", SAMPLE_RATE)
                 val pencil = decodeAssetToMonoFloat("exam_hall/pencil_sprite.mp3", SAMPLE_RATE)
+
+                // 업로드된 6종 m4a 디코딩 및 피크 정규화
+                val m4aPaper = normalizeBufferInPlace(
+                    decodeAssetToMonoFloat("exam_hall/paper.m4a", SAMPLE_RATE),
+                    targetPeak = 0.65f
+                )
+                val m4aWriting = normalizeBufferInPlace(
+                    decodeAssetToMonoFloat("exam_hall/pencil_writing.m4a", SAMPLE_RATE),
+                    targetPeak = 0.62f
+                )
+                val m4aUnderline = normalizeBufferInPlace(
+                    decodeAssetToMonoFloat("exam_hall/pencil_underline.m4a", SAMPLE_RATE),
+                    targetPeak = 0.62f
+                )
+                val m4aEraserMain = normalizeBufferInPlace(
+                    decodeAssetToMonoFloat("exam_hall/eraser.m4a", SAMPLE_RATE),
+                    targetPeak = 0.65f
+                )
+                val m4aEraser1 = normalizeBufferInPlace(
+                    decodeAssetToMonoFloat("exam_hall/eraser_1.m4a", SAMPLE_RATE),
+                    targetPeak = 0.65f
+                )
+                val m4aEraser2 = normalizeBufferInPlace(
+                    decodeAssetToMonoFloat("exam_hall/eraser_2.m4a", SAMPLE_RATE),
+                    targetPeak = 0.65f
+                )
+
+                customPaperClips = extractActiveClips(
+                    pcm = m4aPaper,
+                    minClipSec = 0.45f,
+                    maxClipSec = 1.45f,
+                    fallbackStepSec = 0.90f
+                )
+                customWritingClips = extractActiveClips(
+                    pcm = m4aWriting,
+                    minClipSec = 0.16f,
+                    maxClipSec = 0.85f,
+                    fallbackStepSec = 0.38f
+                )
+                customUnderlineClips = extractActiveClips(
+                    pcm = m4aUnderline,
+                    minClipSec = 0.24f,
+                    maxClipSec = 0.78f,
+                    fallbackStepSec = 0.50f
+                )
+
+                // 지우개 소리는 기존 스프라이트를 완전히 대체하여 업로드된 3개 파일(eraser, eraser_1, eraser_2)만 사용
+                val eraserStrokes = mutableListOf<BufferClipDef>()
+                eraserStrokes.addAll(
+                    extractActiveClips(
+                        pcm = m4aEraserMain,
+                        minClipSec = 0.35f,
+                        maxClipSec = 1.65f,
+                        fallbackStepSec = 0.95f
+                    )
+                )
+                eraserStrokes.addAll(
+                    extractActiveClips(
+                        pcm = m4aEraser1,
+                        minClipSec = 0.28f,
+                        maxClipSec = 1.35f,
+                        fallbackStepSec = 0.75f
+                    )
+                )
+                val eraser2Clips = extractActiveClips(
+                    pcm = m4aEraser2,
+                    minClipSec = 0.25f,
+                    maxClipSec = 1.15f,
+                    fallbackStepSec = 0.65f
+                )
+                eraserStrokes.addAll(eraser2Clips)
+                customEraserStrokeClips = eraserStrokes
+
+                // 지우개 결 정리 / 짧게 지우기(crumb)에는 짧은 eraser_2 및 eraser_1 클립을 우선 배치
+                val sweepClips = mutableListOf<BufferClipDef>()
+                sweepClips.addAll(eraser2Clips)
+                sweepClips.addAll(
+                    eraserStrokes.filter { it.lengthSec <= 0.85f }
+                )
+                customEraserSweepClips = if (sweepClips.isNotEmpty()) sweepClips else eraserStrokes
+
                 val rng = Random(202701)
                 val noise = FloatArray(SAMPLE_RATE * 3) { rng.nextFloat() * 2f - 1f }
-                Triple(paper, pencil, noise)
+
+                if (paper.isEmpty() || pencil.isEmpty()) {
+                    false
+                } else {
+                    paperPcm = paper
+                    pencilPcm = pencil
+                    noisePcm = noise
+                    true
+                }
             }.onFailure { e ->
-                Log.w(TAG, "Failed to decode exam hall sprites: ${e.message}")
-            }.getOrNull() ?: return@withLock false
+                Log.w(TAG, "Failed to decode exam hall audio assets: ${e.message}")
+            }.getOrDefault(false)
 
-            if (decoded.first.isEmpty() || decoded.second.isEmpty()) {
-                return@withLock false
-            }
+            if (!ok) return@withLock false
 
-            paperPcm = decoded.first
-            pencilPcm = decoded.second
-            noisePcm = decoded.third
             isInitialized = true
             startMixerThreadIfNeeded()
             true
@@ -253,7 +445,7 @@ class CsatExamHallAudioEngine(
     }
 
     /**
-     * "소리 테스트" 버튼: 시험지 넘김 -> 여러 장 훑기 -> 샤프 필기 -> 답안 마킹 -> 샤프 노크 -> 지우개 -> 지우개 가루 정리 순서 시연
+     * "소리 테스트" 버튼: 시험지 넘김(paper.m4a) -> 여러 장 훑기 -> 샤프 필기(pencil_writing.m4a) -> 밑줄 긋기(pencil_underline.m4a) -> 답안 마킹 -> 샤프 노크 -> 지우개(eraser/eraser_1/eraser_2.m4a) 순서 시연
      */
     fun playSoundTest() {
         scope.launch {
@@ -262,12 +454,13 @@ class CsatExamHallAudioEngine(
             val sampleSeat = if (myIdx == 3) 2 else 3
             val seq = listOf(
                 Triple("turn", 0.05, 1),
-                Triple("flip", 1.25, 4),
-                Triple("scratch", 2.65, 1),
-                Triple("mark", 3.45, 1),
-                Triple("click", 4.05, 1),
-                Triple("erase", 4.65, 1),
-                Triple("crumb", 6.45, 1)
+                Triple("flip", 1.15, 3),
+                Triple("scratch", 2.35, 1),
+                Triple("line", 3.15, 1),
+                Triple("mark", 3.95, 1),
+                Triple("click", 4.55, 1),
+                Triple("erase", 5.10, 1),
+                Triple("crumb", 6.50, 1)
             )
             for ((kind, delaySec, count) in seq) {
                 playEvent(
@@ -327,19 +520,20 @@ class CsatExamHallAudioEngine(
                 val pg = CsatExamHallSimulation.OPTIMAL_PENCIL_GAIN
                 val erG = CsatExamHallSimulation.OPTIMAL_ERASER_GAIN
 
-                fun pickPencil(c: Char): SpriteClipDef {
+                fun pickPencil(c: Char): BufferClipDef {
                     val matches = PENCIL_CLIPS.filter { it.category == c }
-                    return matches[rng.nextInt(matches.size)]
+                    val chosen = matches[rng.nextInt(matches.size)]
+                    return BufferClipDef(pencil, chosen.startSec, chosen.lengthSec)
                 }
 
                 var tOff = delaySec
-                fun spawnStroke(clip: SpriteClipDef, gain: Float, hpFreq: Float = 350f): Double {
+                fun spawnStroke(clip: BufferClipDef, gain: Float, hpFreq: Float = 350f): Double {
                     val rate = rnd(0.92, 1.10).toFloat()
                     enqueueVoice(
                         ScheduledVoice(
                             generation = gen,
                             triggerUptimeMs = nowUptimeMs + (tOff * 1000.0).toLong(),
-                            buffer = pencil,
+                            buffer = clip.buffer,
                             startFrame = (clip.startSec * SAMPLE_RATE).toInt(),
                             frameCount = (clip.lengthSec * SAMPLE_RATE).toInt(),
                             playbackRate = rate,
@@ -357,26 +551,48 @@ class CsatExamHallAudioEngine(
                     "scratch" -> {
                         val ns = 1 + rng.nextInt(3)
                         repeat(ns) {
-                            tOff += spawnStroke(pickPencil('w'), 0.5f * event.velocity * pg) + rnd(0.02, 0.12)
+                            val useCustom = customWritingClips.isNotEmpty() && rng.nextDouble() < 0.65
+                            val clip = if (useCustom) {
+                                customWritingClips[rng.nextInt(customWritingClips.size)]
+                            } else {
+                                pickPencil('w')
+                            }
+                            tOff += spawnStroke(clip, 0.55f * event.velocity * pg) + rnd(0.02, 0.12)
                         }
                     }
                     "erase" -> {
-                        repeat(event.count.coerceAtLeast(1)) {
-                            tOff += spawnStroke(pickPencil('E'), 0.6f * event.velocity * erG, 120f) + rnd(0.05, 0.25)
+                        // 기존 지우개 소리는 업로드된 eraser / eraser_1 / eraser_2 m4a 클립으로 완전히 대체
+                        val pool = customEraserStrokeClips
+                        if (pool.isNotEmpty()) {
+                            repeat(event.count.coerceAtLeast(1)) {
+                                val clip = pool[rng.nextInt(pool.size)]
+                                tOff += spawnStroke(clip, 0.72f * event.velocity * erG, 110f) + rnd(0.05, 0.22)
+                            }
                         }
                     }
                     "crumb" -> {
-                        val cnt = 1 + if (rng.nextDouble() < 0.35) 1 else 0
-                        repeat(cnt) {
-                            tOff += spawnStroke(pickPencil('C'), 0.6f * event.velocity * erG, 120f) + rnd(0.10, 0.40)
+                        // 지우개 마무리/가루 정리 역시 업로드된 지우개 m4a 클립으로 대체
+                        val pool = customEraserSweepClips.ifEmpty { customEraserStrokeClips }
+                        if (pool.isNotEmpty()) {
+                            val cnt = 1 + if (rng.nextDouble() < 0.35) 1 else 0
+                            repeat(cnt) {
+                                val clip = pool[rng.nextInt(pool.size)]
+                                tOff += spawnStroke(clip, 0.62f * event.velocity * erG, 120f) + rnd(0.08, 0.32)
+                            }
                         }
                     }
                     "click" -> {
                         spawnStroke(pickPencil('k'), 0.5f * event.velocity * pg)
                     }
-                    else -> { // "line"
+                    else -> { // "line" (밑줄 긋기 -> pencil_underline.m4a 우선 활용)
                         repeat(event.count.coerceAtLeast(1)) {
-                            tOff += spawnStroke(pickPencil('u'), 0.5f * event.velocity * pg) + rnd(0.25, 0.90)
+                            val useCustom = customUnderlineClips.isNotEmpty() && rng.nextDouble() < 0.72
+                            val clip = if (useCustom) {
+                                customUnderlineClips[rng.nextInt(customUnderlineClips.size)]
+                            } else {
+                                pickPencil('u')
+                            }
+                            tOff += spawnStroke(clip, 0.55f * event.velocity * pg) + rnd(0.22, 0.85)
                         }
                     }
                 }
@@ -389,13 +605,13 @@ class CsatExamHallAudioEngine(
                     ((seatIdx / 4) - mySeatRow).toDouble()
                 )
 
-                fun spawnPaper(clip: SpriteClipDef, tOff: Double, gain: Float, rateBase: Double): Double {
+                fun spawnPaper(clip: BufferClipDef, tOff: Double, gain: Float, rateBase: Double): Double {
                     val rr = (rateBase * exp(0.09 * (rng.nextDouble() * 2.0 - 1.0))).toFloat()
                     enqueueVoice(
                         ScheduledVoice(
                             generation = gen,
                             triggerUptimeMs = nowUptimeMs + (tOff * 1000.0).toLong(),
-                            buffer = paper,
+                            buffer = clip.buffer,
                             startFrame = (clip.startSec * SAMPLE_RATE).toInt(),
                             frameCount = (clip.lengthSec * SAMPLE_RATE).toInt(),
                             playbackRate = rr,
@@ -410,9 +626,15 @@ class CsatExamHallAudioEngine(
                 }
 
                 if (event.kind == "turn") {
-                    val cat = if (dist <= 1.5 && rng.nextDouble() < 0.30) 'N' else 'T'
-                    val pool = PAPER_CLIPS.filter { it.category == cat }
-                    val chosen = pool[rng.nextInt(pool.size)]
+                    val useCustomPaper = customPaperClips.isNotEmpty() && rng.nextDouble() < 0.55
+                    val chosen = if (useCustomPaper) {
+                        customPaperClips[rng.nextInt(customPaperClips.size)]
+                    } else {
+                        val cat = if (dist <= 1.5 && rng.nextDouble() < 0.30) 'N' else 'T'
+                        val pool = PAPER_CLIPS.filter { it.category == cat }
+                        val sp = pool[rng.nextInt(pool.size)]
+                        BufferClipDef(paper, sp.startSec, sp.lengthSec)
+                    }
                     spawnPaper(chosen, delaySec, baseGain, 1.0)
                 } else {
                     var tOff = delaySec
@@ -420,9 +642,15 @@ class CsatExamHallAudioEngine(
                     val fPool = PAPER_CLIPS.filter { it.category == 'F' }
                     val tPool = PAPER_CLIPS.filter { it.category == 'T' }
                     while (tOff - delaySec < totalSpan) {
-                        val useLong = rng.nextDouble() < 0.15 && (totalSpan - (tOff - delaySec)) > 1.0
-                        val pool = if (useLong) fPool else tPool
-                        val chosen = pool[rng.nextInt(pool.size)]
+                        val useCustomPaper = customPaperClips.isNotEmpty() && rng.nextDouble() < 0.45
+                        val chosen = if (useCustomPaper) {
+                            customPaperClips[rng.nextInt(customPaperClips.size)]
+                        } else {
+                            val useLong = rng.nextDouble() < 0.15 && (totalSpan - (tOff - delaySec)) > 1.0
+                            val pool = if (useLong) fPool else tPool
+                            val sp = pool[rng.nextInt(pool.size)]
+                            BufferClipDef(paper, sp.startSec, sp.lengthSec)
+                        }
                         val dur = spawnPaper(chosen, tOff, baseGain * 0.8f, rnd(1.0, 1.2))
                         tOff += max(0.20, dur * 0.80)
                     }

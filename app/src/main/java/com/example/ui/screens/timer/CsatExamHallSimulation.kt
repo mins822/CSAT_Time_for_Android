@@ -438,11 +438,11 @@ object CsatExamHallSimulation {
             )
         }
 
-        if (subj.wr > 0.0 && r() < (1.0 / 56.0)) {
-            val x = subj.durationMin * 0.12 + r() * (subj.durationMin - 2.2 - subj.durationMin * 0.12)
+        if ((subj.er > 0.0 || subj.wr > 0.0) && r() < (subj.er * 0.65).coerceIn(0.04, 0.35)) {
+            val x = subj.durationMin * 0.10 + r() * (subj.durationMin - 2.2 - subj.durationMin * 0.10)
             add(x, "erase", 1 + floor(r() * 2.0).toInt(), 0.8 + 0.4 * r())
-            if (r() < 0.7) {
-                add(x + (2.5 + r() * 1.5) / 60.0, "crumb", 1, 0.8 + 0.4 * r())
+            if (r() < 0.65) {
+                add(x + (2.2 + r() * 1.6) / 60.0, "crumb", 1, 0.8 + 0.4 * r())
             }
         }
 
@@ -540,6 +540,16 @@ object CsatExamHallSimulation {
                     while (x < e - 0.05) {
                         add(x, "scratch", 0, 0.6 + 0.8 * r())
                         x += expo(r, rate)
+                    }
+                }
+                if (!sg.isFixedListening && subj.er > 0.0 && d >= 0.45) {
+                    val eraseProb = (subj.er * (if (sg.isKiller) 0.22 else 0.09)).coerceIn(0.0, 0.18)
+                    if (r() < eraseProb) {
+                        val eraseTime = (t + d * (0.35 + 0.45 * r())).coerceAtMost(e - 0.04)
+                        add(eraseTime, "erase", 1 + if (sg.isKiller && r() < 0.45) 1 else 0, 0.8 + 0.35 * r())
+                        if (r() < 0.55) {
+                            add((eraseTime + (2.0 + r() * 1.5) / 60.0).coerceAtMost(e - 0.01), "crumb", 1, 0.75 + 0.35 * r())
+                        }
                     }
                 }
                 run {

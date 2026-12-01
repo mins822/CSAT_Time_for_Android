@@ -462,6 +462,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 currentStepIndex = 0,
                 glowBoost = 0f,
                 isFullscreen = false,
+                isTimetableOpen = false,
                 isRunAuxVisible = false,
                 stopwatchStartEpochMs = null,
                 stopwatchEndEpochMs = null,
