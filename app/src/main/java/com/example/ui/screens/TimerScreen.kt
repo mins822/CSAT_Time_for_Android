@@ -9,8 +9,9 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
-import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -30,6 +31,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -72,6 +74,7 @@ import com.example.ui.utils.rememberViscoelasticFloatAsState
 import com.example.ui.viewmodel.SoundViewModel
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
+import kotlinx.coroutines.launch
 
 @Composable
 fun TimerScreen(
@@ -376,6 +379,65 @@ fun TimerScreen(
             }
         }
 
+        val coroutineScope = rememberCoroutineScope()
+        val timetableOpenAnim = remember { Animatable(if (state.isTimetableOpen) 1f else 0f) }
+        var timetableDragProgressOverride by remember { mutableStateOf<Float?>(null) }
+        var timetableSettleTarget by remember { mutableStateOf<Boolean?>(null) }
+
+        LaunchedEffect(state.isTimetableOpen, state.isStopwatchMode) {
+            if (timetableDragProgressOverride != null) return@LaunchedEffect
+            if (timetableSettleTarget == state.isTimetableOpen) return@LaunchedEffect
+            timetableSettleTarget = null
+            timetableOpenAnim.animateTo(
+                targetValue = if (state.isTimetableOpen) 1f else 0f,
+                animationSpec = tween(380)
+            )
+        }
+
+        val timetableOpenProgress = (timetableDragProgressOverride ?: timetableOpenAnim.value).coerceIn(0f, 1f)
+        val canDragTimetable = !state.isStopwatchMode &&
+            !state.isMenuOpen &&
+            !state.isPlaybackSettingsOpen &&
+            !state.isBuilderOpen &&
+            !state.isInfoModalOpen
+
+        val handleTimetableDragStart: () -> Unit = {
+            val currentVal = (timetableDragProgressOverride ?: timetableOpenAnim.value).coerceIn(0f, 1f)
+            timetableSettleTarget = null
+            timetableDragProgressOverride = currentVal
+            coroutineScope.launch {
+                timetableOpenAnim.stop()
+                timetableOpenAnim.snapTo(currentVal)
+            }
+        }
+        val handleTimetableDragProgress: (Float) -> Unit = { nextProgress ->
+            timetableDragProgressOverride = nextProgress.coerceIn(0f, 1f)
+        }
+        val handleTimetableDragEnd: (Boolean) -> Unit = { shouldOpen ->
+            val releaseProgress = (timetableDragProgressOverride ?: timetableOpenAnim.value).coerceIn(0f, 1f)
+            val target = if (shouldOpen) 1f else 0f
+            timetableSettleTarget = shouldOpen
+            if (shouldOpen) {
+                timerVm.openTimetablePanel()
+            } else {
+                timerVm.closeTimetablePanel()
+            }
+            coroutineScope.launch {
+                timetableOpenAnim.snapTo(releaseProgress)
+                timetableDragProgressOverride = null
+                try {
+                    timetableOpenAnim.animateTo(
+                        targetValue = target,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f)
+                    )
+                } finally {
+                    if (timetableSettleTarget == shouldOpen) {
+                        timetableSettleTarget = null
+                    }
+                }
+            }
+        }
+
         Box(
             modifier = Modifier
                 .fillMaxSize()
@@ -418,27 +480,22 @@ fun TimerScreen(
                     onHandDragStart = timerVm::onHandDragStart,
                     onHandDragDeltaSec = timerVm::onHandDragDeltaSeconds,
                     onHandDragEnd = timerVm::onHandDragEnd,
-                    onStageTapWhileRunning = timerVm::onStageTapped
+                    onStageTapWhileRunning = timerVm::onStageTapped,
+                    timetableOpenProgress = timetableOpenProgress,
+                    canDragTimetable = canDragTimetable,
+                    onTimetableDragStart = handleTimetableDragStart,
+                    onTimetableDragProgress = handleTimetableDragProgress,
+                    onTimetableDragEnd = handleTimetableDragEnd
                 )
 
-            // 2. Bottom Dock (smoothly shifts left on tablet/foldable or lifts above mobile sheet)
-            val dockBottomPadding by animateDpAsState(
-                targetValue = when {
-                    state.isTimetableOpen && !metrics.useRightTimetablePanel -> effectiveBottomInset + mobileSheetHeight + 22.dp
-                    metrics.isWide -> effectiveBottomInset + 24.dp
-                    else -> effectiveBottomInset + 20.dp
-                },
-                animationSpec = tween(380),
-                label = "dockBottomShift"
-            )
-            val isRightTimetableOpen = state.isTimetableOpen && metrics.useRightTimetablePanel
-            val timetablePanelFactor by animateFloatAsState(
-                targetValue = if (isRightTimetableOpen) 1f else 0f,
-                animationSpec = tween(380),
-                label = "dockTimetableFactor"
-            )
-            val dockStartPadding = lerp(0.dp, effectiveSidebarInset, timetablePanelFactor)
-            val dockEndPadding = (metrics.timetableWideWidthDp + metrics.sideEdgePadDp * 2) * timetablePanelFactor
+            // 2. Bottom Dock (smoothly shifts left on tablet/foldable or lifts above mobile sheet in 1:1 sync with timetableOpenProgress)
+            val rightPanelFactor = if (metrics.useRightTimetablePanel) timetableOpenProgress else 0f
+            val mobileSheetFactor = if (!metrics.useRightTimetablePanel) timetableOpenProgress else 0f
+            val closedDockBottom = effectiveBottomInset + if (metrics.isWide) 24.dp else 20.dp
+            val openMobileDockBottom = effectiveBottomInset + mobileSheetHeight + 22.dp
+            val dockBottomPadding = lerp(closedDockBottom, openMobileDockBottom, mobileSheetFactor)
+            val dockStartPadding = lerp(0.dp, effectiveSidebarInset, rightPanelFactor)
+            val dockEndPadding = (metrics.timetableWideWidthDp + metrics.sideEdgePadDp * 2) * rightPanelFactor
 
             Box(
                 modifier = Modifier
@@ -468,7 +525,12 @@ fun TimerScreen(
 
             // 3. Bottom-Left Playback Settings Floating Button & Popup
             // 스마트폰에서 실행 중일 때(PAUSE/CANCEL 표시) 또는 좁은 커버 화면에서는 하단 독과 겹치지 않도록 상향 이동
-            val showBottomLeftBtn = !(state.isTimetableOpen && !metrics.useRightTimetablePanel)
+            val mobileBottomBtnsAlpha = if (metrics.useRightTimetablePanel) {
+                1f
+            } else {
+                (1f - timetableOpenProgress * 2.2f).coerceIn(0f, 1f)
+            }
+            val showBottomLeftBtn = mobileBottomBtnsAlpha > 0.02f
             val playbackBottomPad by animateDpAsState(
                 targetValue = when {
                     sidebarInsetDp > 0.dp ->
@@ -522,6 +584,7 @@ fun TimerScreen(
                         .align(Alignment.BottomStart)
                         .navigationBarsPadding()
                         .padding(start = leftColumnBottomBtnStart, bottom = playbackBottomPad)
+                        .graphicsLayer { alpha = mobileBottomBtnsAlpha }
                 )
             }
 
@@ -557,7 +620,11 @@ fun TimerScreen(
                     } else {
                         exportSplitsLauncher.launch(timerVm.buildSplitTimesExportFileName())
                     }
-                }
+                },
+                openProgress = timetableOpenProgress,
+                onDragStart = handleTimetableDragStart,
+                onDragProgress = handleTimetableDragProgress,
+                onDragEnd = handleTimetableDragEnd
             )
 
             // 5. Timetable Toggle Button (태블릿·폴더블: 우측 상단, 스마트폰: 재생 설정 버튼과 동일한 높이의 우측 하단으로 평행이동)
@@ -582,6 +649,7 @@ fun TimerScreen(
                         .align(Alignment.BottomEnd)
                         .navigationBarsPadding()
                         .padding(end = metrics.sideEdgePadDp, bottom = playbackBottomPad)
+                        .graphicsLayer { alpha = mobileBottomBtnsAlpha }
                 )
             }
             }

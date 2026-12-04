@@ -56,6 +56,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.BuildConfig
 import com.example.alarm.LogCategory
 import com.example.alarm.LogCategoryGroup
 import com.example.data.local.AppStorageManager
@@ -249,24 +250,14 @@ fun SettingsScreen(
     var autoExpandPresets by remember { mutableStateOf(false) }
     var autoExpandJson by remember { mutableStateOf(false) }
 
-    val versionName = remember {
-        try {
-            localContext.packageManager.getPackageInfo(localContext.packageName, 0).versionName
-        } catch (e: Exception) {
-            "1.0.1850.20261127111522"
-        }
-    }
+    val versionName = BuildConfig.VERSION_NAME
 
     val displayVersion = remember(versionName, developerModeEnabled) {
-        if (versionName != null) {
-            val parts = versionName.split(".")
-            if (parts.size >= 4) {
-                if (developerModeEnabled) versionName else parts.take(3).joinToString(".")
-            } else {
-                versionName
-            }
+        val parts = versionName.split(".")
+        if (parts.size >= 4) {
+            if (developerModeEnabled) versionName else parts.take(3).joinToString(".")
         } else {
-            "1.0.1850"
+            versionName
         }
     }
 

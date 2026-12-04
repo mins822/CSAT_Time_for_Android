@@ -42,6 +42,7 @@ class MainApplication : Application(), ComponentCallbacks2 {
         
         // 1. Initialize PlaybackLogger System Cache & Settings (최소 필수 전역 초기화만 수행)
         PlaybackLogger.initLogger(this)
+        com.example.billing.PremiumBillingManager.init(this)
         // Vulkan 역량 감지·SPIR-V 셰이더 사전 컴파일·ClothLift 공용 셰이더 생성은
         // MainActivity 첫 프레임 표시 이후 저우선순위 백그라운드 단계로 분리합니다.
 

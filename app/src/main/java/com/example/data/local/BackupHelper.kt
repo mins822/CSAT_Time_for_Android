@@ -50,7 +50,9 @@ object BackupHelper {
         "pending_settings_scroll_index",
         "isSidebarExpanded",
         "last_selected_group_id",
-        "last_selected_group_timestamp"
+        "last_selected_group_timestamp",
+        "google_play_premium_entitled",
+        "google_play_premium_purchase_token"
     )
 
     private val PORTABLE_CSAT_TIMER_KEYS = setOf(

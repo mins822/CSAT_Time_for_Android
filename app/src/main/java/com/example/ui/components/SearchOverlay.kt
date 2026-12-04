@@ -215,7 +215,7 @@ fun SearchOverlay(
                 // 즉시 실행 바로가기 (타종 햄버거 메뉴 · 예약 · 타종 빌더 · 시간표)
                 add(
                     SettingSearchResult(
-                        title = "영역 · 타종 선택 구성 (바로가기)",
+                        title = "타종 선택 (바로가기)",
                         description = "응시 과목 조합, 진행할 타종 단계 및 시간 간격 빌더 팝업을 즉시 엽니다",
                         category = "오디오",
                         tabIndex = 1,
@@ -535,7 +535,7 @@ fun SearchOverlay(
             buildList {
                 add(
                     SettingSearchResult(
-                        title = "Area & Bell Selection Configuration (Shortcut)",
+                        title = "Bell Selection (Shortcut)",
                         description = "Open the 3-step exam subject, bell step, and interval builder modal directly",
                         category = "오디오",
                         tabIndex = 1,

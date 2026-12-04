@@ -158,7 +158,7 @@ fun CsatTopLeftMenuOverlay(
                 verticalArrangement = Arrangement.spacedBy(9.dp),
                 horizontalAlignment = Alignment.Start
             ) {
-                // [섹션 1] 핵심 바로가기 (예약 + 영역 · 타종 선택 구성)
+                // [섹션 1] 핵심 바로가기 (타종 선택 + 예약)
                 Text(
                     text = tr("바로가기", "Quick Shortcuts"),
                     fontSize = 10.5.sp,
@@ -166,6 +166,56 @@ fun CsatTopLeftMenuOverlay(
                     color = palette.tollMuted,
                     modifier = Modifier.padding(start = 8.dp)
                 )
+
+                // 타종 선택 바로가기 알약 버튼 (타종 모드에서 표시)
+                if (!state.isStopwatchMode) {
+                    val selectedCount = state.customConfig.selectedIds.size
+                    CsatGlassSurface(
+                        palette = palette,
+                        tier = CsatGlassTier.STAGE_PILL,
+                        cornerRadius = 999.dp,
+                        modifier = Modifier
+                            .width(drawerCardW)
+                            .clickable(onClick = onOpenBuilder)
+                            .testTag("csat_menu_builder_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 11.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(1.dp)
+                            ) {
+                                Text(
+                                    text = tr("타종 선택", "Bell Selection"),
+                                    fontSize = 13.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.tollInk
+                                )
+                                Text(
+                                    text = if (isKo) {
+                                        "응시 조합 · 진행 타종 단계 · 시간 간격 설정 (${selectedCount}개 선택됨)"
+                                    } else {
+                                        "Configure exam sections, steps & intervals ($selectedCount selected)"
+                                    },
+                                    fontSize = 10.sp,
+                                    color = palette.tollMuted,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            CsatChevronIcon(
+                                direction = ChevronDir.RIGHT,
+                                color = palette.tollInk2,
+                                sizeDp = 12.dp
+                            )
+                        }
+                    }
+                }
 
                 // 예약 화면 이동 알약 버튼
                 CsatGlassSurface(
@@ -207,56 +257,6 @@ fun CsatTopLeftMenuOverlay(
                             color = palette.tollInk2,
                             sizeDp = 12.dp
                         )
-                    }
-                }
-
-                // 영역 · 타종 선택 구성 바로가기 알약 버튼 (타종 모드에서 표시)
-                if (!state.isStopwatchMode) {
-                    val selectedCount = state.customConfig.selectedIds.size
-                    CsatGlassSurface(
-                        palette = palette,
-                        tier = CsatGlassTier.STAGE_PILL,
-                        cornerRadius = 999.dp,
-                        modifier = Modifier
-                            .width(drawerCardW)
-                            .clickable(onClick = onOpenBuilder)
-                            .testTag("csat_menu_builder_btn")
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 11.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Column(
-                                modifier = Modifier.weight(1f),
-                                verticalArrangement = Arrangement.spacedBy(1.dp)
-                            ) {
-                                Text(
-                                    text = tr("영역 · 타종 선택 구성", "Area & Bell Selection Configuration"),
-                                    fontSize = 13.5.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = palette.tollInk
-                                )
-                                Text(
-                                    text = if (isKo) {
-                                        "응시 조합 · 진행 타종 단계 · 시간 간격 설정 (${selectedCount}개 선택됨)"
-                                    } else {
-                                        "Configure exam sections, steps & intervals ($selectedCount selected)"
-                                    },
-                                    fontSize = 10.sp,
-                                    color = palette.tollMuted,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                            CsatChevronIcon(
-                                direction = ChevronDir.RIGHT,
-                                color = palette.tollInk2,
-                                sizeDp = 12.dp
-                            )
-                        }
                     }
                 }
 

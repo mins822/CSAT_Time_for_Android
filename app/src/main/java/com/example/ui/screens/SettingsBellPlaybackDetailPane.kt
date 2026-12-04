@@ -211,7 +211,7 @@ internal fun BellPlaybackSettingsDetailPane(
                                 modifier = Modifier.size(20.dp)
                             )
                             Text(
-                                text = tr("영역 · 타종 선택 구성", "Configure Areas & Bells"),
+                                text = tr("타종 선택", "Bell Selection"),
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )

@@ -342,6 +342,15 @@ class MainActivity : ComponentActivity() {
                             )
                         }
                     }
+
+                    // Google Play Premium Paywall Dialog
+                    val activePaywallArea by com.example.billing.PremiumBillingManager.activePaywallArea.collectAsStateWithLifecycle()
+                    activePaywallArea?.let { paywallArea ->
+                        com.example.ui.components.PremiumPaywallDialog(
+                            initialArea = paywallArea,
+                            onDismiss = { com.example.billing.PremiumBillingManager.dismissPaywall() }
+                        )
+                    }
                 }
             }
             }

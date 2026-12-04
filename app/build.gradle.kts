@@ -14,8 +14,8 @@ android {
     applicationId = "com.mins822.csattime"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2161012
-    versionName = "1.0.6598.20261201113100"
+    versionCode = 2165001
+    versionName = "1.0.6609.20261204150700"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -98,6 +98,7 @@ dependencies {
   implementation(libs.androidx.room.paging)
   implementation(libs.androidx.paging.compose)
   implementation(libs.androidx.media)
+  implementation(libs.billing.ktx)
   implementation(libs.kotlinx.coroutines.android)
   implementation(libs.kotlinx.coroutines.core)
   testImplementation(libs.androidx.compose.ui.test.junit4)

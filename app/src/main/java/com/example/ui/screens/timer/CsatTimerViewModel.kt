@@ -1687,10 +1687,23 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun toggleTimetablePanel() {
         _uiState.update {
+            val opening = !it.isTimetableOpen
             it.copy(
-                isTimetableOpen = !it.isTimetableOpen,
+                isTimetableOpen = opening,
                 isMenuOpen = false,
-                activeMenuCategory = null
+                activeMenuCategory = null,
+                isPlaybackSettingsOpen = if (opening) false else it.isPlaybackSettingsOpen
+            )
+        }
+    }
+
+    fun openTimetablePanel() {
+        _uiState.update {
+            it.copy(
+                isTimetableOpen = true,
+                isMenuOpen = false,
+                activeMenuCategory = null,
+                isPlaybackSettingsOpen = false
             )
         }
     }

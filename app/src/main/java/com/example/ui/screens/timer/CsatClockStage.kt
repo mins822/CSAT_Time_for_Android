@@ -53,7 +53,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.pointer.AwaitPointerEventScope
+import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -66,6 +69,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
 import kotlin.math.hypot
@@ -103,6 +107,11 @@ fun CsatClockStage(
     onHandDragDeltaSec: (Double) -> Unit,
     onHandDragEnd: () -> Unit,
     onStageTapWhileRunning: () -> Unit,
+    timetableOpenProgress: Float? = null,
+    canDragTimetable: Boolean = false,
+    onTimetableDragStart: () -> Unit = {},
+    onTimetableDragProgress: (Float) -> Unit = {},
+    onTimetableDragEnd: (shouldOpen: Boolean) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -152,20 +161,30 @@ fun CsatClockStage(
         val fullH = constraints.maxHeight.toFloat().coerceAtLeast(1f)
         val dpPx = density.density
 
-        // HTML computeTargetLayout(w, h, isOpen) 정확 재현
+        // HTML computeTargetLayout(w, h, isOpen) 정확 재현 (외부 드래그 진행률과 1:1 동기화)
         val isRightPanelOpen = state.isTimetableOpen && metrics.useRightTimetablePanel
         val isMobileSheetOpen = state.isTimetableOpen && !metrics.useRightTimetablePanel
 
-        val rightPanelFraction by animateFloatAsState(
+        val animatedRightPanelFraction by animateFloatAsState(
             targetValue = if (isRightPanelOpen) 1f else 0f,
             animationSpec = tween(380),
             label = "clockRightPanelFrac"
         )
-        val mobileSheetFraction by animateFloatAsState(
+        val animatedMobileSheetFraction by animateFloatAsState(
             targetValue = if (isMobileSheetOpen) 1f else 0f,
             animationSpec = tween(380),
             label = "clockMobileSheetFrac"
         )
+        val rightPanelFraction = if (timetableOpenProgress != null) {
+            if (metrics.useRightTimetablePanel) timetableOpenProgress.coerceIn(0f, 1f) else 0f
+        } else {
+            animatedRightPanelFraction
+        }
+        val mobileSheetFraction = if (timetableOpenProgress != null) {
+            if (!metrics.useRightTimetablePanel) timetableOpenProgress.coerceIn(0f, 1f) else 0f
+        } else {
+            animatedMobileSheetFraction
+        }
 
         val dockBottomPx = bottomSafePx + with(density) { 24.dp.toPx() }
         val dockHeightPx = with(density) { 46.dp.toPx() }
@@ -245,6 +264,18 @@ fun CsatClockStage(
         val latestOnHandDragDeltaSec by rememberUpdatedState(onHandDragDeltaSec)
         val latestOnHandDragEnd by rememberUpdatedState(onHandDragEnd)
         val latestOnStageTap by rememberUpdatedState(onStageTapWhileRunning)
+        val latestUseRightTimetable by rememberUpdatedState(metrics.useRightTimetablePanel)
+        val latestPanelWidthPx by rememberUpdatedState(timetablePanelWidthPx.coerceAtLeast(1f))
+        val latestMobileSheetHeightPx by rememberUpdatedState(
+            with(density) { metrics.mobileSheetHeightDp.toPx() }.coerceAtLeast(1f)
+        )
+        val latestTimetableProgress by rememberUpdatedState(
+            (timetableOpenProgress ?: if (state.isTimetableOpen) 1f else 0f).coerceIn(0f, 1f)
+        )
+        val latestCanDragTimetable by rememberUpdatedState(canDragTimetable && !state.isStopwatchMode)
+        val latestOnTimetableDragStart by rememberUpdatedState(onTimetableDragStart)
+        val latestOnTimetableDragProgress by rememberUpdatedState(onTimetableDragProgress)
+        val latestOnTimetableDragEnd by rememberUpdatedState(onTimetableDragEnd)
 
         // 1. 연속 천 들림(Membrane) 배경 캔버스
         Canvas(modifier = Modifier.fillMaxSize()) {
@@ -272,13 +303,89 @@ fun CsatClockStage(
             }
         }
 
-        // 2. 글로우 + SVG 1:1 눈금/바늘 + 180ms 롱프레스 원형 드래그
+        // 2. 글로우 + SVG 1:1 눈금/바늘 + 180ms 롱프레스 원형 드래그 + 수능시간표 스와이프 제스처
         val dialBoost = state.glowBoost
         Canvas(
             modifier = Modifier
                 .fillMaxSize()
                 .pointerInput(Unit) {
                     val tapSlopPx = viewConfiguration.touchSlop.coerceAtLeast(18f)
+
+                    suspend fun AwaitPointerEventScope.tryRunTimetableDrag(
+                        down: PointerInputChange,
+                        firstChange: PointerInputChange,
+                        useRightPanel: Boolean,
+                        travelPx: Float,
+                        startProgress: Float
+                    ): Boolean {
+                        val dx = firstChange.position.x - down.position.x
+                        val dy = firstChange.position.y - down.position.y
+                        val isAxisMatched = if (useRightPanel) {
+                            abs(dx) > abs(dy) && when {
+                                startProgress <= 0.05f -> dx < 0f
+                                startProgress >= 0.95f -> dx > 0f
+                                else -> true
+                            }
+                        } else {
+                            abs(dy) > abs(dx) && when {
+                                startProgress <= 0.05f -> dy < 0f
+                                startProgress >= 0.95f -> dy > 0f
+                                else -> true
+                            }
+                        }
+                        if (!isAxisMatched) return false
+
+                        val velocityTracker = VelocityTracker()
+                        velocityTracker.addPosition(down.uptimeMillis, down.position)
+                        velocityTracker.addPosition(firstChange.uptimeMillis, firstChange.position)
+
+                        val firstAxisDelta = if (useRightPanel) dx else dy
+                        val anchorAxis = if (useRightPanel) {
+                            down.position.x + if (firstAxisDelta < 0f) -tapSlopPx else tapSlopPx
+                        } else {
+                            down.position.y + if (firstAxisDelta < 0f) -tapSlopPx else tapSlopPx
+                        }
+
+                        var currentProgress = (
+                            startProgress - ((if (useRightPanel) firstChange.position.x else firstChange.position.y) - anchorAxis) / travelPx
+                        ).coerceIn(0f, 1f)
+
+                        firstChange.consume()
+                        latestOnTimetableDragStart()
+                        latestOnTimetableDragProgress(currentProgress)
+
+                        var completedNormally = false
+                        try {
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id }
+                                    ?: ev.changes.firstOrNull()
+                                    ?: break
+                                if (!ch.pressed) {
+                                    completedNormally = true
+                                    break
+                                }
+                                val axisPos = if (useRightPanel) ch.position.x else ch.position.y
+                                currentProgress = (startProgress - (axisPos - anchorAxis) / travelPx).coerceIn(0f, 1f)
+                                ch.consume()
+                                velocityTracker.addPosition(ch.uptimeMillis, ch.position)
+                                latestOnTimetableDragProgress(currentProgress)
+                            }
+                        } finally {
+                            val vel = velocityTracker.calculateVelocity()
+                            val axisVel = if (useRightPanel) vel.x else vel.y
+                            val shouldOpen = if (!completedNormally) {
+                                startProgress >= 0.5f
+                            } else if (startProgress < 0.5f) {
+                                currentProgress >= 0.22f || axisVel <= -550f
+                            } else {
+                                !(currentProgress <= 0.78f || axisVel >= 550f)
+                            }
+                            latestOnTimetableDragEnd(shouldOpen)
+                        }
+                        return true
+                    }
+
                     awaitEachGesture {
                         val down = awaitFirstDown(requireUnconsumed = false)
                         val phase = latestPhase
@@ -293,17 +400,32 @@ fun CsatClockStage(
 
                         if (!canHandDrag || dist > r * 1.18f) {
                             var movedTooFar = false
-                            val releasedInTime = withTimeoutOrNull(550L) {
-                                while (true) {
-                                    val ev = awaitPointerEvent()
-                                    val ch = ev.changes.firstOrNull()
-                                    if (ch != null && hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > tapSlopPx) {
-                                        movedTooFar = true
+                            var handledDrag = false
+                            var releasedWithinTapWindow = false
+                            while (true) {
+                                val ev = awaitPointerEvent()
+                                val ch = ev.changes.firstOrNull { it.id == down.id } ?: ev.changes.firstOrNull()
+                                if (ch == null || ev.changes.all { !it.pressed }) {
+                                    val elapsedMs = (ch?.uptimeMillis ?: down.uptimeMillis) - down.uptimeMillis
+                                    releasedWithinTapWindow = elapsedMs <= 550L
+                                    break
+                                }
+                                if (!movedTooFar && hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > tapSlopPx) {
+                                    movedTooFar = true
+                                    if (!ch.isConsumed && latestCanDragTimetable) {
+                                        val useRight = latestUseRightTimetable
+                                        handledDrag = tryRunTimetableDrag(
+                                            down = down,
+                                            firstChange = ch,
+                                            useRightPanel = useRight,
+                                            travelPx = if (useRight) latestPanelWidthPx else latestMobileSheetHeightPx,
+                                            startProgress = latestTimetableProgress
+                                        )
+                                        if (handledDrag) break
                                     }
-                                    if (ev.changes.all { !it.pressed }) break
                                 }
                             }
-                            if (releasedInTime != null && !movedTooFar) {
+                            if (!handledDrag && releasedWithinTapWindow && !movedTooFar) {
                                 latestOnStageTap()
                             }
                             return@awaitEachGesture
@@ -319,25 +441,39 @@ fun CsatClockStage(
                         )
 
                         var cancelledBeforeLongPress = false
-                        var movedTooFarBeforeLongPress = false
+                        var movedChangeBeforeLongPress: PointerInputChange? = null
                         val beforeLongPress = withTimeoutOrNull(180L) {
                             while (true) {
                                 val ev = awaitPointerEvent()
-                                val ch = ev.changes.firstOrNull() ?: break
+                                val ch = ev.changes.firstOrNull { it.id == down.id }
+                                    ?: ev.changes.firstOrNull()
+                                    ?: break
                                 if (!ch.pressed) {
                                     cancelledBeforeLongPress = true
                                     break
                                 }
                                 if (hypot(ch.position.x - down.position.x, ch.position.y - down.position.y) > tapSlopPx) {
                                     cancelledBeforeLongPress = true
-                                    movedTooFarBeforeLongPress = true
+                                    movedChangeBeforeLongPress = ch
                                     break
                                 }
                             }
                         }
 
                         if (cancelledBeforeLongPress || beforeLongPress != null) {
-                            if (!movedTooFarBeforeLongPress) {
+                            val movedCh = movedChangeBeforeLongPress
+                            if (movedCh != null) {
+                                if (!movedCh.isConsumed && latestCanDragTimetable) {
+                                    val useRight = latestUseRightTimetable
+                                    tryRunTimetableDrag(
+                                        down = down,
+                                        firstChange = movedCh,
+                                        useRightPanel = useRight,
+                                        travelPx = if (useRight) latestPanelWidthPx else latestMobileSheetHeightPx,
+                                        startProgress = latestTimetableProgress
+                                    )
+                                }
+                            } else {
                                 latestOnStageTap()
                             }
                             return@awaitEachGesture

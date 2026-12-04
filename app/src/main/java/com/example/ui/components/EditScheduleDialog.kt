@@ -112,6 +112,8 @@ import com.example.data.model.SoundSchedule
 import kotlin.math.roundToInt
 
 import androidx.compose.runtime.saveable.rememberSaveable
+import com.example.billing.PremiumBillingManager
+import com.example.billing.PremiumFeatureArea
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
@@ -1439,7 +1441,15 @@ fun EditScheduleDialog(
                                 val isSelected = cardDisplayMode == modeKey
                                 FilterChip(
                                     selected = isSelected,
-                                    onClick = { cardDisplayMode = modeKey },
+                                    onClick = {
+                                        if (modeKey == "COUNTDOWN") {
+                                            cardDisplayMode = modeKey
+                                        } else {
+                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
+                                                cardDisplayMode = modeKey
+                                            }
+                                        }
+                                    },
                                     label = {
                                         Text(
                                             text = modeLabel,
@@ -1624,28 +1634,37 @@ fun EditScheduleDialog(
                                             val bellMeta = row.node.bellCode?.let { com.example.ui.screens.timer.CsatEmbeddedData.BELL_BY_CODE[it] }
                                             Surface(
                                                 onClick = {
-                                                    bellStartNodeId = row.node.id
-                                                    if (bellMeta != null) {
-                                                        val bellUri = "asset:///csat_bells/${bellMeta.file}"
-                                                        val label = "${row.node.groupLabel} · ${row.node.stageLabel}"
-                                                        if (soundTracksState.isEmpty()) {
-                                                            soundTracksState.add(
-                                                                com.example.data.model.SoundTrack(
-                                                                    soundUri = bellUri,
-                                                                    soundTitle = label,
-                                                                    volume = volume,
-                                                                    repeatMode = "COUNT",
-                                                                    repeatValue = 1
+                                                    val applyStartStage = {
+                                                        bellStartNodeId = row.node.id
+                                                        if (bellMeta != null) {
+                                                            val bellUri = "asset:///csat_bells/${bellMeta.file}"
+                                                            val label = "${row.node.groupLabel} · ${row.node.stageLabel}"
+                                                            if (soundTracksState.isEmpty()) {
+                                                                soundTracksState.add(
+                                                                    com.example.data.model.SoundTrack(
+                                                                        soundUri = bellUri,
+                                                                        soundTitle = label,
+                                                                        volume = volume,
+                                                                        repeatMode = "COUNT",
+                                                                        repeatValue = 1
+                                                                    )
                                                                 )
-                                                            )
-                                                        } else {
-                                                            soundTracksState[0] = soundTracksState[0].copy(
-                                                                soundUri = bellUri,
-                                                                soundTitle = label
-                                                            )
+                                                            } else {
+                                                                soundTracksState[0] = soundTracksState[0].copy(
+                                                                    soundUri = bellUri,
+                                                                    soundTitle = label
+                                                                )
+                                                            }
+                                                            selectedSoundUri = bellUri
+                                                            selectedSoundTitle = label
                                                         }
-                                                        selectedSoundUri = bellUri
-                                                        selectedSoundTitle = label
+                                                    }
+                                                    if (idx == 0) {
+                                                        applyStartStage()
+                                                    } else {
+                                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
+                                                            applyStartStage()
+                                                        }
                                                     }
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
@@ -1893,13 +1912,17 @@ fun EditScheduleDialog(
 
                                     Spacer(modifier = Modifier.height(12.dp))
 
-                                    // Volume Slider
+                                    // Volume Slider (Area 2: 트랙별 개별 음량 설정)
                                     Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
                                         Icon(Icons.Default.VolumeUp, contentDescription = tr("음량", "Volume"), tint = colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                                         Spacer(modifier = Modifier.width(8.dp))
                                         Slider(
                                             value = track.volume,
-                                            onValueChange = { soundTracksState[index] = track.copy(volume = it) },
+                                            onValueChange = { newVol ->
+                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
+                                                    soundTracksState[index] = track.copy(volume = newVol)
+                                                }
+                                            },
                                             modifier = Modifier.weight(1f)
                                         )
                                         Text("${(track.volume * 100).toInt()}%", fontSize = 12.sp, modifier = Modifier.width(40.dp), textAlign = TextAlign.End)
@@ -1907,7 +1930,7 @@ fun EditScheduleDialog(
 
                                     Spacer(modifier = Modifier.height(8.dp))
 
-                                    // Repeat settings
+                                    // Repeat settings (Area 2: 트랙별 반복 횟수/시간/무한 반복 설정)
                                     Row(
                                         modifier = Modifier.fillMaxWidth(),
                                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -1923,7 +1946,15 @@ fun EditScheduleDialog(
                                             repeatLabels.forEach { (mode, label) ->
                                                 PillChip(
                                                     selected = track.repeatMode == mode,
-                                                    onClick = { soundTracksState[index] = track.copy(repeatMode = mode) },
+                                                    onClick = {
+                                                        if (mode == "COUNT" && track.repeatValue <= 1) {
+                                                            soundTracksState[index] = track.copy(repeatMode = mode)
+                                                        } else {
+                                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
+                                                                soundTracksState[index] = track.copy(repeatMode = mode)
+                                                            }
+                                                        }
+                                                    },
                                                     text = label
                                                 )
                                                 Spacer(modifier = Modifier.width(4.dp))
@@ -1938,7 +1969,16 @@ fun EditScheduleDialog(
                                             Spacer(modifier = Modifier.width(8.dp))
                                             Slider(
                                                 value = track.repeatValue.toFloat(),
-                                                onValueChange = { soundTracksState[index] = track.copy(repeatValue = it.toInt().coerceAtLeast(1)) },
+                                                onValueChange = { newVal ->
+                                                    val targetVal = newVal.toInt().coerceAtLeast(1)
+                                                    if (targetVal <= 1 && track.repeatMode == "COUNT") {
+                                                        soundTracksState[index] = track.copy(repeatValue = 1)
+                                                    } else {
+                                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
+                                                            soundTracksState[index] = track.copy(repeatValue = targetVal)
+                                                        }
+                                                    }
+                                                },
                                                 valueRange = 1f..60f,
                                                 steps = 59,
                                                 modifier = Modifier.weight(1f)
@@ -1952,7 +1992,11 @@ fun EditScheduleDialog(
 
                         if (soundTracksState.size < 5) {
                             OutlinedButton(
-                                onClick = { soundTracksState.add(com.example.data.model.SoundTrack("", "", 0.8f, "COUNT", 1)) },
+                                onClick = {
+                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
+                                        soundTracksState.add(com.example.data.model.SoundTrack("", "", 0.8f, "COUNT", 1))
+                                    }
+                                },
                                 modifier = Modifier.fillMaxWidth(),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outlineVariant)
                             ) {

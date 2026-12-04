@@ -33,6 +33,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.billing.PremiumBillingManager
+import com.example.billing.PremiumFeatureArea
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
 import com.example.utils.tr
@@ -164,7 +166,11 @@ fun EditGroupDialog(
                             val isSelected = cardDisplayMode == modeKey
                             FilterChip(
                                 selected = isSelected,
-                                onClick = { cardDisplayMode = modeKey },
+                                onClick = {
+                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
+                                        cardDisplayMode = modeKey
+                                    }
+                                },
                                 label = {
                                     Text(
                                         text = modeLabel,
@@ -229,7 +235,11 @@ fun EditGroupDialog(
                                         )
                                     }
                                     Button(
-                                        onClick = { showDatePicker() },
+                                        onClick = {
+                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
+                                                showDatePicker()
+                                            }
+                                        },
                                         colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primaryContainer, contentColor = MaterialTheme.colorScheme.onPrimaryContainer)
                                     ) {
                                         Icon(Icons.Default.CalendarToday, contentDescription = null, modifier = Modifier.size(16.dp))
@@ -260,7 +270,11 @@ fun EditGroupDialog(
                                         val (label, iconVec) = iconPair
                                         val isSelected = categoryIcon == iconKey
                                         Surface(
-                                            onClick = { categoryIcon = iconKey },
+                                            onClick = {
+                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
+                                                    categoryIcon = iconKey
+                                                }
+                                            },
                                             shape = RoundedCornerShape(12.dp),
                                             color = if (isSelected) MaterialTheme.colorScheme.primaryContainer else MaterialTheme.colorScheme.surfaceContainerLow,
                                             border = BorderStroke(
@@ -380,7 +394,11 @@ fun EditGroupDialog(
                                     .clip(CircleShape)
                                     .background(MaterialTheme.colorScheme.primary)
                                     .border(2.dp, if (isDynamic) MaterialTheme.colorScheme.onSurface else Color.Transparent, CircleShape)
-                                    .clickable { selectedColorHex = "DYNAMIC" },
+                                    .clickable {
+                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
+                                            selectedColorHex = "DYNAMIC"
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 Icon(
@@ -399,7 +417,11 @@ fun EditGroupDialog(
                                     .size(36.dp)
                                     .clip(CircleShape)
                                     .background(color)
-                                    .clickable { selectedColorHex = colorHex },
+                                    .clickable {
+                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
+                                            selectedColorHex = colorHex
+                                        }
+                                    },
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (isSelected) {
@@ -447,7 +469,15 @@ fun EditGroupDialog(
                         Spacer(modifier = Modifier.width(8.dp))
                         Switch(
                             checked = showGroupCountdown,
-                            onCheckedChange = { showGroupCountdown = it },
+                            onCheckedChange = { checked ->
+                                if (!checked) {
+                                    showGroupCountdown = false
+                                } else {
+                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
+                                        showGroupCountdown = true
+                                    }
+                                }
+                            },
                             colors = SwitchDefaults.colors(
                                 checkedTrackColor = MaterialTheme.colorScheme.primary,
                                 checkedThumbColor = MaterialTheme.colorScheme.onPrimary

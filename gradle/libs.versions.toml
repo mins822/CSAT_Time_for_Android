@@ -34,6 +34,7 @@ benchmarkMacro = "1.3.4"
 baselineprofile = "1.5.0"
 uiautomator = "2.3.0"
 tracingPerfetto = "1.0.0"
+billingKtx = "7.1.1"
 
 
 [libraries]
@@ -81,6 +82,7 @@ androidx-benchmark-macro-junit4 = { group = "androidx.benchmark", name = "benchm
 androidx-uiautomator = { group = "androidx.test.uiautomator", name = "uiautomator", version.ref = "uiautomator" }
 androidx-tracing-perfetto = { group = "androidx.tracing", name = "tracing-perfetto", version.ref = "tracingPerfetto" }
 androidx-tracing-perfetto-binary = { group = "androidx.tracing", name = "tracing-perfetto-binary", version.ref = "tracingPerfetto" }
+billing-ktx = { group = "com.android.billingclient", name = "billing-ktx", version.ref = "billingKtx" }
 
 
 [plugins]
