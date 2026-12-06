@@ -1,8 +1,11 @@
 package com.example.ui.components
 
 import android.os.Build
+import android.os.SystemClock
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
@@ -18,6 +21,7 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
+import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -31,13 +35,14 @@ import androidx.compose.ui.platform.LocalGraphicsContext
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.flow.collectLatest
 import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.min
 
 /**
  * 플로팅 네비게이션 바(하단 바 / 태블릿 좌측 레일) 뒤의 배경 및 콘텐츠 영역을 실시간으로 번짐(Frosted Blur)
- * 처리하기 위해 캡슐/알약 영역의 루트 좌표와 가시성·투명도·소유자를 비스냅샷 원시 필드로 추적하는 홀더.
+ * 처리하기 위해 캡슐/알약 영역의 루트 좌표, 가시성, 투명도, 소유자 및 프레임 동기화 신호를 추적하는 홀더.
  */
 @Stable
 class NavBackdropBlurHolder {
@@ -57,9 +62,12 @@ class NavBackdropBlurHolder {
         private set
 
     private var activeOwner: String? = null
+    @Volatile
+    private var syncUntilUptimeMs: Long = 0L
 
     internal val geometryVersion = mutableIntStateOf(0)
     internal val contentVersion = mutableIntStateOf(0)
+    private val syncWakeSignal = mutableIntStateOf(0)
 
     val width: Float
         get() = (rootRight - rootLeft).coerceAtLeast(0f)
@@ -117,6 +125,40 @@ class NavBackdropBlurHolder {
         }
     }
 
+    /**
+     * 터치, 전환 애니메이션, 스크롤 등의 화면 변화가 지속되는 동안 매 프레임(vsync) 블러 레이어를 동기화하고
+     * 정지 상태에서는 즉시 중단하여 유휴 부하를 0%로 유지합니다.
+     */
+    fun pulseSync(durationMs: Long = 480L) {
+        val target = SystemClock.uptimeMillis() + durationMs.coerceAtLeast(16L)
+        if (target > syncUntilUptimeMs) {
+            syncUntilUptimeMs = target
+        }
+        syncWakeSignal.intValue++
+    }
+
+    suspend fun runSyncLoop(continuousProvider: () -> Boolean) {
+        snapshotFlow {
+            @Suppress("UNUSED_VARIABLE")
+            val geo = geometryVersion.intValue
+            val wake = syncWakeSignal.intValue
+            val active = isVisible && alpha > 0.005f
+            val continuous = continuousProvider()
+            Triple(wake, active, continuous)
+        }.collectLatest { (_, active, _) ->
+            if (!active) return@collectLatest
+            while (
+                isVisible &&
+                alpha > 0.005f &&
+                (continuousProvider() || SystemClock.uptimeMillis() < syncUntilUptimeMs)
+            ) {
+                withFrameNanos {
+                    contentVersion.intValue++
+                }
+            }
+        }
+    }
+
     fun clear(owner: String? = null) {
         if (owner != null && activeOwner != null && activeOwner != owner) return
         if (isVisible || alpha > 0f || activeOwner != null) {
@@ -127,6 +169,7 @@ class NavBackdropBlurHolder {
             rootRight = 0f
             rootBottom = 0f
             alpha = 0f
+            syncUntilUptimeMs = 0L
             geometryVersion.intValue++
         }
     }
@@ -140,7 +183,7 @@ class NavBackdropBlurHolder {
 fun Modifier.navBackdropBlurCapture(
     holder: NavBackdropBlurHolder?,
     fallbackBgColor: Color,
-    blurRadius: Dp = 18.dp
+    blurRadius: Dp = 28.dp
 ): Modifier = if (holder == null) {
     this
 } else {
@@ -252,6 +295,7 @@ private class NavBackdropBlurNode(
 
         if (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
+            !drawContext.canvas.nativeCanvas.isHardwareAccelerated ||
             !holder.isVisible ||
             holder.alpha <= 0.005f ||
             holder.width <= 2f ||
@@ -292,7 +336,7 @@ private class NavBackdropBlurNode(
         drawLayer(bLayer)
 
         val blurPx = blurRadius.toPx().coerceAtLeast(1f)
-        val padPx = ceil(blurPx * 1.25f)
+        val padPx = ceil(blurPx * 1.25f).coerceAtMost(256f)
         val blurW = ceil(w + padPx * 2f).toInt().coerceAtLeast(2)
         val blurH = ceil(h + padPx * 2f).toInt().coerceAtLeast(2)
 
