@@ -21,7 +21,6 @@ import androidx.compose.ui.graphics.drawscope.clipPath
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
-import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.node.CompositionLocalConsumerModifierNode
@@ -122,6 +121,7 @@ class NavBackdropBlurHolder {
     fun invalidateContent() {
         if (isVisible && alpha > 0.005f) {
             contentVersion.intValue++
+            pulseSync()
         }
     }
 
@@ -183,7 +183,7 @@ class NavBackdropBlurHolder {
 fun Modifier.navBackdropBlurCapture(
     holder: NavBackdropBlurHolder?,
     fallbackBgColor: Color,
-    blurRadius: Dp = 28.dp
+    blurRadius: Dp = 36.dp
 ): Modifier = if (holder == null) {
     this
 } else {
@@ -295,7 +295,6 @@ private class NavBackdropBlurNode(
 
         if (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            !drawContext.canvas.nativeCanvas.isHardwareAccelerated ||
             !holder.isVisible ||
             holder.alpha <= 0.005f ||
             holder.width <= 2f ||
