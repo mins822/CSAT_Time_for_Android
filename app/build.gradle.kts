@@ -1,3 +1,12 @@
+plugins {
+  alias(libs.plugins.android.application)
+  alias(libs.plugins.kotlin.compose)
+  alias(libs.plugins.google.devtools.ksp)
+  alias(libs.plugins.roborazzi)
+  alias(libs.plugins.androidx.baselineprofile)
+}
+
+
 val appVersionFile = rootProject.file("gradle/app-version.properties")
 val appVersionState = java.util.Properties().apply {
   appVersionFile.inputStream().use { load(it) }
@@ -10,14 +19,6 @@ val appVersionCode = appVersionState.getProperty("versionCode").toInt()
 fun currentKstBuildTimestamp(): String =
   java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Seoul"))
     .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
-
-plugins {
-  alias(libs.plugins.android.application)
-  alias(libs.plugins.kotlin.compose)
-  alias(libs.plugins.google.devtools.ksp)
-  alias(libs.plugins.roborazzi)
-  alias(libs.plugins.androidx.baselineprofile)
-}
 
 android {
   namespace = "com.example"
