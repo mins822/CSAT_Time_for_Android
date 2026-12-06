@@ -28,7 +28,7 @@ android {
     applicationId = "com.mins822.csattime"
     minSdk = 24
     targetSdk = 36
-    versionCode = appVersionCode
+    versionCode = appVersionCode + 1
     versionName = "$appMajorVersion.$appMinorVersion.$appPatchVersion"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
@@ -131,7 +131,7 @@ dependencies {
 androidComponents {
   onVariants(selector().all()) { variant ->
     variant.outputs.forEach { output ->
-      output.versionCode.set(appVersionCode)
+      output.versionCode.set(appVersionCode + 1)
       output.versionName.set(
         providers.provider {
           "$appMajorVersion.$appMinorVersion.$appPatchVersion.${currentKstBuildTimestamp()}"
