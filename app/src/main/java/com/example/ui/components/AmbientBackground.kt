@@ -23,13 +23,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.alarm.AppExecutionState
 import com.example.alarm.AppStateManager
-import com.example.ui.graphics.VulkanRenderEngine
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
@@ -153,8 +151,7 @@ private fun ActiveAmbientBackground(
     colorPaletteIndex: Int,
     content: @Composable () -> Unit
 ) {
-    val context = LocalContext.current
-    val vulkanCaps = remember(context) { VulkanRenderEngine.getCapabilities(context) }
+    val vulkanCaps = com.example.ui.graphics.LocalVulkanCapabilities.current
 
     val primaryColor = MaterialTheme.colorScheme.primary
     val secondaryColor = MaterialTheme.colorScheme.secondary
@@ -216,12 +213,20 @@ private fun ActiveAmbientBackground(
         }
     }
 
-    // API 33+ Skia-Vulkan 단일 패스 SPIR-V 셰이더 홀더 (프레임당 할당 0건)
-    val vulkanShaderHolder = remember(vulkanCaps.useSinglePassSpirvShaders) {
+    // API 33+ Skia-Vulkan 단일 패스 SPIR-V 셰이더 홀더 (비동기 백그라운드 컴파일로 첫 프레임 지연 제거)
+    val shaderReadyTick = ambientShaderReadySignal.intValue
+    val vulkanShaderHolder = if (
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+        vulkanCaps.useSinglePassSpirvShaders &&
+        shaderReadyTick >= 0
+    ) {
+        AmbientVulkanAgslHolder.peekShared()
+    } else {
+        null
+    }
+    LaunchedEffect(vulkanCaps.useSinglePassSpirvShaders) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && vulkanCaps.useSinglePassSpirvShaders) {
-            AmbientVulkanAgslHolder.createOrNull()
-        } else {
-            null
+            prewarmAmbientVulkanShaderAsync()
         }
     }
     val useVulkanSinglePass = Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && vulkanShaderHolder != null
@@ -715,11 +720,63 @@ private class AmbientVulkanAgslHolder(
     }
 
     companion object {
-        fun createOrNull(): AmbientVulkanAgslHolder? {
-            return runCatching {
-                AmbientVulkanAgslHolder(RuntimeShader(AMBIENT_VULKAN_SHADER_SOURCE))
-            }.getOrNull()
+        @Volatile
+        private var shared: AmbientVulkanAgslHolder? = null
+
+        @Volatile
+        private var failed: Boolean = false
+
+        private val asyncStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun peekShared(): AmbientVulkanAgslHolder? = shared
+
+        fun obtainShared(): AmbientVulkanAgslHolder? {
+            shared?.let { return it }
+            if (failed) return null
+            synchronized(this) {
+                shared?.let { return it }
+                if (failed) return null
+                return runCatching {
+                    AmbientVulkanAgslHolder(RuntimeShader(AMBIENT_VULKAN_SHADER_SOURCE))
+                }.onSuccess {
+                    shared = it
+                }.onFailure {
+                    failed = true
+                }.getOrNull()
+            }
         }
+
+        fun prewarmAsync(onReady: (() -> Unit)? = null) {
+            if (shared != null || failed) {
+                onReady?.invoke()
+                return
+            }
+            if (!asyncStarted.compareAndSet(false, true)) return
+            val worker = Thread({
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                obtainShared()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    ambientShaderReadySignal.intValue++
+                    onReady?.invoke()
+                }
+            }, "AmbientShaderWarmup").apply {
+                priority = Thread.MIN_PRIORITY + 1
+                isDaemon = true
+            }
+            worker.start()
+        }
+
+        fun createOrNull(): AmbientVulkanAgslHolder? = obtainShared()
+    }
+}
+
+internal val ambientShaderReadySignal = mutableIntStateOf(0)
+
+fun prewarmAmbientVulkanShaderAsync(onReady: (() -> Unit)? = null) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        AmbientVulkanAgslHolder.prewarmAsync(onReady)
+    } else {
+        onReady?.invoke()
     }
 }
 

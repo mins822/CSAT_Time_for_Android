@@ -63,8 +63,6 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.zIndex
-import com.example.billing.PremiumBillingManager
-import com.example.billing.PremiumFeatureArea
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
 import com.example.ui.components.AmbientBackground
@@ -501,10 +499,8 @@ fun SoundSchedulesScreen(
                                 val temp = contextSchedule
                                 contextSchedule = null
                                 if (temp != null) {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                        targetSchedulesToMove = setOf(temp.id)
-                                        showMoveGroupSheet = true
-                                    }
+                                    targetSchedulesToMove = setOf(temp.id)
+                                    showMoveGroupSheet = true
                                 }
                             }
                         )
@@ -517,10 +513,8 @@ fun SoundSchedulesScreen(
                                 val temp = contextSchedule
                                 contextSchedule = null
                                 if (temp != null) {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                        targetSchedulesToCopy = setOf(temp.id)
-                                        showCopyGroupSheet = true
-                                    }
+                                    targetSchedulesToCopy = setOf(temp.id)
+                                    showCopyGroupSheet = true
                                 }
                             }
                         )
@@ -532,12 +526,10 @@ fun SoundSchedulesScreen(
                             onClick = {
                                 val temp = contextSchedule
                                 contextSchedule = null
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                    com.example.alarm.PlaybackLogger.logEventIfEnabled(context, "UI_INTERACTION_MULTI_SELECT", "다중 선택 모드 진입 (예약 컨텍스트 메뉴)")
-                                    onSelectionModeChange(true)
-                                    if (temp != null) {
-                                        selectedScheduleIds = setOf(temp.id)
-                                    }
+                                com.example.alarm.PlaybackLogger.logEventIfEnabled(context, "UI_INTERACTION_MULTI_SELECT", "다중 선택 모드 진입 (예약 컨텍스트 메뉴)")
+                                onSelectionModeChange(true)
+                                if (temp != null) {
+                                    selectedScheduleIds = setOf(temp.id)
                                 }
                             }
                         )
@@ -592,14 +584,10 @@ fun SoundSchedulesScreen(
                 importIntoGroupLauncher.launch(arrayOf("application/json"))
             },
             onBulkEditSchedules = {
-                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                    groupPendingBulkEdit = targetGroup
-                }
+                groupPendingBulkEdit = targetGroup
             },
             onShiftAlarms = {
-                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                    groupPendingShiftAlarms = targetGroup
-                }
+                groupPendingShiftAlarms = targetGroup
             }
         )
     }
@@ -1576,13 +1564,11 @@ fun SoundSchedulesScreen(
                                             icon = Icons.Default.EditNote,
                                             label = tr("선택 예약 일괄 수정", "Bulk Edit Selected"),
                                             onClick = {
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                    if (selectedScheduleIds.isNotEmpty()) {
-                                                        targetSchedulesForBulkEdit = selectedScheduleIds
-                                                        showBulkEditDialog = true
-                                                    } else {
-                                                        Toast.makeText(context, context.tr("수정할 예약을 선택해주세요.", "Select schedules to edit."), Toast.LENGTH_SHORT).show()
-                                                    }
+                                                if (selectedScheduleIds.isNotEmpty()) {
+                                                    targetSchedulesForBulkEdit = selectedScheduleIds
+                                                    showBulkEditDialog = true
+                                                } else {
+                                                    Toast.makeText(context, context.tr("수정할 예약을 선택해주세요.", "Select schedules to edit."), Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         )
@@ -1591,13 +1577,11 @@ fun SoundSchedulesScreen(
                                             icon = Icons.Default.DriveFileMove,
                                             label = tr("그룹으로 이동", "Move to Group"),
                                             onClick = {
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                    if (selectedScheduleIds.isNotEmpty()) {
-                                                        targetSchedulesToMove = selectedScheduleIds
-                                                        showMoveGroupSheet = true
-                                                    } else {
-                                                        Toast.makeText(context, context.tr("이동할 예약을 선택해주세요.", "Select schedules to move."), Toast.LENGTH_SHORT).show()
-                                                    }
+                                                if (selectedScheduleIds.isNotEmpty()) {
+                                                    targetSchedulesToMove = selectedScheduleIds
+                                                    showMoveGroupSheet = true
+                                                } else {
+                                                    Toast.makeText(context, context.tr("이동할 예약을 선택해주세요.", "Select schedules to move."), Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         )
@@ -1606,13 +1590,11 @@ fun SoundSchedulesScreen(
                                             icon = Icons.Default.ContentCopy,
                                             label = tr("그룹으로 복사", "Copy to Group"),
                                             onClick = {
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                    if (selectedScheduleIds.isNotEmpty()) {
-                                                        targetSchedulesToCopy = selectedScheduleIds
-                                                        showCopyGroupSheet = true
-                                                    } else {
-                                                        Toast.makeText(context, context.tr("복사할 예약을 선택해주세요.", "Select schedules to copy."), Toast.LENGTH_SHORT).show()
-                                                    }
+                                                if (selectedScheduleIds.isNotEmpty()) {
+                                                    targetSchedulesToCopy = selectedScheduleIds
+                                                    showCopyGroupSheet = true
+                                                } else {
+                                                    Toast.makeText(context, context.tr("복사할 예약을 선택해주세요.", "Select schedules to copy."), Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         )
@@ -1621,12 +1603,10 @@ fun SoundSchedulesScreen(
                                             icon = Icons.Default.Snooze,
                                             label = tr("선택 예약 일괄 미루기", "Delay Selected"),
                                             onClick = {
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                    if (selectedScheduleIds.isNotEmpty()) {
-                                                        showDelaySchedulesDialog = true
-                                                    } else {
-                                                        Toast.makeText(context, context.tr("미룰 예약을 선택해주세요.", "Select schedules to delay."), Toast.LENGTH_SHORT).show()
-                                                    }
+                                                if (selectedScheduleIds.isNotEmpty()) {
+                                                    showDelaySchedulesDialog = true
+                                                } else {
+                                                    Toast.makeText(context, context.tr("미룰 예약을 선택해주세요.", "Select schedules to delay."), Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         )
@@ -1672,15 +1652,13 @@ fun SoundSchedulesScreen(
                                             icon = Icons.Default.AccessTime,
                                             label = tr("그룹 예약 시간 시프트", "Shift Group Times"),
                                             onClick = {
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                    val currentFilterGroup = groups.find { it.id == selectedFilterGroupId }
-                                                    if (currentFilterGroup != null) {
-                                                        groupPendingShiftAlarms = currentFilterGroup
-                                                    } else if (groups.isNotEmpty()) {
-                                                        groupPendingShiftAlarms = groups.first()
-                                                    } else {
-                                                        Toast.makeText(context, context.tr("편집할 그룹이 없습니다.", "No group to edit."), Toast.LENGTH_SHORT).show()
-                                                    }
+                                                val currentFilterGroup = groups.find { it.id == selectedFilterGroupId }
+                                                if (currentFilterGroup != null) {
+                                                    groupPendingShiftAlarms = currentFilterGroup
+                                                } else if (groups.isNotEmpty()) {
+                                                    groupPendingShiftAlarms = groups.first()
+                                                } else {
+                                                    Toast.makeText(context, context.tr("편집할 그룹이 없습니다.", "No group to edit."), Toast.LENGTH_SHORT).show()
                                                 }
                                             }
                                         )
@@ -1953,10 +1931,8 @@ fun SoundSchedulesScreen(
                                         IconButton(
                                             onClick = {
                                                 if (!isSelectionMode) {
-                                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                        com.example.alarm.PlaybackLogger.logEventIfEnabled(context, "UI_INTERACTION_MULTI_SELECT", "다중 선택 모드 진입 (상단 편집 아이콘)")
-                                                        onSelectionModeChange(true)
-                                                    }
+                                                    com.example.alarm.PlaybackLogger.logEventIfEnabled(context, "UI_INTERACTION_MULTI_SELECT", "다중 선택 모드 진입 (상단 편집 아이콘)")
+                                                    onSelectionModeChange(true)
                                                 }
                                             },
                                             enabled = !isSelectionMode
@@ -2028,10 +2004,8 @@ fun SoundSchedulesScreen(
                                         if (filterGroupSchedules.isNotEmpty()) {
                                             Surface(
                                                 onClick = {
-                                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                        targetSchedulesForBulkEdit = filterGroupSchedules.map { it.id }.toSet()
-                                                        showBulkEditDialog = true
-                                                    }
+                                                    targetSchedulesForBulkEdit = filterGroupSchedules.map { it.id }.toSet()
+                                                    showBulkEditDialog = true
                                                 },
                                                 shape = RoundedCornerShape(16.dp),
                                                 color = headerPillBg,
@@ -3129,10 +3103,8 @@ fun SoundSchedulesScreen(
                                 if (selectedScheduleIds.isNotEmpty()) {
                                     IconButton(
                                         onClick = {
-                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                targetSchedulesForBulkEdit = selectedScheduleIds
-                                                showBulkEditDialog = true
-                                            }
+                                            targetSchedulesForBulkEdit = selectedScheduleIds
+                                            showBulkEditDialog = true
                                         }
                                     ) {
                                         Icon(
@@ -3182,10 +3154,8 @@ fun SoundSchedulesScreen(
                                 if (selectedScheduleIds.isNotEmpty()) {
                                     IconButton(
                                         onClick = {
-                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                targetSchedulesToMove = selectedScheduleIds
-                                                showMoveGroupSheet = true
-                                            }
+                                            targetSchedulesToMove = selectedScheduleIds
+                                            showMoveGroupSheet = true
                                         }
                                     ) {
                                         Icon(
@@ -3201,10 +3171,8 @@ fun SoundSchedulesScreen(
                                 if (selectedScheduleIds.isNotEmpty()) {
                                     IconButton(
                                         onClick = {
-                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                targetSchedulesToCopy = selectedScheduleIds
-                                                showCopyGroupSheet = true
-                                            }
+                                            targetSchedulesToCopy = selectedScheduleIds
+                                            showCopyGroupSheet = true
                                         }
                                     ) {
                                         Icon(

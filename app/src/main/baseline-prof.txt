@@ -66,3 +66,21 @@ HSPLcom/example/ui/utils/ViscoelasticCardPhysicsManager;->**(**)**
 HSPLcom/example/ui/utils/ViscoelasticCardBody;->**(**)**
 HSPLcom/example/ui/utils/ViscoelasticCardMeshNode;->**(**)**
 HSPLcom/example/ui/utils/ViscoelasticChannelNode;->**(**)**
+
+# 5. Startup Navigation & CSAT Bell Stage
+HSPLcom/example/ui/viewmodel/NavigationViewModel;->**(**)**
+HSPLcom/example/ui/screens/TimerScreenKt;->**(**)**
+HSPLcom/example/ui/screens/TimerScreenKt$**;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatTimerViewModel;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatTimerViewModel$**;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatTimerUiState;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatClockStageKt;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatClockStageKt$**;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatTopMenusAndDockKt;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatTopMenusAndDockKt$**;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatTimetablePanelKt;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatTimetablePanelKt$**;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatSequenceEngine;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatEmbeddedData;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatExamHallSimulation;->**(**)**
+HSPLcom/example/ui/screens/timer/CsatAudioController;->**(**)**

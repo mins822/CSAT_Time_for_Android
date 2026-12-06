@@ -60,8 +60,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.billing.PremiumBillingManager
-import com.example.billing.PremiumFeatureArea
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
@@ -238,11 +236,7 @@ fun CsatBuilderModal(
                                 sizeDp = 38.dp,
                                 tier = CsatGlassTier.MODAL_CONTROL,
                                 enabled = state.canUndoDraft,
-                                onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onUndo()
-                                    }
-                                },
+                                onClick = onUndo,
                                 modifier = Modifier
                                     .graphicsLayer { alpha = if (state.canUndoDraft) 1f else 0.36f }
                                     .testTag("csat_builder_undo_btn")
@@ -255,11 +249,7 @@ fun CsatBuilderModal(
                                 sizeDp = 38.dp,
                                 tier = CsatGlassTier.MODAL_CONTROL,
                                 enabled = state.canRedoDraft,
-                                onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onRedo()
-                                    }
-                                },
+                                onClick = onRedo,
                                 modifier = Modifier
                                     .graphicsLayer { alpha = if (state.canRedoDraft) 1f else 0.36f }
                                     .testTag("csat_builder_redo_btn")
@@ -332,15 +322,7 @@ fun CsatBuilderModal(
                                     )
                                 }
                                 .clip(RoundedCornerShape(tabCorner))
-                                .clickable {
-                                    if (stepNum >= 2) {
-                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                            onSetStep(stepNum)
-                                        }
-                                    } else {
-                                        onSetStep(stepNum)
-                                    }
-                                }
+                                .clickable { onSetStep(stepNum) }
                                 .padding(
                                     horizontal = if (metrics.useHorizontalStepper) 13.dp else 9.dp,
                                     vertical = if (metrics.useHorizontalStepper) 9.dp else 7.dp
@@ -463,52 +445,34 @@ fun CsatBuilderModal(
                                     applyComboUpdate(comboGroups, comboInqCount, dens)
                                 },
                                 onResetComboIntervals = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        applyComboUpdate(comboGroups, comboInqCount, comboDensity, resetIntervals = true)
-                                    }
+                                    applyComboUpdate(comboGroups, comboInqCount, comboDensity, resetIntervals = true)
                                 },
                                 onSelectBookmarkFolder = { folderId ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onSelectBookmarkFolder(folderId)
-                                    }
+                                    onSelectBookmarkFolder(folderId)
                                 },
                                 onCreateFolder = { folderName ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onCreateFolder(folderName)
-                                    }
+                                    onCreateFolder(folderName)
                                 },
                                 onRenameFolder = { fId, fName ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onRenameFolder(fId, fName)
-                                    }
+                                    onRenameFolder(fId, fName)
                                 },
                                 onDeleteFolder = { fId ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onDeleteFolder(fId)
-                                    }
+                                    onDeleteFolder(fId)
                                 },
                                 onApplyBookmark = { bm ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onApplyBookmarkToDraft(bm)
-                                    }
+                                    onApplyBookmarkToDraft(bm)
                                 },
                                 onDeleteBookmark = { bm ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onDeleteBookmark(bm)
-                                    }
+                                    onDeleteBookmark(bm)
                                 },
                                 onMoveBookmarkToFolder = { bmId, fId ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onMoveBookmarkToFolder(bmId, fId)
-                                    }
+                                    onMoveBookmarkToFolder(bmId, fId)
                                 },
                                 onSaveBookmark = { name, folderId ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        if (onSaveDraftBookmarkToFolder != null) {
-                                            onSaveDraftBookmarkToFolder(name, folderId)
-                                        } else {
-                                            onSaveDraftAsBookmark(name)
-                                        }
+                                    if (onSaveDraftBookmarkToFolder != null) {
+                                        onSaveDraftBookmarkToFolder(name, folderId)
+                                    } else {
+                                        onSaveDraftAsBookmark(name)
                                     }
                                 }
                             )
@@ -603,11 +567,7 @@ fun CsatBuilderModal(
                                 enabled = true,
                                 compact = compactBuilder,
                                 palette = palette,
-                                onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        onSetStep(state.builderStep + 1)
-                                    }
-                                },
+                                onClick = { onSetStep(state.builderStep + 1) },
                                 modifier = Modifier.testTag("csat_builder_next_btn")
                             )
                         } else {
@@ -2348,12 +2308,10 @@ fun CsatReservationBuilderContent(
                             tier = CsatGlassTier.MODAL_CONTROL,
                             enabled = undoStack.isNotEmpty(),
                             onClick = {
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                    if (undoStack.isNotEmpty()) {
-                                        val prev = undoStack.removeAt(undoStack.lastIndex)
-                                        redoStack.add(draft)
-                                        draft = prev
-                                    }
+                                if (undoStack.isNotEmpty()) {
+                                    val prev = undoStack.removeAt(undoStack.lastIndex)
+                                    redoStack.add(draft)
+                                    draft = prev
                                 }
                             },
                             modifier = Modifier.graphicsLayer { alpha = if (undoStack.isNotEmpty()) 1f else 0.36f }
@@ -2366,12 +2324,10 @@ fun CsatReservationBuilderContent(
                             tier = CsatGlassTier.MODAL_CONTROL,
                             enabled = redoStack.isNotEmpty(),
                             onClick = {
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                    if (redoStack.isNotEmpty()) {
-                                        val next = redoStack.removeAt(redoStack.lastIndex)
-                                        undoStack.add(draft)
-                                        draft = next
-                                    }
+                                if (redoStack.isNotEmpty()) {
+                                    val next = redoStack.removeAt(redoStack.lastIndex)
+                                    undoStack.add(draft)
+                                    draft = next
                                 }
                             },
                             modifier = Modifier.graphicsLayer { alpha = if (redoStack.isNotEmpty()) 1f else 0.36f }
@@ -2428,15 +2384,7 @@ fun CsatReservationBuilderContent(
                             )
                         }
                         .clip(RoundedCornerShape(tabCorner))
-                        .clickable {
-                            if (stepNum >= 2) {
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                    builderStep = stepNum
-                                }
-                            } else {
-                                builderStep = stepNum
-                            }
-                        }
+                        .clickable { builderStep = stepNum }
                         .padding(
                             horizontal = if (metrics.useHorizontalStepper) 11.dp else 8.dp,
                             vertical = if (metrics.useHorizontalStepper) 7.dp else 6.dp
@@ -2554,82 +2502,64 @@ fun CsatReservationBuilderContent(
                             applyComboUpdate(comboGroups, comboInqCount, dens)
                         },
                         onResetComboIntervals = {
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                applyComboUpdate(comboGroups, comboInqCount, comboDensity, resetIntervals = true)
-                            }
+                            applyComboUpdate(comboGroups, comboInqCount, comboDensity, resetIntervals = true)
                         },
                         onSelectBookmarkFolder = { folderId ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                activeBookmarkFolderId = folderId
-                            }
+                            activeBookmarkFolderId = folderId
                         },
                         onCreateFolder = { name ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                val trimmed = name.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    val folder = CsatBookmarkFolder(id = "fld_${System.currentTimeMillis()}", name = trimmed)
-                                    val updated = bookmarkFolders + folder
-                                    bookmarkFolders = updated
-                                    activeBookmarkFolderId = folder.id
-                                    CsatPrefsStorage.saveBookmarkFolders(context, updated)
-                                }
+                            val trimmed = name.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val folder = CsatBookmarkFolder(id = "fld_${System.currentTimeMillis()}", name = trimmed)
+                                val updated = bookmarkFolders + folder
+                                bookmarkFolders = updated
+                                activeBookmarkFolderId = folder.id
+                                CsatPrefsStorage.saveBookmarkFolders(context, updated)
                             }
                         },
                         onRenameFolder = { folderId, newName ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                val trimmed = newName.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    val updated = bookmarkFolders.map { if (it.id == folderId) it.copy(name = trimmed) else it }
-                                    bookmarkFolders = updated
-                                    CsatPrefsStorage.saveBookmarkFolders(context, updated)
-                                }
+                            val trimmed = newName.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val updated = bookmarkFolders.map { if (it.id == folderId) it.copy(name = trimmed) else it }
+                                bookmarkFolders = updated
+                                CsatPrefsStorage.saveBookmarkFolders(context, updated)
                             }
                         },
                         onDeleteFolder = { folderId ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                val updatedFolders = bookmarkFolders.filterNot { it.id == folderId }
-                                val updatedBookmarks = bookmarks.map { if (it.folderId == folderId) it.copy(folderId = null) else it }
-                                bookmarkFolders = updatedFolders
-                                bookmarks = updatedBookmarks
-                                if (activeBookmarkFolderId == folderId) activeBookmarkFolderId = "ALL"
-                                CsatPrefsStorage.saveBookmarkFolders(context, updatedFolders)
-                                CsatPrefsStorage.saveBookmarks(context, updatedBookmarks)
-                            }
+                            val updatedFolders = bookmarkFolders.filterNot { it.id == folderId }
+                            val updatedBookmarks = bookmarks.map { if (it.folderId == folderId) it.copy(folderId = null) else it }
+                            bookmarkFolders = updatedFolders
+                            bookmarks = updatedBookmarks
+                            if (activeBookmarkFolderId == folderId) activeBookmarkFolderId = "ALL"
+                            CsatPrefsStorage.saveBookmarkFolders(context, updatedFolders)
+                            CsatPrefsStorage.saveBookmarks(context, updatedBookmarks)
                         },
                         onApplyBookmark = { bm ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                mutateDraft { bm.config }
-                            }
+                            mutateDraft { bm.config }
                         },
                         onDeleteBookmark = { bm ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                val updated = bookmarks.filterNot { it.id == bm.id }
-                                bookmarks = updated
-                                CsatPrefsStorage.saveBookmarks(context, updated)
-                            }
+                            val updated = bookmarks.filterNot { it.id == bm.id }
+                            bookmarks = updated
+                            CsatPrefsStorage.saveBookmarks(context, updated)
                         },
                         onMoveBookmarkToFolder = { bmId, targetFolderId ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                val updated = bookmarks.map { if (it.id == bmId) it.copy(folderId = targetFolderId) else it }
-                                bookmarks = updated
-                                CsatPrefsStorage.saveBookmarks(context, updated)
-                            }
+                            val updated = bookmarks.map { if (it.id == bmId) it.copy(folderId = targetFolderId) else it }
+                            bookmarks = updated
+                            CsatPrefsStorage.saveBookmarks(context, updated)
                         },
                         onSaveBookmark = { name, folderId ->
-                            PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                val trimmed = name.trim()
-                                if (trimmed.isNotEmpty()) {
-                                    val resolvedFolder = folderId ?: activeBookmarkFolderId.takeIf { it != "ALL" && it != "UNFILED" }
-                                    val newBm = CsatBookmark(
-                                        id = "bm_${System.currentTimeMillis()}",
-                                        name = trimmed,
-                                        folderId = resolvedFolder,
-                                        config = draft
-                                    )
-                                    val updated = bookmarks + newBm
-                                    bookmarks = updated
-                                    CsatPrefsStorage.saveBookmarks(context, updated)
-                                }
+                            val trimmed = name.trim()
+                            if (trimmed.isNotEmpty()) {
+                                val resolvedFolder = folderId ?: activeBookmarkFolderId.takeIf { it != "ALL" && it != "UNFILED" }
+                                val newBm = CsatBookmark(
+                                    id = "bm_${System.currentTimeMillis()}",
+                                    name = trimmed,
+                                    folderId = resolvedFolder,
+                                    config = draft
+                                )
+                                val updated = bookmarks + newBm
+                                bookmarks = updated
+                                CsatPrefsStorage.saveBookmarks(context, updated)
                             }
                         }
                     )
@@ -2727,15 +2657,7 @@ fun CsatReservationBuilderContent(
                                             color = if (isStartTarget) palette.ctaSaveBg else palette.divider,
                                             shape = RoundedCornerShape(999.dp)
                                         )
-                                        .clickable {
-                                            if (idx == 0) {
-                                                onSelectStartNodeId(row.node.id)
-                                            } else {
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                                    onSelectStartNodeId(row.node.id)
-                                                }
-                                            }
-                                        }
+                                        .clickable { onSelectStartNodeId(row.node.id) }
                                         .padding(horizontal = 11.dp, vertical = 5.dp)
                                 ) {
                                     Text(
@@ -2837,11 +2759,7 @@ fun CsatReservationBuilderContent(
                                 enabled = true,
                                 compact = compactBuilder,
                                 palette = palette,
-                                onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                        builderStep += 1
-                                    }
-                                }
+                                onClick = { builderStep += 1 }
                             )
                         } else {
                             BuilderPillCtaButton(

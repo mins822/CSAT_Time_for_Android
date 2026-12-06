@@ -1578,7 +1578,7 @@ private fun DrawScope.drawClothLiftTempShading(
     val clampedH = H.coerceIn(0f, 1.25f)
     val shadowBase = if (isDarkTheme) Color.Black else Color(0xFF8C8C8C)
     val highlightBase = if (isDarkTheme) Color(0xFF34363A) else Color(0xFFFFFFFF)
-    val apron = (0.14f * clampedH * ref).coerceAtLeast(3f)
+    val apron = (0.11f * clampedH * ref).coerceAtLeast(2.5f)
     val shift = apron * 0.42f
 
     // 1. 우하단 소프트 그림자 (단일 패스)
@@ -1589,7 +1589,7 @@ private fun DrawScope.drawClothLiftTempShading(
         hw = hw + apron * 0.32f,
         hh = hh + apron * 0.32f,
         param = param + apron * 0.22f,
-        color = shadowBase.copy(alpha = (if (isDarkTheme) 0.26f else 0.14f) * clampedH * alphaScale)
+        color = shadowBase.copy(alpha = (if (isDarkTheme) 0.14f else 0.08f) * clampedH * alphaScale)
     )
     // 2. 좌상단 에이프런 하이라이트 (단일 패스)
     drawFallbackShape(
@@ -1599,7 +1599,7 @@ private fun DrawScope.drawClothLiftTempShading(
         hw = hw + apron * 0.14f,
         hh = hh + apron * 0.14f,
         param = param + apron * 0.10f,
-        color = highlightBase.copy(alpha = (if (isDarkTheme) 0.14f else 0.42f) * clampedH * alphaScale)
+        color = highlightBase.copy(alpha = (if (isDarkTheme) 0.08f else 0.23f) * clampedH * alphaScale)
     )
 }
 
@@ -1739,17 +1739,17 @@ private fun DrawScope.drawClothLiftElementFallback(
     val lightT = uB.coerceIn(0f, 1f)
     val shadowBase = androidx.compose.ui.graphics.lerp(Color.Black, Color(0xFF8C8C8C), lightT)
     val highlightBase = androidx.compose.ui.graphics.lerp(Color(0xFF34363A), Color(0xFFFFFFFF), lightT)
-    val apronSpread = (0.16f * H * ref).coerceAtLeast(3.5f)
+    val apronSpread = (0.12f * H * ref).coerceAtLeast(3.0f)
     val shadowShift = apronSpread * 0.44f
     val highlightShift = apronSpread * 0.22f
-    val baseShAlpha = 0.28f + (0.14f - 0.28f) * lightT
-    val baseHiAlpha = 0.20f + (0.60f - 0.20f) * lightT
+    val baseShAlpha = 0.15f + (0.08f - 0.15f) * lightT
+    val baseHiAlpha = 0.11f + (0.33f - 0.11f) * lightT
 
     // 1. 우하단 투사 소프트 그림자
     for (layer in 3 downTo 1) {
         val frac = layer / 3f
         val expand = apronSpread * frac
-        val shAlpha = (baseShAlpha * H * (1.15f - frac * 0.7f)).coerceIn(0f, 0.45f)
+        val shAlpha = (baseShAlpha * H * (1.15f - frac * 0.7f)).coerceIn(0f, 0.26f)
         drawFallbackShape(
             type = type,
             cx = cx + shadowShift * frac,
@@ -1776,13 +1776,13 @@ private fun DrawScope.drawClothLiftElementFallback(
     val selFactor = ((H - 1.02f) / 0.14f).coerceIn(0f, 1f)
     if (selFactor > 0.01f) {
         val selInner = androidx.compose.ui.graphics.lerp(
-            Color(0xFFF2F2F4).copy(alpha = 0.26f * selFactor),
-            Color(0xFFFFFFFF).copy(alpha = 0.56f * selFactor),
+            Color(0xFFF2F2F4).copy(alpha = 0.15f * selFactor),
+            Color(0xFFFFFFFF).copy(alpha = 0.32f * selFactor),
             lightT
         )
         val selMid = androidx.compose.ui.graphics.lerp(
-            Color(0xFFCACAD0).copy(alpha = 0.13f * selFactor),
-            Color(0xFFE5E5E5).copy(alpha = 0.24f * selFactor),
+            Color(0xFFCACAD0).copy(alpha = 0.08f * selFactor),
+            Color(0xFFE5E5E5).copy(alpha = 0.14f * selFactor),
             lightT
         )
         val selBrush = Brush.radialGradient(
@@ -1803,8 +1803,8 @@ private fun DrawScope.drawClothLiftElementFallback(
 
     // 4. 베벨 림 라이트
     val rimAlphaScale = if (ambientEnabled) 0.92f else 1.0f
-    val rimHiAlpha = 0.26f + (0.72f - 0.26f) * lightT
-    val rimShAlpha = 0.32f + (0.18f - 0.32f) * lightT
+    val rimHiAlpha = 0.14f + (0.40f - 0.14f) * lightT
+    val rimShAlpha = 0.18f + (0.10f - 0.18f) * lightT
     val rimBrush = Brush.linearGradient(
         colors = listOf(
             highlightBase.copy(alpha = rimHiAlpha * H.coerceIn(0f, 1.2f) * rimAlphaScale),
@@ -1949,7 +1949,7 @@ float sdf(float2 f) {
 float memz(float d, float H, float ref) {
     float fil = 0.036 * (1.3 - 0.3 * H) * ref;
     float L = 0.135 * (0.55 + 0.45 * sqrt(max(H, 0.0))) * ref;
-    float h = 0.34 * H * ref;
+    float h = 0.22 * H * ref;
     float s = clamp((d + fil) / max(2.0 * fil, 0.001), 0.0, 1.0);
     float de = max(d - fil, 0.0) + fil * s * s * s * (2.0 - s);
     float u = de / max(L, 0.001);
@@ -1978,7 +1978,7 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
-    float peakH = 0.34 * H * ref;
+    float peakH = 0.22 * H * ref;
     float fil = 0.036 * (1.3 - 0.3 * H) * ref;
     float2 qAbs = abs(dPos);
     float d = sdf(fragCoord);
@@ -2001,7 +2001,7 @@ half4 main(float2 fragCoord) {
         // 선택·드래그 시 테두리 없이 바깥(0)에서 안쪽으로 스며드는 무채색 그라데이션
         float sel = clamp((H - 1.02) / 0.14, 0.0, 1.0);
         if (sel > 0.001 && hb > 0.001) {
-            float normVal = hb / max(0.34 * ref, 1.0);
+            float normVal = hb / max(0.22 * ref, 1.0);
             float edgeFade = smoothstep(0.03, 0.96, normVal);
             float2 rel = dPos / max(uHalf, float2(1.0));
             float diag = clamp(0.72 - 0.30 * (rel.x * 0.707 + rel.y * 0.707), 0.28, 1.0);
@@ -2030,7 +2030,7 @@ half4 main(float2 fragCoord) {
         float weaveScale = 1.9 * (2.0 / max(uDpr, 1.0));
         float2 wv = fragCoord * weaveScale;
         float weaveFade = smoothstep(0.0, 0.06 * peakH + 0.01, hb);
-        mb = (0.01 * weaveFade) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
+        mb = (0.006 * weaveFade) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
     }
 
     float3 n = normalize(float3(-g - mb, 1.0));
@@ -2065,11 +2065,11 @@ half4 main(float2 fragCoord) {
 
     half4 darkOut = half4(0.0);
     if (uB < 0.999) {
-        float darkA = clamp((1.0 - sh) * 0.76 + max(-diff, 0.0) * 0.46, 0.0, 0.88) * shOuterFade;
-        float hiA = clamp(max(diff, 0.0) * 0.95 + selGlow * 0.44, 0.0, 0.84) * hiOuterFade;
+        float darkA = clamp((1.0 - sh) * 0.60 + max(-diff, 0.0) * 0.36, 0.0, 0.62) * shOuterFade;
+        float hiA = clamp(max(diff, 0.0) * 0.74 + selGlow * 0.26, 0.0, 0.58) * hiOuterFade;
         float sumA = darkA + hiA;
         if (sumA > 0.001) {
-            float scaleA = sumA > 0.90 ? (0.90 / sumA) : 1.0;
+            float scaleA = sumA > 0.64 ? (0.64 / sumA) : 1.0;
             float dA = darkA * scaleA;
             float hA = hiA * scaleA;
             float3 hiTint = mix(float3(0.32, 0.33, 0.35), float3(0.86, 0.87, 0.89), clamp(selGlow * 1.25, 0.0, 1.0));
@@ -2084,13 +2084,13 @@ half4 main(float2 fragCoord) {
     half4 lightOut = half4(0.0);
     if (uB > 0.001) {
         float shadeMul = (1.0 + min(gg, 0.0)) * (1.0 - 0.34 * (1.0 - sh));
-        float darkBoost = mix(1.16, 1.24, uAmbient);
-        float hiBoost = mix(4.8, 5.2, uAmbient);
-        float darkA = clamp((1.0 - shadeMul) * darkBoost, 0.0, 0.88) * shOuterFade;
-        float hiA = clamp(max(gg, 0.0) * hiBoost + selGlow * 0.64, 0.0, 0.88) * hiOuterFade;
+        float darkBoost = mix(0.90, 0.96, uAmbient);
+        float hiBoost = mix(3.6, 3.9, uAmbient);
+        float darkA = clamp((1.0 - shadeMul) * darkBoost, 0.0, 0.60) * shOuterFade;
+        float hiA = clamp(max(gg, 0.0) * hiBoost + selGlow * 0.38, 0.0, 0.58) * hiOuterFade;
         float sumA = darkA + hiA;
         if (sumA > 0.001) {
-            float scaleA = sumA > 0.90 ? (0.90 / sumA) : 1.0;
+            float scaleA = sumA > 0.62 ? (0.62 / sumA) : 1.0;
             float dA = darkA * scaleA;
             float hA = hiA * scaleA;
             float3 premul = float3(0.18, 0.18, 0.18) * dA + float3(1.0, 1.0, 1.0) * hA;

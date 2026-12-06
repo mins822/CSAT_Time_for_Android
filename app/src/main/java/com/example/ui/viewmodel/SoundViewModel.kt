@@ -169,6 +169,8 @@ class SoundViewModel(
     private val _isInitialDataLoaded = MutableStateFlow(false)
     val isInitialDataLoaded: StateFlow<Boolean> = _isInitialDataLoaded.asStateFlow()
 
+    private val hasSyncedBundledCsatBells = java.util.concurrent.atomic.AtomicBoolean(false)
+
     private val _selectedGroupFilter = MutableStateFlow<Long?>(null) // null = ungrouped
     val selectedGroupFilter: StateFlow<Long?> = _selectedGroupFilter.asStateFlow()
 
@@ -596,10 +598,7 @@ class SoundViewModel(
         }
 
         // UI 데이터 방출 완료 후 유휴 백그라운드(Dispatchers.Default)에서 비동기로 용량 및 시스템 메모리 로깅 처리
-        // + 기존 설치 DB에도 내장 수능 타종 37개 음원이 누락 없이 등록되도록 백그라운드 동기화 수행
-        viewModelScope.launch(Dispatchers.IO) {
-            ensureBundledCsatBellsRegistered()
-        }
+        // 내장 수능 타종 37개 음원 DB 등록은 첫 프레임 표시 후 warmUpAfterFirstFrame()에서 1회 실행
         viewModelScope.launch(Dispatchers.Default) {
             _isInitialDataLoaded.first { it }
             launch(Dispatchers.IO) {
@@ -709,7 +708,13 @@ class SoundViewModel(
     }
 
     fun warmUpAfterFirstFrame() {
-        // 3단계(유휴 시간) 진단 전용 작업: 중복 Room Flow 구독이나 allCustomSounds 강제 구독 없이
+        // 3단계(유휴 시간) 작업: 내장 수능 타종 DB 동기화를 첫 프레임 이후 Dispatchers.IO에서 1회 수행
+        if (hasSyncedBundledCsatBells.compareAndSet(false, true)) {
+            viewModelScope.launch(Dispatchers.IO) {
+                ensureBundledCsatBellsRegistered()
+            }
+        }
+        // 진단 전용 작업: 중복 Room Flow 구독이나 allCustomSounds 강제 구독 없이
         // 이미 공유 Flow에 로드된 메모리 상태만 읽어 RAM 추정치를 기록합니다.
         if (!_playbackLoggingEnabled.value) return
         viewModelScope.launch(Dispatchers.Default) {

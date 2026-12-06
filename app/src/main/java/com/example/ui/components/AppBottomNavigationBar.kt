@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -82,7 +83,8 @@ fun AppBottomNavigationBar(
     enableHaptic: Boolean = true,
     onGestureStateChange: (GestureScaleState) -> Unit = {},
     forceDarkTheme: Boolean? = null,
-    pillCutoutHolder: BottomNavPillCutoutHolder? = null
+    pillCutoutHolder: BottomNavPillCutoutHolder? = null,
+    backdropBlurHolder: NavBackdropBlurHolder? = null
 ) {
     val navItems = rememberPrimaryNavItems()
     val itemCount = navItems.size
@@ -138,17 +140,23 @@ fun AppBottomNavigationBar(
     }
 
     val pillRadiusPx = with(density) { 38.dp.toPx() }
-    DisposableEffect(pillCutoutHolder) {
+    DisposableEffect(pillCutoutHolder, backdropBlurHolder) {
         onDispose {
             pillCutoutHolder?.clear()
+            backdropBlurHolder?.clear(owner = "bottom_nav")
         }
     }
 
     // 사운드 탭 카드와 동일한 중립 무채색 내부 데이터 박스 토큰 (현재 열린 창 디스플레이 모드 연동 + 강조 표시 테두리 제거)
     val systemIsDarkCloth = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isDarkCloth = forceDarkTheme ?: systemIsDarkCloth
-    val targetNavSurfaceBg = if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
-    val targetActivePillBg = if (isDarkCloth) Color(0x22FFFFFF) else Color(0x12000000)
+    val hasBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurHolder != null
+    val targetNavSurfaceBg = if (hasBackdropBlur) {
+        if (isDarkCloth) Color(0x9C121317) else Color(0xADFFFFFF)
+    } else {
+        if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
+    }
+    val targetActivePillBg = if (isDarkCloth) Color(0x28FFFFFF) else Color(0x14000000)
     val targetSelectedContentColor = if (isDarkCloth == systemIsDarkCloth) {
         MaterialTheme.colorScheme.onSurface
     } else if (isDarkCloth) {
@@ -162,7 +170,14 @@ fun AppBottomNavigationBar(
         Color(0xFFCAC4D0)
     } else {
         Color(0xFF49454F)
-    }).copy(alpha = if (isDarkCloth) 0.72f else 0.68f)
+    }).copy(
+        alpha = when {
+            hasBackdropBlur && isDarkCloth -> 0.78f
+            hasBackdropBlur -> 0.74f
+            isDarkCloth -> 0.72f
+            else -> 0.68f
+        }
+    )
 
     val navSurfaceBg by animateColorAsState(targetNavSurfaceBg, tween(240), label = "bottomNavSurfaceBg")
     val activePillBg by animateColorAsState(targetActivePillBg, tween(240), label = "bottomNavActivePillBg")
@@ -205,8 +220,15 @@ fun AppBottomNavigationBar(
             modifier = Modifier
                 .fillMaxSize()
                 .onGloballyPositioned { coords ->
-                    if (pillCutoutHolder != null && coords.isAttached) {
-                        pillCutoutHolder.updatePillBounds(coords.boundsInRoot(), pillRadiusPx)
+                    if (coords.isAttached) {
+                        val rootBounds = coords.boundsInRoot()
+                        pillCutoutHolder?.updatePillBounds(rootBounds, pillRadiusPx)
+                        backdropBlurHolder?.updateBounds(
+                            boundsInRoot = rootBounds,
+                            radiusPx = pillRadiusPx,
+                            alpha = 1f,
+                            owner = "bottom_nav"
+                        )
                     }
                 }
                 .graphicsLayer {

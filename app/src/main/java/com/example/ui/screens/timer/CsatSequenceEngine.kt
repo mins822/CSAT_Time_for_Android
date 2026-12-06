@@ -109,7 +109,11 @@ object CsatSequenceEngine {
         val validIdSet = CsatEmbeddedData.CUE_NODE_BY_ID.keys
         val rawIds = cfg?.selectedIds.orEmpty().filter { it in validIdSet }.distinct()
         val finalIds = if (rawIds.isEmpty()) CsatEmbeddedData.DEFAULT_SEQUENCE_CONFIG.selectedIds else rawIds
-        val orderedIds = CsatEmbeddedData.CUE_NODES.map { it.id }.filter { it in finalIds }
+        val finalIdSet = finalIds.toHashSet()
+        val orderedIds = CsatEmbeddedData.CUE_NODES.mapNotNull { node ->
+            if (node.id in finalIdSet) node.id else null
+        }
+        val orderedIdSet = orderedIds.toHashSet()
 
         val cleanIntervals = mutableMapOf<String, Int>()
         cfg?.intervalSecMap?.forEach { (k, v) ->
@@ -118,7 +122,7 @@ object CsatSequenceEngine {
             }
         }
 
-        val cleanMuted = cfg?.mutedIds.orEmpty().filter { it in orderedIds }.distinct()
+        val cleanMuted = cfg?.mutedIds.orEmpty().filter { it in orderedIdSet }.distinct()
         val cleanStart = cfg?.startTimeSec?.let { ((it % 86400) + 86400) % 86400 }
 
         return CsatSequenceConfig(
@@ -131,7 +135,8 @@ object CsatSequenceEngine {
 
     fun analyzeSequenceConfig(cfgInput: CsatSequenceConfig): CsatSequenceAnalysis {
         val cfg = validateConfig(cfgInput)
-        val orderedNodes = CsatEmbeddedData.CUE_NODES.filter { it.id in cfg.selectedIds }
+        val selectedIdSet = cfg.selectedIds.toHashSet()
+        val orderedNodes = CsatEmbeddedData.CUE_NODES.filter { it.id in selectedIdSet }
         val mutedSet = cfg.mutedIds.toSet()
         val rows = mutableListOf<CsatSequenceRow>()
         var relOffset = 0

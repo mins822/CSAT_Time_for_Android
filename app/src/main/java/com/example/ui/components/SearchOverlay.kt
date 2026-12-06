@@ -193,8 +193,75 @@ fun SearchOverlay(
     pullThresholdPx: Float = 0f,
     showBackdrop: Boolean = true
 ) {
+    val density = LocalDensity.current
+    val effectivePullThresholdPx = if (pullThresholdPx > 1f) {
+        pullThresholdPx
+    } else {
+        with(density) { 144.dp.toPx() }
+    }
+    val targetProgress = when {
+        isSearchActive -> 1f
+        isPreviewPulling -> (pullOffsetPx / effectivePullThresholdPx).coerceIn(0f, 1f)
+        else -> 0f
+    }
+    val progress by com.example.ui.utils.rememberViscoelasticFloatAsState(
+        targetValue = targetProgress,
+        profile = com.example.ui.utils.ViscoelasticProfilePresets.SNAPPY_UI_TRANSITION,
+        impulseVelocity = 0f,
+        label = "progress"
+    )
+    val clampedProgress = progress.coerceIn(0f, 1f)
+
+    if (clampedProgress <= 0.005f && !isSearchActive && !isPreviewPulling) return
+
+    SearchOverlayContent(
+        isSearchActive = isSearchActive,
+        clampedProgress = clampedProgress,
+        onClose = onClose,
+        viewModel = viewModel,
+        selectedTab = selectedTab,
+        globalSearchEnabled = globalSearchEnabled,
+        onClickSchedule = onClickSchedule,
+        onClickGroup = onClickGroup,
+        onClickCustomSound = onClickCustomSound,
+        onSelectSetting = onSelectSetting,
+        onDeveloperModeToggle = onDeveloperModeToggle,
+        onActivationFailure = onActivationFailure,
+        pillWidth = pillWidth,
+        wideStartOffset = wideStartOffset,
+        isWideScreen = isWideScreen,
+        forceDarkTheme = forceDarkTheme,
+        isBarWidthAnimating = isBarWidthAnimating,
+        isPreviewPulling = isPreviewPulling,
+        showBackdrop = showBackdrop
+    )
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun SearchOverlayContent(
+    isSearchActive: Boolean,
+    clampedProgress: Float,
+    onClose: () -> Unit,
+    viewModel: com.example.ui.viewmodel.SoundViewModel,
+    selectedTab: Int,
+    globalSearchEnabled: Boolean,
+    onClickSchedule: (SoundSchedule) -> Unit,
+    onClickGroup: (SoundGroup) -> Unit,
+    onClickCustomSound: (CustomSound) -> Unit,
+    onSelectSetting: (SettingSearchResult) -> Unit,
+    onDeveloperModeToggle: (Boolean) -> Unit,
+    onActivationFailure: (String?) -> Unit,
+    pillWidth: Dp?,
+    wideStartOffset: Dp?,
+    isWideScreen: Boolean,
+    forceDarkTheme: Boolean?,
+    isBarWidthAnimating: Boolean,
+    isPreviewPulling: Boolean,
+    showBackdrop: Boolean
+) {
     val context = LocalContext.current
-    
+
     val schedules by if (isSearchActive) viewModel.allSchedules.collectAsState() else remember { mutableStateOf(emptyList()) }
     val groups by if (isSearchActive) viewModel.allGroups.collectAsState() else remember { mutableStateOf(emptyList()) }
     val customSounds by if (isSearchActive) viewModel.allCustomSounds.collectAsState() else remember { mutableStateOf(emptyList()) }
@@ -625,27 +692,6 @@ fun SearchOverlay(
     var showDeveloperActivationDialog by remember { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
-    
-    val density = LocalDensity.current
-    val effectivePullThresholdPx = if (pullThresholdPx > 1f) {
-        pullThresholdPx
-    } else {
-        with(density) { 144.dp.toPx() }
-    }
-    val targetProgress = when {
-        isSearchActive -> 1f
-        isPreviewPulling -> (pullOffsetPx / effectivePullThresholdPx).coerceIn(0f, 1f)
-        else -> 0f
-    }
-    val progress by com.example.ui.utils.rememberViscoelasticFloatAsState(
-        targetValue = targetProgress,
-        profile = com.example.ui.utils.ViscoelasticProfilePresets.SNAPPY_UI_TRANSITION,
-        impulseVelocity = 0f,
-        label = "progress"
-    )
-    val clampedProgress = progress.coerceIn(0f, 1f)
-
-    if (clampedProgress <= 0.005f && !isSearchActive && !isPreviewPulling) return
 
     // 🔙 뒤로가기 누를 때 검색어 초기화 또는 검색창 닫기 (검색 활성 상태일 때만 동작하여 편집 모드/드로어 뒤로가기 방해 방지)
     BackHandler(enabled = isSearchActive || isPreviewPulling) {

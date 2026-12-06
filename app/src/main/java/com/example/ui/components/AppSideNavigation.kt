@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -31,6 +32,7 @@ import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -97,7 +99,9 @@ fun AppSidebarRail(
     enableHaptic: Boolean = true,
     onGestureStateChange: (GestureScaleState) -> Unit = {},
     sidebarWidth: Dp? = null,
-    forceDarkTheme: Boolean? = null
+    forceDarkTheme: Boolean? = null,
+    backdropBlurHolder: NavBackdropBlurHolder? = null,
+    visibilityAlpha: Float = 1f
 ) {
     val navItems = rememberPrimaryNavItems()
     val itemCount = navItems.size
@@ -153,11 +157,25 @@ fun AppSidebarRail(
         }
     }
 
+    DisposableEffect(backdropBlurHolder) {
+        onDispose {
+            backdropBlurHolder?.clear(owner = "sidebar_rail")
+        }
+    }
+    SideEffect {
+        backdropBlurHolder?.updateAlpha(visibilityAlpha, owner = "sidebar_rail")
+    }
+
     // 현재 열린 창의 디스플레이 모드에 연동되는 중립 무채색 캡슐 팔레트 (강조 알약 테두리 없음)
     val systemIsDarkCloth = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isDarkCloth = forceDarkTheme ?: systemIsDarkCloth
-    val targetRailSurfaceBg = if (isDarkCloth) Color(0xE0141519) else Color(0xF4FFFFFF)
-    val targetActivePillBg = if (isDarkCloth) Color(0x28FFFFFF) else Color(0x12000000)
+    val hasBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurHolder != null
+    val targetRailSurfaceBg = if (hasBackdropBlur) {
+        if (isDarkCloth) Color(0x9E141519) else Color(0xB2FFFFFF)
+    } else {
+        if (isDarkCloth) Color(0xE0141519) else Color(0xF4FFFFFF)
+    }
+    val targetActivePillBg = if (isDarkCloth) Color(0x2AFFFFFF) else Color(0x14000000)
     val targetSelectedContentColor = if (isDarkCloth == systemIsDarkCloth) {
         MaterialTheme.colorScheme.onSurface
     } else if (isDarkCloth) {
@@ -171,7 +189,14 @@ fun AppSidebarRail(
         Color(0xFFD0CAD6)
     } else {
         Color(0xFF49454F)
-    }).copy(alpha = if (isDarkCloth) 0.80f else 0.72f)
+    }).copy(
+        alpha = when {
+            hasBackdropBlur && isDarkCloth -> 0.84f
+            hasBackdropBlur -> 0.76f
+            isDarkCloth -> 0.80f
+            else -> 0.72f
+        }
+    )
 
     val railSurfaceBg by animateColorAsState(targetRailSurfaceBg, tween(240), label = "railSurfaceBg")
     val activePillBg by animateColorAsState(targetActivePillBg, tween(240), label = "railActivePillBg")
@@ -193,6 +218,17 @@ fun AppSidebarRail(
             modifier = Modifier
                 .width(SIDEBAR_RAIL_CAPSULE_WIDTH_DP)
                 .fillMaxHeight()
+                .onGloballyPositioned { coords ->
+                    if (backdropBlurHolder != null && coords.isAttached) {
+                        val radiusPx = coords.size.width * 0.5f
+                        backdropBlurHolder.updateBounds(
+                            boundsInRoot = coords.boundsInRoot(),
+                            radiusPx = radiusPx,
+                            alpha = visibilityAlpha,
+                            owner = "sidebar_rail"
+                        )
+                    }
+                }
                 .graphicsLayer {
                     clip = false
                     compositingStrategy = CompositingStrategy.Auto

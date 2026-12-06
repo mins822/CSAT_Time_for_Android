@@ -112,8 +112,6 @@ import com.example.data.model.SoundSchedule
 import kotlin.math.roundToInt
 
 import androidx.compose.runtime.saveable.rememberSaveable
-import com.example.billing.PremiumBillingManager
-import com.example.billing.PremiumFeatureArea
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
@@ -1442,13 +1440,7 @@ fun EditScheduleDialog(
                                 FilterChip(
                                     selected = isSelected,
                                     onClick = {
-                                        if (modeKey == "COUNTDOWN") {
-                                            cardDisplayMode = modeKey
-                                        } else {
-                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SCHEDULE_GROUP) {
-                                                cardDisplayMode = modeKey
-                                            }
-                                        }
+                                        cardDisplayMode = modeKey
                                     },
                                     label = {
                                         Text(
@@ -1659,13 +1651,7 @@ fun EditScheduleDialog(
                                                             selectedSoundTitle = label
                                                         }
                                                     }
-                                                    if (idx == 0) {
-                                                        applyStartStage()
-                                                    } else {
-                                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.BELL_EDITING) {
-                                                            applyStartStage()
-                                                        }
-                                                    }
+                                                    applyStartStage()
                                                 },
                                                 shape = RoundedCornerShape(14.dp),
                                                 color = if (isSelectedStart) colorScheme.primaryContainer else Color.Transparent,
@@ -1919,9 +1905,7 @@ fun EditScheduleDialog(
                                         Slider(
                                             value = track.volume,
                                             onValueChange = { newVol ->
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
-                                                    soundTracksState[index] = track.copy(volume = newVol)
-                                                }
+                                                soundTracksState[index] = track.copy(volume = newVol)
                                             },
                                             modifier = Modifier.weight(1f)
                                         )
@@ -1947,13 +1931,7 @@ fun EditScheduleDialog(
                                                 PillChip(
                                                     selected = track.repeatMode == mode,
                                                     onClick = {
-                                                        if (mode == "COUNT" && track.repeatValue <= 1) {
-                                                            soundTracksState[index] = track.copy(repeatMode = mode)
-                                                        } else {
-                                                            PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
-                                                                soundTracksState[index] = track.copy(repeatMode = mode)
-                                                            }
-                                                        }
+                                                        soundTracksState[index] = track.copy(repeatMode = mode)
                                                     },
                                                     text = label
                                                 )
@@ -1971,13 +1949,7 @@ fun EditScheduleDialog(
                                                 value = track.repeatValue.toFloat(),
                                                 onValueChange = { newVal ->
                                                     val targetVal = newVal.toInt().coerceAtLeast(1)
-                                                    if (targetVal <= 1 && track.repeatMode == "COUNT") {
-                                                        soundTracksState[index] = track.copy(repeatValue = 1)
-                                                    } else {
-                                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
-                                                            soundTracksState[index] = track.copy(repeatValue = targetVal)
-                                                        }
-                                                    }
+                                                    soundTracksState[index] = track.copy(repeatValue = targetVal)
                                                 },
                                                 valueRange = 1f..60f,
                                                 steps = 59,
@@ -1993,9 +1965,7 @@ fun EditScheduleDialog(
                         if (soundTracksState.size < 5) {
                             OutlinedButton(
                                 onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.ADVANCED_SOUND) {
-                                        soundTracksState.add(com.example.data.model.SoundTrack("", "", 0.8f, "COUNT", 1))
-                                    }
+                                    soundTracksState.add(com.example.data.model.SoundTrack("", "", 0.8f, "COUNT", 1))
                                 },
                                 modifier = Modifier.fillMaxWidth(),
                                 border = androidx.compose.foundation.BorderStroke(1.dp, colorScheme.outlineVariant)

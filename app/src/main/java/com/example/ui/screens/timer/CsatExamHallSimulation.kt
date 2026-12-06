@@ -123,7 +123,20 @@ data class CsatExamHallSchedule(
     val writeDensityPerMin: IntArray,
     val totalTurns: Int,
     val turnsPerStudent: Double
-)
+) {
+    companion object {
+        val EMPTY = CsatExamHallSchedule(
+            subjectKey = "",
+            durationMin = 80,
+            otherSeats = emptyList(),
+            events = emptyList(),
+            turnDensityPerMin = IntArray(0),
+            writeDensityPerMin = IntArray(0),
+            totalTurns = 0,
+            turnsPerStudent = 0.0
+        )
+    }
+}
 
 data class CsatExamHallPrepareSchedule(
     val events: List<CsatExamHallEvent>,

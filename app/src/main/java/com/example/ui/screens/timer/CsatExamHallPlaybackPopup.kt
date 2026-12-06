@@ -49,8 +49,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.example.billing.PremiumBillingManager
-import com.example.billing.PremiumFeatureArea
 import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
 import com.example.utils.tr
@@ -235,11 +233,7 @@ fun CsatExamHallPlaybackPopupCard(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     role = Role.Checkbox,
-                                    onClick = {
-                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                            onToggleExamHallEnabled(!ehSettings.enabled)
-                                        }
-                                    }
+                                    onClick = { onToggleExamHallEnabled(!ehSettings.enabled) }
                                 )
                                 .padding(vertical = 2.dp)
                                 .testTag("eh_enabled_row"),
@@ -271,11 +265,7 @@ fun CsatExamHallPlaybackPopupCard(
                             }
                             CsatGlassCheckbox(
                                 checked = ehSettings.enabled,
-                                onCheckedChange = { enabled ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                        onToggleExamHallEnabled(enabled)
-                                    }
-                                },
+                                onCheckedChange = { enabled -> onToggleExamHallEnabled(enabled) },
                                 palette = palette,
                                 sizeDp = 18.dp,
                                 modifier = Modifier.testTag("eh_enabled_checkbox")
@@ -329,11 +319,7 @@ fun CsatExamHallPlaybackPopupCard(
                                 label = playBtnLabel,
                                 isActive = playBtnActive,
                                 palette = palette,
-                                onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                        onClickExamHallPlayAction()
-                                    }
-                                },
+                                onClick = onClickExamHallPlayAction,
                                 heightDp = 33.dp,
                                 cornerRadius = 10.dp,
                                 contentPadding = PaddingValues(horizontal = 14.dp),
@@ -405,11 +391,7 @@ fun CsatExamHallPlaybackPopupCard(
                                             isOccupied = isOccupied,
                                             pulseCategory = if (isMe) null else pulseCat,
                                             palette = palette,
-                                            onClick = {
-                                                PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                                    onSelectSeat(col, row)
-                                                }
-                                            },
+                                            onClick = { onSelectSeat(col, row) },
                                             modifier = Modifier
                                                 .weight(1f)
                                                 .testTag("eh_seat_${col + 1}_${row + 1}")
@@ -433,9 +415,7 @@ fun CsatExamHallPlaybackPopupCard(
                             valueText = "${ehSettings.volume}%",
                             palette = palette,
                             onFractionChange = { frac ->
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                    onNoiseVolumeChange((frac * 100f).roundToInt().coerceIn(0, 100))
-                                }
+                                onNoiseVolumeChange((frac * 100f).roundToInt().coerceIn(0, 100))
                             },
                             sliderTag = "eh_slider_volume"
                         )
@@ -446,9 +426,7 @@ fun CsatExamHallPlaybackPopupCard(
                             valueText = if (isKo) "${ehSettings.studentCount}명" else "${ehSettings.studentCount}",
                             palette = palette,
                             onFractionChange = { frac ->
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                    onStudentCountChange((1 + frac * 27f).roundToInt().coerceIn(1, 28))
-                                }
+                                onStudentCountChange((1 + frac * 27f).roundToInt().coerceIn(1, 28))
                             },
                             sliderTag = "eh_slider_count"
                         )
@@ -459,10 +437,8 @@ fun CsatExamHallPlaybackPopupCard(
                             valueText = "${CsatExamHallSimulation.formatSkillLabel(ehSettings.skillMean, isKo)} ${(ehSettings.skillMean * 100f).roundToInt()}%",
                             palette = palette,
                             onFractionChange = { frac ->
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                    val rounded = (frac * 100f).roundToInt() / 100f
-                                    onSkillMeanChange(rounded.coerceIn(0f, 1f))
-                                }
+                                val rounded = (frac * 100f).roundToInt() / 100f
+                                onSkillMeanChange(rounded.coerceIn(0f, 1f))
                             },
                             sliderTag = "eh_slider_mean"
                         )
@@ -473,10 +449,8 @@ fun CsatExamHallPlaybackPopupCard(
                             valueText = "±${(ehSettings.skillStd * 100f).roundToInt()}%",
                             palette = palette,
                             onFractionChange = { frac ->
-                                PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                    val rounded = ((frac * 0.35f) * 100f).roundToInt() / 100f
-                                    onSkillStdChange(rounded.coerceIn(0f, 0.35f))
-                                }
+                                val rounded = ((frac * 0.35f) * 100f).roundToInt() / 100f
+                                onSkillStdChange(rounded.coerceIn(0f, 0.35f))
                             },
                             sliderTag = "eh_slider_std"
                         )
@@ -489,9 +463,7 @@ fun CsatExamHallPlaybackPopupCard(
                             locked = isRunningMain,
                             onFractionChange = { frac ->
                                 if (!isRunningMain) {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                        onStandaloneSpeedChange((1 + frac * 29f).roundToInt().coerceIn(1, 30))
-                                    }
+                                    onStandaloneSpeedChange((1 + frac * 29f).roundToInt().coerceIn(1, 30))
                                 }
                             },
                             sliderTag = "eh_slider_speed"
@@ -513,11 +485,7 @@ fun CsatExamHallPlaybackPopupCard(
                                     interactionSource = remember { MutableInteractionSource() },
                                     indication = null,
                                     role = Role.Checkbox,
-                                    onClick = {
-                                        PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                            onToggleAmbientAir(!ehSettings.ambientAir)
-                                        }
-                                    }
+                                    onClick = { onToggleAmbientAir(!ehSettings.ambientAir) }
                                 )
                                 .padding(vertical = 2.dp)
                                 .testTag("eh_air_toggle_row"),
@@ -532,11 +500,7 @@ fun CsatExamHallPlaybackPopupCard(
                             )
                             CsatGlassCheckbox(
                                 checked = ehSettings.ambientAir,
-                                onCheckedChange = { enabled ->
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                        onToggleAmbientAir(enabled)
-                                    }
-                                },
+                                onCheckedChange = { enabled -> onToggleAmbientAir(enabled) },
                                 palette = palette,
                                 sizeDp = 18.dp,
                                 modifier = Modifier.testTag("eh_air_checkbox")
@@ -551,11 +515,7 @@ fun CsatExamHallPlaybackPopupCard(
                                 label = tr("스케줄 다시 뽑기", "Reseed Schedule"),
                                 isActive = false,
                                 palette = palette,
-                                onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                        onReseedSchedule()
-                                    }
-                                },
+                                onClick = onReseedSchedule,
                                 heightDp = 31.dp,
                                 cornerRadius = 9.dp,
                                 modifier = Modifier
@@ -566,11 +526,7 @@ fun CsatExamHallPlaybackPopupCard(
                                 label = tr("소리 테스트", "Test Sound"),
                                 isActive = false,
                                 palette = palette,
-                                onClick = {
-                                    PremiumBillingManager.requirePremium(PremiumFeatureArea.EXAM_HALL_SIMULATION) {
-                                        onTestSound()
-                                    }
-                                },
+                                onClick = onTestSound,
                                 heightDp = 31.dp,
                                 cornerRadius = 9.dp,
                                 modifier = Modifier

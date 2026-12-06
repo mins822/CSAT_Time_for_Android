@@ -1,5 +1,6 @@
 package com.example.ui
 
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.unit.Velocity
@@ -139,6 +140,11 @@ fun MainLayout(
                 }
             }
 
+            LaunchedEffect(persistentCsatTimerVm) {
+                androidx.compose.runtime.withFrameNanos { }
+                persistentCsatTimerVm.warmUpAfterFirstFrame()
+            }
+
             ProvideUnifiedViscoelasticEngine {
     val selectedGroupFilter by viewModel.selectedGroupFilter.collectAsStateWithLifecycle()
     val isTestingSound by viewModel.isTestingSound.collectAsStateWithLifecycle()
@@ -212,11 +218,12 @@ fun MainLayout(
         }
     }
 
+    val navBackdropBlurHolder = remember { NavBackdropBlurHolder() }
     val isTimerTab = selectedTab == NavigationViewModel.BELL_TAB_INDEX || selectedTab == NavigationViewModel.STOPWATCH_TAB_INDEX
     val isReservationTab = selectedTab == NavigationViewModel.RESERVATION_TAB_INDEX
     val currentSelectedTab by rememberUpdatedState(selectedTab)
     val currentIsTimerTab by rememberUpdatedState(isTimerTab)
-    val nestedScrollConnection = remember(gestureSearchEnabled) {
+    val nestedScrollConnection = remember(gestureSearchEnabled, navBackdropBlurHolder) {
         object : NestedScrollConnection {
             override fun onPreScroll(available: Offset, source: NestedScrollSource): Offset {
                 if (isSearchActive || currentIsSelectionMode || currentIsTimerTab || !gestureSearchEnabled) return Offset.Zero
@@ -230,6 +237,9 @@ fun MainLayout(
                         searchPullPx = 0f
                         isPullingSearch = false
                     }
+                    if (consumedY != 0f) {
+                        navBackdropBlurHolder.invalidateContent()
+                    }
                     return Offset(0f, consumedY)
                 }
                 return Offset.Zero
@@ -240,6 +250,9 @@ fun MainLayout(
                 available: Offset,
                 source: NestedScrollSource
             ): Offset {
+                if (consumed != Offset.Zero) {
+                    navBackdropBlurHolder.invalidateContent()
+                }
                 if (isSearchActive || currentIsSelectionMode || currentIsTimerTab || !gestureSearchEnabled) return Offset.Zero
 
                 if (available.y > 0f && source == NestedScrollSource.Drag) {
@@ -421,13 +434,13 @@ fun MainLayout(
         }
     }
 
-    AmbientBackground(
-        enabled = ambientEnabled,
-        intensity = ambientIntensity,
-        colorPaletteIndex = ambientColorPalette,
-        modifier = Modifier.fillMaxSize()
-    ) {
-        if (isAmbientOnlyMode) {
+    if (isAmbientOnlyMode) {
+        AmbientBackground(
+            enabled = ambientEnabled,
+            intensity = ambientIntensity,
+            colorPaletteIndex = ambientColorPalette,
+            modifier = Modifier.fillMaxSize()
+        ) {
             AmbientOnlyScreen(
                 ambientEnabled = ambientEnabled,
                 onAmbientEnabledToggle = { viewModel.setAmbientEnabled(it) },
@@ -437,15 +450,23 @@ fun MainLayout(
                 onAmbientColorPaletteSelect = { viewModel.setAmbientColorPalette(it) },
                 onExit = { isAmbientOnlyMode = false }
             )
-            return@AmbientBackground
         }
-
+    } else {
         val clothScrollTracker = remember { ClothScrollActivityTracker() }
         val bottomNavPillCutoutHolder = remember { BottomNavPillCutoutHolder() }
         LaunchedEffect(isWideScreen) {
             if (isWideScreen) {
                 bottomNavPillCutoutHolder.clear()
             }
+        }
+        LaunchedEffect(
+            selectedTab,
+            mobileSettingsDetailCategoryId,
+            selectedSettingsCategoryId,
+            isSearchActive,
+            effectiveChromeIsDark
+        ) {
+            navBackdropBlurHolder.invalidateContent()
         }
 
         val navAndSearchPrewarmSpecs = remember(
@@ -515,12 +536,30 @@ fun MainLayout(
             prewarmSpecs = navAndSearchPrewarmSpecs,
             modifier = Modifier.fillMaxSize()
         ) {
+            val backdropFallbackBg = if (isTimerTab) animatedTimerStageBg else MaterialTheme.colorScheme.background
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .then(if (isWideScreen) Modifier.semantics { testTagsAsResourceId = true } else Modifier)
+            ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navBackdropBlurCapture(
+                        holder = navBackdropBlurHolder,
+                        fallbackBgColor = backdropFallbackBg
+                    )
+            ) {
+            AmbientBackground(
+                enabled = ambientEnabled && !isTimerTab,
+                intensity = ambientIntensity,
+                colorPaletteIndex = ambientColorPalette,
+                modifier = Modifier.fillMaxSize()
+            ) {
             if (isWideScreen) {
                 // Wide Screen Layout (Tablet & Foldables in unfolded state)
                 BoxWithConstraints(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .semantics { testTagsAsResourceId = true }
+                    modifier = Modifier.fillMaxSize()
                 ) {
                     val totalWindowWidthDp = maxWidth.value.roundToInt()
                         .takeIf { it > 0 } ?: screenWidth
@@ -778,120 +817,6 @@ fun MainLayout(
                                 showBackdrop = isSearchActive
                             )
                         }
-                    }
-
-                    // Layer 3: 📌 Floating 3-Icon Capsule Sidebar (Wide Screen — 높이 60%, 너비 +20%, 상단 타종 옵션[☰]과 하단 재생 설정[🎚️] 사이 수직 배치)
-                    val isWideSidebarVisible = !isCsatModalOpen &&
-                        !(isTimerTab && (isTimerFullscreen || isTimerLeftOverlayActive))
-                    val sidebarVisibilityAlpha by animateFloatAsState(
-                        targetValue = if (isWideSidebarVisible) 1f else 0f,
-                        animationSpec = if (isWideSidebarVisible) {
-                            tween(
-                                durationMillis = 220,
-                                delayMillis = 65,
-                                easing = androidx.compose.animation.core.LinearOutSlowInEasing
-                            )
-                        } else {
-                            tween(
-                                durationMillis = 140,
-                                easing = androidx.compose.animation.core.FastOutSlowInEasing
-                            )
-                        },
-                        label = "wideSidebarVisibilityAlpha"
-                    )
-                    // BoxWithConstraints를 상시 마운트해 높이 측정을 고정하고,
-                    // Offscreen 레이어를 캡슐 본체 대신 충분한 상·하·우 여백을 가진 좌측 컬럼 래퍼에 적용해
-                    // 페이드 전환 중 상단/하단 ClothLift 그림자·캡슐 경계가 잘리는 현상을 원천 차단
-                    BoxWithConstraints(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .statusBarsPadding()
-                            .navigationBarsPadding()
-                    ) {
-                        val fullReferenceHeight = (maxHeight - 32.dp).coerceAtLeast(180.dp)
-                        val topSafeReserve = 84.dp
-                        val bottomSafeReserve = 84.dp
-                        val betweenButtonsSpan = (maxHeight - topSafeReserve - bottomSafeReserve).coerceAtLeast(164.dp)
-                        val sidebarCapsuleHeight = (fullReferenceHeight * 0.60f)
-                            .coerceAtMost(betweenButtonsSpan)
-                            .coerceAtLeast(minOf(196.dp, betweenButtonsSpan))
-
-                        if (sidebarVisibilityAlpha > 0.005f) {
-                            val baseClothConfig = LocalClothLiftConfig.current
-                            val sidebarClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
-                                (baseClothConfig ?: ClothLiftSurfaceConfig(
-                                    ambientEnabled = ambientEnabled,
-                                    isDarkTheme = effectiveChromeIsDark
-                                )).copy(isDarkTheme = effectiveChromeIsDark)
-                            }
-                            CompositionLocalProvider(LocalClothLiftConfig provides sidebarClothConfig) {
-                                Box(
-                                    modifier = Modifier
-                                        .align(Alignment.CenterStart)
-                                        .width(sidebarSlotWidth + 64.dp)
-                                        .fillMaxHeight()
-                                        .graphicsLayer {
-                                            clip = false
-                                            alpha = sidebarVisibilityAlpha
-                                            val settleScale = 0.965f + 0.035f * sidebarVisibilityAlpha
-                                            scaleX = settleScale
-                                            scaleY = settleScale
-                                            translationX = -(1f - sidebarVisibilityAlpha) * 6.dp.toPx()
-                                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.32f, 0.5f)
-                                            compositingStrategy = if (sidebarVisibilityAlpha < 0.995f) {
-                                                CompositingStrategy.Offscreen
-                                            } else {
-                                                CompositingStrategy.Auto
-                                            }
-                                        }
-                                        .padding(top = topSafeReserve, bottom = bottomSafeReserve)
-                                ) {
-                                    AppSidebarRail(
-                                        selectedTab = selectedTab,
-                                        reservationOriginTab = reservationOriginTab,
-                                        onTabSelected = { tabIndex ->
-                                            navigateToTab(tabIndex)
-                                            isSearchActive = false
-                                        },
-                                        capsuleHeight = sidebarCapsuleHeight,
-                                        enableHaptic = enableHapticOnToggle,
-                                        onGestureStateChange = { viewModel.setGestureScaleState(it) },
-                                        sidebarWidth = sidebarSlotWidth,
-                                        forceDarkTheme = effectiveChromeIsDark,
-                                        modifier = Modifier.align(Alignment.CenterStart)
-                                    )
-                                }
-                            }
-                        }
-                    }
-
-                    // 예약(0) 탭 좌측 상단 나가기(<) 버튼: 타종 탭의 좌측 상단 버튼과 1:1 동일 좌표·크기
-                    val wideReservationExitVisible = isReservationTab && !isSearchActive
-                    val wideReservationExitAlpha by animateFloatAsState(
-                        targetValue = if (wideReservationExitVisible) 1f else 0f,
-                        animationSpec = tween(durationMillis = 180),
-                        label = "wideReservationExitAlpha"
-                    )
-                    if (wideReservationExitVisible || wideReservationExitAlpha > 0.01f) {
-                        val wideResMetrics = remember(availableContentWidth, maxHeight) {
-                            CsatAdaptiveMetrics.from(availableContentWidth, maxHeight)
-                        }
-                        val wideResStartOffset = ((sidebarSlotWidth - wideResMetrics.topCircleBtnDp) * 0.5f).coerceAtLeast(14.dp)
-                        ReservationExitBackButton(
-                            isDark = effectiveChromeIsDark,
-                            sizeDp = wideResMetrics.topCircleBtnDp,
-                            topControlPadDp = 26.dp,
-                            startOffsetDp = wideResStartOffset,
-                            alpha = wideReservationExitAlpha,
-                            enabled = wideReservationExitVisible,
-                            onClick = {
-                                if (isSelectionMode) {
-                                    viewModel.setSelectionMode(false)
-                                }
-                                exitReservationToBell()
-                            },
-                            modifier = Modifier.align(Alignment.TopStart)
-                        )
                     }
                 }
             } else {
@@ -1171,38 +1096,164 @@ fun MainLayout(
                                     }
                                 }
                             }
+                        }
+                    }
+                }
+            }
+            }
+            } // end AmbientBackground + navBackdropBlurCapture backdrop container
 
-                            // 📱 Floating Navigation Bar for Mobile (독립 하드웨어 그래픽 레이어로 스크롤 목록과 완전 분리 + 열린 창 디스플레이 모드 연동)
-                            if (!isCsatModalOpen && !(isTimerTab && isTimerFullscreen)) {
-                                val baseClothConfig = LocalClothLiftConfig.current
-                                val bottomNavClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
-                                    (baseClothConfig ?: ClothLiftSurfaceConfig(
-                                        ambientEnabled = ambientEnabled,
-                                        isDarkTheme = effectiveChromeIsDark
-                                    )).copy(isDarkTheme = effectiveChromeIsDark)
-                                }
-                                CompositionLocalProvider(LocalClothLiftConfig provides bottomNavClothConfig) {
-                                    AppBottomNavigationBar(
+            // 2) Floating Navigation Bar Overlay Siblings (Rendered ABOVE the blurred backdrop capture)
+            if (isWideScreen) {
+                BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
+                    val availableContentWidth = (maxWidth - sidebarSlotWidth).coerceAtLeast(320.dp)
+                    val isWideSidebarVisible = !isCsatModalOpen &&
+                        !(isTimerTab && (isTimerFullscreen || isTimerLeftOverlayActive))
+                    val sidebarVisibilityAlpha by animateFloatAsState(
+                        targetValue = if (isWideSidebarVisible) 1f else 0f,
+                        animationSpec = if (isWideSidebarVisible) {
+                            tween(
+                                durationMillis = 220,
+                                delayMillis = 65,
+                                easing = androidx.compose.animation.core.LinearOutSlowInEasing
+                            )
+                        } else {
+                            tween(
+                                durationMillis = 140,
+                                easing = androidx.compose.animation.core.FastOutSlowInEasing
+                            )
+                        },
+                        label = "wideSidebarVisibilityAlpha"
+                    )
+                    BoxWithConstraints(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .statusBarsPadding()
+                            .navigationBarsPadding()
+                    ) {
+                        val fullReferenceHeight = (maxHeight - 32.dp).coerceAtLeast(180.dp)
+                        val topSafeReserve = 84.dp
+                        val bottomSafeReserve = 84.dp
+                        val betweenButtonsSpan = (maxHeight - topSafeReserve - bottomSafeReserve).coerceAtLeast(164.dp)
+                        val sidebarCapsuleHeight = (fullReferenceHeight * 0.60f)
+                            .coerceAtMost(betweenButtonsSpan)
+                            .coerceAtLeast(minOf(196.dp, betweenButtonsSpan))
+
+                        if (sidebarVisibilityAlpha > 0.005f) {
+                            val baseClothConfig = LocalClothLiftConfig.current
+                            val sidebarClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
+                                (baseClothConfig ?: ClothLiftSurfaceConfig(
+                                    ambientEnabled = ambientEnabled,
+                                    isDarkTheme = effectiveChromeIsDark
+                                )).copy(isDarkTheme = effectiveChromeIsDark)
+                            }
+                            CompositionLocalProvider(LocalClothLiftConfig provides sidebarClothConfig) {
+                                Box(
+                                    modifier = Modifier
+                                        .align(Alignment.CenterStart)
+                                        .width(sidebarSlotWidth + 64.dp)
+                                        .fillMaxHeight()
+                                        .graphicsLayer {
+                                            clip = false
+                                            alpha = sidebarVisibilityAlpha
+                                            val settleScale = 0.965f + 0.035f * sidebarVisibilityAlpha
+                                            scaleX = settleScale
+                                            scaleY = settleScale
+                                            translationX = -(1f - sidebarVisibilityAlpha) * 6.dp.toPx()
+                                            transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.32f, 0.5f)
+                                            compositingStrategy = if (sidebarVisibilityAlpha < 0.995f) {
+                                                CompositingStrategy.Offscreen
+                                            } else {
+                                                CompositingStrategy.Auto
+                                            }
+                                        }
+                                        .padding(top = topSafeReserve, bottom = bottomSafeReserve)
+                                ) {
+                                    AppSidebarRail(
                                         selectedTab = selectedTab,
                                         reservationOriginTab = reservationOriginTab,
                                         onTabSelected = { tabIndex ->
                                             navigateToTab(tabIndex)
                                             isSearchActive = false
-                                            isMobileDrawerOpen = false
                                         },
+                                        capsuleHeight = sidebarCapsuleHeight,
                                         enableHaptic = enableHapticOnToggle,
                                         onGestureStateChange = { viewModel.setGestureScaleState(it) },
+                                        sidebarWidth = sidebarSlotWidth,
                                         forceDarkTheme = effectiveChromeIsDark,
-                                        pillCutoutHolder = bottomNavPillCutoutHolder,
-                                        modifier = Modifier
-                                            .align(Alignment.BottomCenter)
-                                            .graphicsLayer {
-                                                clip = false
-                                                compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
-                                            }
+                                        backdropBlurHolder = navBackdropBlurHolder,
+                                        visibilityAlpha = sidebarVisibilityAlpha,
+                                        modifier = Modifier.align(Alignment.CenterStart)
                                     )
                                 }
                             }
+                        }
+                    }
+
+                    // 예약(0) 탭 좌측 상단 나가기(<) 버튼: 타종 탭의 좌측 상단 버튼과 1:1 동일 좌표·크기
+                    val wideReservationExitVisible = isReservationTab && !isSearchActive
+                    val wideReservationExitAlpha by animateFloatAsState(
+                        targetValue = if (wideReservationExitVisible) 1f else 0f,
+                        animationSpec = tween(durationMillis = 180),
+                        label = "wideReservationExitAlpha"
+                    )
+                    if (wideReservationExitVisible || wideReservationExitAlpha > 0.01f) {
+                        val wideResMetrics = remember(availableContentWidth, maxHeight) {
+                            CsatAdaptiveMetrics.from(availableContentWidth, maxHeight)
+                        }
+                        val wideResStartOffset = ((sidebarSlotWidth - wideResMetrics.topCircleBtnDp) * 0.5f).coerceAtLeast(14.dp)
+                        ReservationExitBackButton(
+                            isDark = effectiveChromeIsDark,
+                            sizeDp = wideResMetrics.topCircleBtnDp,
+                            topControlPadDp = 26.dp,
+                            startOffsetDp = wideResStartOffset,
+                            alpha = wideReservationExitAlpha,
+                            enabled = wideReservationExitVisible,
+                            onClick = {
+                                if (isSelectionMode) {
+                                    viewModel.setSelectionMode(false)
+                                }
+                                exitReservationToBell()
+                            },
+                            modifier = Modifier.align(Alignment.TopStart)
+                        )
+                    }
+                }
+            } else {
+                // Compact Smartphone Floating Bottom Navigation Bar + Drawer Overlay
+                BackHandler(enabled = isMobileDrawerOpen) {
+                    isMobileDrawerOpen = false
+                }
+                Box(modifier = Modifier.fillMaxSize()) {
+                    if (!isCsatModalOpen && !(isTimerTab && isTimerFullscreen)) {
+                        val baseClothConfig = LocalClothLiftConfig.current
+                        val bottomNavClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
+                            (baseClothConfig ?: ClothLiftSurfaceConfig(
+                                ambientEnabled = ambientEnabled,
+                                isDarkTheme = effectiveChromeIsDark
+                            )).copy(isDarkTheme = effectiveChromeIsDark)
+                        }
+                        CompositionLocalProvider(LocalClothLiftConfig provides bottomNavClothConfig) {
+                            AppBottomNavigationBar(
+                                selectedTab = selectedTab,
+                                reservationOriginTab = reservationOriginTab,
+                                onTabSelected = { tabIndex ->
+                                    navigateToTab(tabIndex)
+                                    isSearchActive = false
+                                    isMobileDrawerOpen = false
+                                },
+                                enableHaptic = enableHapticOnToggle,
+                                onGestureStateChange = { viewModel.setGestureScaleState(it) },
+                                forceDarkTheme = effectiveChromeIsDark,
+                                pillCutoutHolder = bottomNavPillCutoutHolder,
+                                backdropBlurHolder = navBackdropBlurHolder,
+                                modifier = Modifier
+                                    .align(Alignment.BottomCenter)
+                                    .graphicsLayer {
+                                        clip = false
+                                        compositingStrategy = androidx.compose.ui.graphics.CompositingStrategy.Auto
+                                    }
+                            )
                         }
                     }
 
@@ -1348,6 +1399,7 @@ fun MainLayout(
                     }
                 }
             }
+            } // end outer overlay Box
         }
         }
     }
@@ -1518,10 +1570,11 @@ private fun MainContentScreen(
             } else {
                 Modifier.fillMaxSize()
             }
+            val effectiveCutoutHolder = if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) bottomNavPillCutoutHolder else null
             Box(
                 modifier = Modifier
                     .fillMaxSize()
-                    .bottomNavPillCutout(bottomNavPillCutoutHolder)
+                    .bottomNavPillCutout(effectiveCutoutHolder)
             ) {
                 Box(
                     modifier = nonTimerModifier.graphicsLayer {

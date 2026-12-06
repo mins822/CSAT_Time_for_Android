@@ -160,6 +160,8 @@ class MainActivity : ComponentActivity() {
                     runOnUiThread { vulkanCapabilities = resolvedCaps }
                 }
                 com.example.ui.components.prewarmClothLiftShaderAsync()
+                com.example.ui.components.prewarmAmbientVulkanShaderAsync()
+                com.example.ui.screens.timer.prewarmCsatMembraneShaderAsync()
 
                 // 3단계(유휴 시간): 초기 데이터 표시 완료 후 보조 진단·권한 요청 실행
                 kotlinx.coroutines.withTimeoutOrNull(2_000L) {
@@ -343,14 +345,6 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // Google Play Premium Paywall Dialog
-                    val activePaywallArea by com.example.billing.PremiumBillingManager.activePaywallArea.collectAsStateWithLifecycle()
-                    activePaywallArea?.let { paywallArea ->
-                        com.example.ui.components.PremiumPaywallDialog(
-                            initialArea = paywallArea,
-                            onDismiss = { com.example.billing.PremiumBillingManager.dismissPaywall() }
-                        )
-                    }
                 }
             }
             }

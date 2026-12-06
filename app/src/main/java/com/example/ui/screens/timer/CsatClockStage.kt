@@ -128,11 +128,6 @@ fun CsatClockStage(
         label = "clothThemeS"
     )
 
-    val shaderHolder = remember {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            CsatMembraneAgslHolder.createOrNull()
-        } else null
-    }
     var grabbedHand by remember { mutableStateOf<DragHandType?>(null) }
     val hourShadowPath = remember { android.graphics.Path() }
     val hourGlowPath = remember { android.graphics.Path() }
@@ -277,29 +272,39 @@ fun CsatClockStage(
         val latestOnTimetableDragProgress by rememberUpdatedState(onTimetableDragProgress)
         val latestOnTimetableDragEnd by rememberUpdatedState(onTimetableDragEnd)
 
-        // 1. 연속 천 들림(Membrane) 배경 캔버스
+        // 1. 연속 천 들림(Membrane) 배경 캔버스 (유휴 상태 H <= 0.002f에서는 셰이더 바인딩 없이 단색 즉시 채움)
         Canvas(modifier = Modifier.fillMaxSize()) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shaderHolder != null) {
-                shaderHolder.draw(
-                    drawScope = this,
-                    width = size.width,
-                    height = size.height,
-                    cx = animCx,
-                    cy = animCy,
-                    radius = animR,
-                    H = state.clothLiftH,
-                    uB = uB,
-                    uS = uS,
-                    dpr = dpPx
-                )
+            if (state.clothLiftH <= 0.002f) {
+                drawRect(color = palette.stageBg)
             } else {
-                drawCsatMembraneFallback(
-                    cx = animCx,
-                    cy = animCy,
-                    radius = animR,
-                    H = state.clothLiftH,
-                    palette = palette
-                )
+                val shaderReadyTick = csatMembraneShaderReadySignal.intValue
+                val activeShader = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && shaderReadyTick >= 0) {
+                    CsatMembraneAgslHolder.peekShared()
+                } else {
+                    null
+                }
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && activeShader != null) {
+                    activeShader.draw(
+                        drawScope = this,
+                        width = size.width,
+                        height = size.height,
+                        cx = animCx,
+                        cy = animCy,
+                        radius = animR,
+                        H = state.clothLiftH,
+                        uB = uB,
+                        uS = uS,
+                        dpr = dpPx
+                    )
+                } else {
+                    drawCsatMembraneFallback(
+                        cx = animCx,
+                        cy = animCy,
+                        radius = animR,
+                        H = state.clothLiftH,
+                        palette = palette
+                    )
+                }
             }
         }
 
@@ -1236,7 +1241,7 @@ private fun DrawScope.drawCsatMembraneFallback(
     if (H <= 0.002f) return
 
     val clampedH = H.coerceIn(0f, 1.1f)
-    val apron = radius * 0.30f * clampedH
+    val apron = radius * 0.22f * clampedH
     val shadowShift = apron * 0.45f
     val hiShift = apron * 0.26f
 
@@ -1246,22 +1251,22 @@ private fun DrawScope.drawCsatMembraneFallback(
     for (i in 4 downTo 1) {
         val f = i / 4f
         drawCircle(
-            color = shadowCol.copy(alpha = (if (palette.isDark) 0.28f else 0.14f) * clampedH * (1.15f - f * 0.65f)),
+            color = shadowCol.copy(alpha = (if (palette.isDark) 0.15f else 0.08f) * clampedH * (1.15f - f * 0.65f)),
             radius = radius + apron * 0.42f * f,
             center = Offset(cx + shadowShift * f, cy + shadowShift * f)
         )
     }
     drawCircle(
-        color = hiCol.copy(alpha = (if (palette.isDark) 0.20f else 0.66f) * clampedH),
+        color = hiCol.copy(alpha = (if (palette.isDark) 0.11f else 0.36f) * clampedH),
         radius = radius + apron * 0.22f,
         center = Offset(cx - hiShift, cy - hiShift)
     )
     drawCircle(
         brush = Brush.linearGradient(
             colors = listOf(
-                hiCol.copy(alpha = (if (palette.isDark) 0.24f else 0.72f) * clampedH),
+                hiCol.copy(alpha = (if (palette.isDark) 0.13f else 0.40f) * clampedH),
                 palette.stageBg,
-                shadowCol.copy(alpha = (if (palette.isDark) 0.22f else 0.12f) * clampedH)
+                shadowCol.copy(alpha = (if (palette.isDark) 0.12f else 0.07f) * clampedH)
             ),
             start = Offset(cx - radius, cy - radius),
             end = Offset(cx + radius, cy + radius)
@@ -1272,9 +1277,9 @@ private fun DrawScope.drawCsatMembraneFallback(
     drawCircle(
         brush = Brush.linearGradient(
             colors = listOf(
-                hiCol.copy(alpha = (if (palette.isDark) 0.26f else 0.75f) * clampedH),
+                hiCol.copy(alpha = (if (palette.isDark) 0.14f else 0.42f) * clampedH),
                 Color.Transparent,
-                shadowCol.copy(alpha = (if (palette.isDark) 0.34f else 0.18f) * clampedH)
+                shadowCol.copy(alpha = (if (palette.isDark) 0.19f else 0.10f) * clampedH)
             ),
             start = Offset(cx - radius, cy - radius),
             end = Offset(cx + radius, cy + radius)
@@ -1311,9 +1316,63 @@ private class CsatMembraneAgslHolder(private val shader: RuntimeShader) {
     }
 
     companion object {
-        fun createOrNull(): CsatMembraneAgslHolder? = runCatching {
-            CsatMembraneAgslHolder(RuntimeShader(CSAT_MEMBRANE_AGSL_SOURCE))
-        }.getOrNull()
+        @Volatile
+        private var shared: CsatMembraneAgslHolder? = null
+
+        @Volatile
+        private var failed: Boolean = false
+
+        private val asyncStarted = java.util.concurrent.atomic.AtomicBoolean(false)
+
+        fun peekShared(): CsatMembraneAgslHolder? = shared
+
+        fun obtainShared(): CsatMembraneAgslHolder? {
+            shared?.let { return it }
+            if (failed) return null
+            synchronized(this) {
+                shared?.let { return it }
+                if (failed) return null
+                return runCatching {
+                    CsatMembraneAgslHolder(RuntimeShader(CSAT_MEMBRANE_AGSL_SOURCE))
+                }.onSuccess {
+                    shared = it
+                }.onFailure {
+                    failed = true
+                }.getOrNull()
+            }
+        }
+
+        fun prewarmAsync(onReady: (() -> Unit)? = null) {
+            if (shared != null || failed) {
+                onReady?.invoke()
+                return
+            }
+            if (!asyncStarted.compareAndSet(false, true)) return
+            val worker = Thread({
+                runCatching { android.os.Process.setThreadPriority(android.os.Process.THREAD_PRIORITY_BACKGROUND) }
+                obtainShared()
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    csatMembraneShaderReadySignal.intValue++
+                    onReady?.invoke()
+                }
+            }, "CsatMembraneShaderWarmup").apply {
+                priority = Thread.MIN_PRIORITY + 1
+                isDaemon = true
+            }
+            worker.start()
+        }
+
+        fun createOrNull(): CsatMembraneAgslHolder? = obtainShared()
+    }
+}
+
+internal val csatMembraneShaderReadySignal = mutableIntStateOf(0)
+
+fun prewarmCsatMembraneShaderAsync(onReady: (() -> Unit)? = null) {
+    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+        CsatMembraneAgslHolder.prewarmAsync(onReady)
+    } else {
+        onReady?.invoke()
     }
 }
 
@@ -1327,7 +1386,7 @@ const float3 LIGHT_DIR = float3(-0.742781, -0.742781, 0.519947);
 float memz(float d, float H, float ref) {
     float fil = 0.036 * (1.3 - 0.3 * H) * ref;
     float L = 0.135 * (0.55 + 0.45 * sqrt(max(H, 0.0))) * ref;
-    float h = 0.34 * H * ref;
+    float h = 0.22 * H * ref;
     float s = clamp((d + fil) / max(2.0 * fil, 0.001), 0.0, 1.0);
     float de = max(d - fil, 0.0) + fil * s * s * s * (2.0 - s);
     float u = de / max(L, 0.001);
@@ -1361,7 +1420,7 @@ half4 main(float2 fragCoord) {
 
     float e = max(1.5, uDpr * 0.8);
     float d = length(dPos) - R;
-    float peakH = 0.34 * H * R;
+    float peakH = 0.22 * H * R;
     float fil = 0.036 * (1.3 - 0.3 * H) * R;
     float hb = (d < -(fil + e + 1.0)) ? peakH : memz(d, H, R);
 
@@ -1377,7 +1436,7 @@ half4 main(float2 fragCoord) {
         float wScale = 1.8 * (2.0 / max(uDpr, 1.0));
         float2 wv = fragCoord * wScale;
         float wf = smoothstep(0.0, 0.06 * peakH + 0.01, hb);
-        mb = (0.009 * wf) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
+        mb = (0.0055 * wf) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
     }
 
     float3 n = normalize(float3(-g - mb, 1.0));
@@ -1399,11 +1458,11 @@ half4 main(float2 fragCoord) {
     float sh = 1.0 - occ / (1.0 + 1.15 * occ);
     float gg = diff < 0.0 ? 0.34 * diff : 0.16 * diff / (1.0 + 1.6 * diff);
 
-    float3 lightShade = baseCol * (1.0 + min(gg, 0.0)) * (1.0 - 0.28 * (1.0 - sh))
-        + mix(float3(1.0, 1.0, 1.0), float3(1.0, 0.996, 0.988), uS) * max(gg, 0.0) * 0.85;
+    float3 lightShade = baseCol * (1.0 + min(gg, 0.0)) * (1.0 - 0.21 * (1.0 - sh))
+        + mix(float3(1.0, 1.0, 1.0), float3(1.0, 0.996, 0.988), uS) * max(gg, 0.0) * 0.58;
 
-    float3 darkShade = baseCol * (1.0 - 0.55 * (1.0 - sh) - 0.28 * max(-diff, 0.0))
-        + float3(0.28, 0.29, 0.32) * max(diff, 0.0) * 0.42;
+    float3 darkShade = baseCol * (1.0 - 0.40 * (1.0 - sh) - 0.20 * max(-diff, 0.0))
+        + float3(0.28, 0.29, 0.32) * max(diff, 0.0) * 0.28;
 
     float3 outCol = mix(darkShade, lightShade, uB);
     return half4(clamp(outCol, 0.0, 1.0), 1.0);

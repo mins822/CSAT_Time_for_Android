@@ -42,8 +42,7 @@ class MainApplication : Application(), ComponentCallbacks2 {
         
         // 1. Initialize PlaybackLogger System Cache & Settings (최소 필수 전역 초기화만 수행)
         PlaybackLogger.initLogger(this)
-        com.example.billing.PremiumBillingManager.init(this)
-        // Vulkan 역량 감지·SPIR-V 셰이더 사전 컴파일·ClothLift 공용 셰이더 생성은
+        // Vulkan 역량 감지·SPIR-V 셰이더 사전 컴파일·ClothLift 공용 셰이더는
         // MainActivity 첫 프레임 표시 이후 저우선순위 백그라운드 단계로 분리합니다.
 
         // 2. Check First Launch vs Subsequent Launch
@@ -51,26 +50,19 @@ class MainApplication : Application(), ComponentCallbacks2 {
         val isFirstLaunch = prefs.getBoolean("is_first_launch_done", false)
         if (!isFirstLaunch) {
             prefs.edit().putBoolean("is_first_launch_done", true).apply()
-            PlaybackLogger.logEventIfEnabled(
-                this,
-                "APP_FIRST_LAUNCH_DETECTED",
-                "앱 최초 실행(First Launch) 감지! (장치: ${Build.MANUFACTURER} ${Build.MODEL}, Android SDK: ${Build.VERSION.SDK_INT}, 앱 버전: ${getAppVersionName()})"
-            )
-        } else {
+            if (PlaybackLogger.isAnyLoggingActive()) {
+                PlaybackLogger.logEventIfEnabled(
+                    this,
+                    "APP_FIRST_LAUNCH_DETECTED",
+                    "앱 최초 실행(First Launch) 감지! (장치: ${Build.MANUFACTURER} ${Build.MODEL}, Android SDK: ${Build.VERSION.SDK_INT}, 앱 버전: ${BuildConfig.VERSION_NAME})"
+                )
+            }
+        } else if (PlaybackLogger.isAnyLoggingActive()) {
             PlaybackLogger.logEventIfEnabled(
                 this,
                 "APP_PROCESS_START",
                 "앱 프로세스 실행 (Application onCreate) - 기존 사용자 론칭 (Android SDK: ${Build.VERSION.SDK_INT})"
             )
-        }
-    }
-
-    private fun getAppVersionName(): String {
-        return try {
-            val pInfo = packageManager.getPackageInfo(packageName, 0)
-            pInfo.versionName ?: "1.0.0"
-        } catch (e: Exception) {
-            "1.0.0"
         }
     }
 }

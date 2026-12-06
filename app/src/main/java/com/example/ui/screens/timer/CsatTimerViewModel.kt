@@ -117,7 +117,7 @@ data class CsatTimerUiState(
     // Exam Hall Mode (시험장 모드)
     val examHallSettings: CsatExamHallSettings = CsatExamHallSettings(),
     val examHallRuntime: CsatExamHallRuntimeState = CsatExamHallRuntimeState(),
-    val examHallSchedule: CsatExamHallSchedule = CsatExamHallSimulation.buildMainSchedule("kor", CsatExamHallSettings()),
+    val examHallSchedule: CsatExamHallSchedule = CsatExamHallSchedule.EMPTY,
 
     // Audio preview & Toast
     val previewState: CsatPreviewState = CsatPreviewState(),
@@ -153,6 +153,10 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val appPrefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
     private val gson = Gson()
+    @Volatile
+    private var bookmarksLoaded: Boolean = false
+    private val bookmarksLoadLock = Any()
+    private val warmUpStarted = java.util.concurrent.atomic.AtomicBoolean(false)
     val audioController = CsatAudioController(application.applicationContext, viewModelScope)
     val examHallAudioEngine = CsatExamHallAudioEngine(
         context = application.applicationContext,
@@ -160,7 +164,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         onSeatTriggered = ::onExamHallSeatTriggered
     )
 
-    private val _uiState = MutableStateFlow(loadInitialState())
+    private val _uiState = MutableStateFlow(loadInitialState(loadBookmarksAndSchedule = false))
     val uiState: StateFlow<CsatTimerUiState> = _uiState.asStateFlow()
 
     private val firedStepIndices = mutableSetOf<Int>()
@@ -493,7 +497,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun reloadPersistedSettings() {
-        val reloaded = loadInitialState()
+        val reloaded = loadInitialState(loadBookmarksAndSchedule = true)
         audioController.setBellVolume(reloaded.bellVolume)
         audioController.setEnglishVolume(reloaded.englishVolume)
         examHallAudioEngine.setVolume(reloaded.examHallSettings.volume)
@@ -547,28 +551,101 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         audioController.updateCustomSounds(sounds)
     }
 
-    private fun loadInitialState(): CsatTimerUiState {
+    private fun parseBookmarksAndFolders(): Pair<List<CsatBookmark>, List<CsatBookmarkFolder>> {
+        val rawBookmarks = prefs.getString("bookmarks", null)
+        val validatedBookmarks: List<CsatBookmark> = if (!rawBookmarks.isNullOrBlank() && rawBookmarks != "[]") {
+            val parsedBookmarks = runCatching {
+                val type = object : TypeToken<List<CsatBookmark>>() {}.type
+                gson.fromJson<List<CsatBookmark>>(rawBookmarks, type) ?: emptyList()
+            }.getOrDefault(emptyList())
+            parsedBookmarks.map { bm ->
+                bm.copy(config = CsatSequenceEngine.validateConfig(bm.config))
+            }
+        } else {
+            emptyList()
+        }
+
+        val rawFolders = prefs.getString("bookmarkFolders", null)
+        val folders: List<CsatBookmarkFolder> = if (!rawFolders.isNullOrBlank() && rawFolders != "[]") {
+            runCatching {
+                val type = object : TypeToken<List<CsatBookmarkFolder>>() {}.type
+                gson.fromJson<List<CsatBookmarkFolder>>(rawFolders, type) ?: emptyList()
+            }.getOrDefault(emptyList())
+        } else {
+            emptyList()
+        }
+        return validatedBookmarks to folders
+    }
+
+    private fun ensureBookmarksLoaded() {
+        if (bookmarksLoaded) return
+        synchronized(bookmarksLoadLock) {
+            if (bookmarksLoaded) return
+            val (loadedBookmarks, loadedFolders) = parseBookmarksAndFolders()
+            bookmarksLoaded = true
+            _uiState.update { it.copy(bookmarks = loadedBookmarks, bookmarkFolders = loadedFolders) }
+        }
+    }
+
+    fun warmUpAfterFirstFrame() {
+        if (!warmUpStarted.compareAndSet(false, true)) return
+        viewModelScope.launch(kotlinx.coroutines.Dispatchers.Default) {
+            if (!bookmarksLoaded) {
+                val (loadedBookmarks, loadedFolders) = parseBookmarksAndFolders()
+                synchronized(bookmarksLoadLock) {
+                    if (!bookmarksLoaded) {
+                        bookmarksLoaded = true
+                        _uiState.update {
+                            it.copy(bookmarks = loadedBookmarks, bookmarkFolders = loadedFolders)
+                        }
+                    }
+                }
+            }
+            val cur = _uiState.value
+            if (cur.examHallSchedule.subjectKey.isEmpty()) {
+                val subjKey = cur.examHallRuntime.subjectKey.ifEmpty { "kor" }
+                val sched = CsatExamHallSimulation.buildMainSchedule(subjKey, cur.examHallSettings)
+                _uiState.update { state ->
+                    if (state.examHallSchedule.subjectKey.isEmpty() && state.examHallRuntime.subjectKey == subjKey) {
+                        state.copy(examHallSchedule = sched)
+                    } else {
+                        state
+                    }
+                }
+            }
+        }
+    }
+
+    private fun loadInitialState(loadBookmarksAndSchedule: Boolean = true): CsatTimerUiState {
         val savedSchema = prefs.getInt("bellSchemaVersion", 1)
         val rawCfg = prefs.getString("customConfig", null)
         val parsedCfg = runCatching {
             if (rawCfg != null) gson.fromJson(rawCfg, CsatSequenceConfig::class.java) else null
         }.getOrNull()
 
-        val rawBookmarks = prefs.getString("bookmarks", null)
-        val parsedBookmarks: List<CsatBookmark> = runCatching {
-            if (rawBookmarks != null) {
-                val type = object : TypeToken<List<CsatBookmark>>() {}.type
-                gson.fromJson<List<CsatBookmark>>(rawBookmarks, type) ?: emptyList()
-            } else emptyList()
-        }.getOrDefault(emptyList())
-
         val validCfg: CsatSequenceConfig
         val bookmarks: List<CsatBookmark>
+        val folders: List<CsatBookmarkFolder>
         if (savedSchema < BELL_SCHEMA_VERSION) {
+            val rawBookmarks = prefs.getString("bookmarks", null)
+            val parsedBookmarks: List<CsatBookmark> = runCatching {
+                if (rawBookmarks != null) {
+                    val type = object : TypeToken<List<CsatBookmark>>() {}.type
+                    gson.fromJson<List<CsatBookmark>>(rawBookmarks, type) ?: emptyList()
+                } else emptyList()
+            }.getOrDefault(emptyList())
             validCfg = CsatSequenceEngine.migrateLegacyV2Config(parsedCfg)
             bookmarks = parsedBookmarks.map { bm ->
                 bm.copy(config = CsatSequenceEngine.migrateLegacyV2Config(bm.config))
             }
+            val rawFolders = prefs.getString("bookmarkFolders", null)
+            folders = runCatching {
+                if (rawFolders != null) {
+                    val type = object : TypeToken<List<CsatBookmarkFolder>>() {}.type
+                    gson.fromJson<List<CsatBookmarkFolder>>(rawFolders, type) ?: emptyList()
+                } else emptyList()
+            }.getOrDefault(emptyList())
+            bookmarksLoaded = true
             prefs.edit()
                 .putInt("bellSchemaVersion", BELL_SCHEMA_VERSION)
                 .putString("customConfig", gson.toJson(validCfg))
@@ -576,18 +653,11 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 .apply()
         } else {
             validCfg = CsatSequenceEngine.validateConfig(parsedCfg)
-            bookmarks = parsedBookmarks.map { bm ->
-                bm.copy(config = CsatSequenceEngine.validateConfig(bm.config))
-            }
+            val (loadedBookmarks, loadedFolders) = parseBookmarksAndFolders()
+            bookmarks = loadedBookmarks
+            folders = loadedFolders
+            bookmarksLoaded = true
         }
-
-        val rawFolders = prefs.getString("bookmarkFolders", null)
-        val folders: List<CsatBookmarkFolder> = runCatching {
-            if (rawFolders != null) {
-                val type = object : TypeToken<List<CsatBookmarkFolder>>() {}.type
-                gson.fromJson<List<CsatBookmarkFolder>>(rawFolders, type) ?: emptyList()
-            } else emptyList()
-        }.getOrDefault(emptyList())
 
         val rawExamHall = prefs.getString("examHallSettings", null)
         val parsedBaseExamHall = runCatching {
@@ -601,7 +671,11 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
 
         val preset = CsatSequenceEngine.buildCustomSequencePreset(validCfg)
         val initSubjKey = CsatExamHallSimulation.resolveSubjectKey(preset.steps.firstOrNull(), preset)
-        val initSchedule = CsatExamHallSimulation.buildMainSchedule(initSubjKey, parsedExamHall)
+        val initSchedule = if (loadBookmarksAndSchedule) {
+            CsatExamHallSimulation.buildMainSchedule(initSubjKey, parsedExamHall)
+        } else {
+            CsatExamHallSchedule.EMPTY
+        }
         return CsatTimerUiState(
             customConfig = validCfg,
             activePreset = preset,
@@ -629,11 +703,9 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         val s = _uiState.value
         isSelfPersisting = true
         try {
-            prefs.edit()
+            val editor = prefs.edit()
                 .putInt("bellSchemaVersion", BELL_SCHEMA_VERSION)
                 .putString("customConfig", gson.toJson(s.customConfig))
-                .putString("bookmarks", gson.toJson(s.bookmarks))
-                .putString("bookmarkFolders", gson.toJson(s.bookmarkFolders))
                 .putString("themePref", s.themePref.key)
                 .putBoolean("keepScreenOn", s.keepScreenOn)
                 .putBoolean("mainBellBlurAnim", s.mainBellBlurAnim)
@@ -646,7 +718,12 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 .putBoolean("timetableOptCollapsed", s.timetableOptionsCollapsed)
                 .putString("examHallSettings", gson.toJson(s.examHallSettings))
                 .putBoolean(KEY_EXAM_HALL_ENABLED, s.examHallSettings.enabled)
-                .apply()
+            if (bookmarksLoaded) {
+                editor
+                    .putString("bookmarks", gson.toJson(s.bookmarks))
+                    .putString("bookmarkFolders", gson.toJson(s.bookmarkFolders))
+            }
+            editor.apply()
         } finally {
             isSelfPersisting = false
         }
@@ -1876,8 +1953,12 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     private fun startExamHallStandalone() {
+        val initialS = _uiState.value
+        if (initialS.phase == CsatTimerPhase.RISE || initialS.phase == CsatTimerPhase.HOLD) return
+        if (initialS.examHallSchedule.subjectKey.isEmpty()) {
+            refreshExamHallSubjectForPreset(initialS.activePreset, initialS.startFromRowIndex ?: 0)
+        }
         val s = _uiState.value
-        if (s.phase == CsatTimerPhase.RISE || s.phase == CsatTimerPhase.HOLD) return
         examHallStandaloneJob?.cancel()
         examHallAudioEngine.cancelScheduledDiscrete()
         examHallAudioEngine.setVolume(s.examHallSettings.volume)
@@ -2293,6 +2374,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     // ---------- 3-Step Builder Modal & 25-Step Undo/Redo ----------
 
     fun openBuilder(initialStep: Int = 1) {
+        ensureBookmarksLoaded()
         draftHistory.clear()
         draftRedoStack.clear()
         _uiState.update {
@@ -2427,6 +2509,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun createBookmarkFolder(name: String) {
+        ensureBookmarksLoaded()
         val clean = name.trim()
         if (clean.isEmpty()) return
         val folder = CsatBookmarkFolder(
@@ -2440,6 +2523,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun renameBookmarkFolder(folderId: String, newName: String) {
+        ensureBookmarksLoaded()
         val clean = newName.trim()
         if (clean.isEmpty()) return
         _uiState.update { state ->
@@ -2449,6 +2533,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteBookmarkFolder(folderId: String) {
+        ensureBookmarksLoaded()
         _uiState.update { state ->
             state.copy(
                 bookmarkFolders = state.bookmarkFolders.filterNot { it.id == folderId },
@@ -2461,6 +2546,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun saveCurrentAsBookmark(name: String, folderId: String? = null, useBuilderDraft: Boolean = false) {
+        ensureBookmarksLoaded()
         val stamp = SimpleDateFormat("MM/dd HH:mm", Locale.US).format(Date())
         val clean = name.trim().ifEmpty { tr("맞춤 구성 $stamp", "Custom Preset $stamp") }
         val cfg = if (useBuilderDraft) _uiState.value.builderDraft else _uiState.value.customConfig
@@ -2478,6 +2564,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun applyBookmark(bookmark: CsatBookmark, toDraftOnly: Boolean = false) {
+        ensureBookmarksLoaded()
         if (toDraftOnly) {
             mutateBuilderDraft { bookmark.config }
             showToast(tr("편집기에 '${bookmark.name}' 불러옴", "Loaded '${bookmark.name}' into editor"))
@@ -2492,6 +2579,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun renameBookmark(id: String, newName: String) {
+        ensureBookmarksLoaded()
         val clean = newName.trim()
         if (clean.isEmpty()) return
         _uiState.update { state ->
@@ -2501,6 +2589,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun overwriteBookmarkWithCurrent(id: String) {
+        ensureBookmarksLoaded()
         val cfg = CsatSequenceEngine.validateConfig(_uiState.value.customConfig)
         _uiState.update { state ->
             state.copy(bookmarks = state.bookmarks.map { if (it.id == id) it.copy(config = cfg) else it })
@@ -2510,6 +2599,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun duplicateBookmark(bookmark: CsatBookmark) {
+        ensureBookmarksLoaded()
         val copy = bookmark.copy(
             id = "bm_${UUID.randomUUID().toString().take(8)}",
             name = "${bookmark.name} ${tr("(복사)", "(Copy)")}",
@@ -2520,6 +2610,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun moveBookmarkToFolder(bookmarkId: String, folderId: String?) {
+        ensureBookmarksLoaded()
         _uiState.update { state ->
             state.copy(bookmarks = state.bookmarks.map { if (it.id == bookmarkId) it.copy(folderId = folderId) else it })
         }
@@ -2527,6 +2618,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun deleteBookmarkWithUndo(bookmark: CsatBookmark) {
+        ensureBookmarksLoaded()
         undoExpireJob?.cancel()
         _uiState.update { state ->
             state.copy(
@@ -2542,6 +2634,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun restoreDeletedBookmark() {
+        ensureBookmarksLoaded()
         val undo = _uiState.value.deletedBookmarkUndo ?: return
         undoExpireJob?.cancel()
         _uiState.update { state ->
@@ -2557,6 +2650,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     // ---------- JSON Export / Import ----------
 
     fun buildExportJson(): String {
+        ensureBookmarksLoaded()
         val s = _uiState.value
         val payload = CsatExportSettingsPayload(
             exportedAt = nowIso(),
@@ -2595,6 +2689,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 .map { bm -> bm.copy(config = CsatSequenceEngine.validateConfig(bm.config)) }
             val safeFolders = payload.bookmarkFolders.orEmpty().filterNotNull()
             syncActiveIdentity = ""
+            bookmarksLoaded = true
             _uiState.update {
                 it.copy(
                     customConfig = validCfg,

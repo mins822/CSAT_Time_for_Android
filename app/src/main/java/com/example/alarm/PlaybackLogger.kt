@@ -47,6 +47,10 @@ object PlaybackLogger {
         return if (idx in flags.indices) flags[idx] else category.defaultEnabled
     }
 
+    fun isAnyLoggingActive(): Boolean {
+        return isLoggingEnabled && isLoggingActive
+    }
+
     fun isCategoryLoggingActive(category: LogCategory): Boolean {
         return isLoggingEnabled && isLoggingActive && isCategoryEnabled(category)
     }
