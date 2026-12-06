@@ -155,8 +155,8 @@ fun AppBottomNavigationBar(
             backdropBlurHolder != null &&
             localView.isHardwareAccelerated
     val targetNavSurfaceBg = if (hasBackdropBlur) {
-        // GPU blur remains visible beneath a sufficiently dense frosted surface.
-        if (isDarkCloth) Color(0xD9121317) else Color(0xD9FFFFFF)
+        // Keep the tint light enough for the blurred backdrop to remain clearly visible.
+        if (isDarkCloth) Color(0x70121317) else Color(0x70FFFFFF)
     } else {
         if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
     }
