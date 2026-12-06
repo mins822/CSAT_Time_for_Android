@@ -6,6 +6,20 @@ plugins {
   alias(libs.plugins.androidx.baselineprofile)
 }
 
+
+val appVersionFile = rootProject.file("gradle/app-version.properties")
+val appVersionState = java.util.Properties().apply {
+  appVersionFile.inputStream().use { load(it) }
+}
+val appMajorVersion = appVersionState.getProperty("major").toInt()
+val appMinorVersion = appVersionState.getProperty("minor").toInt()
+val appPatchVersion = appVersionState.getProperty("patch").toInt()
+val appVersionCode = appVersionState.getProperty("versionCode").toInt()
+
+fun currentKstBuildTimestamp(): String =
+  java.time.ZonedDateTime.now(java.time.ZoneId.of("Asia/Seoul"))
+    .format(java.time.format.DateTimeFormatter.ofPattern("yyyyMMddHHmmss"))
+
 android {
   namespace = "com.example"
   compileSdk { version = release(36) { minorApiLevel = 1 } }
@@ -14,8 +28,8 @@ android {
     applicationId = "com.mins822.csattime"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2165007
-    versionName = "1.0.7075.20261207000331"
+    versionCode = appVersionCode + 1
+    versionName = "$appMajorVersion.$appMinorVersion.$appPatchVersion"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -112,4 +126,65 @@ dependencies {
   debugImplementation(libs.androidx.compose.ui.test.manifest)
   debugImplementation(libs.androidx.compose.ui.tooling)
   "ksp"(libs.androidx.room.compiler)
+}
+
+androidComponents {
+  onVariants(selector().all()) { variant ->
+    variant.outputs.forEach { output ->
+      output.versionCode.set(appVersionCode + 1)
+      output.versionName.set(
+        providers.provider {
+          "$appMajorVersion.$appMinorVersion.$appPatchVersion.${currentKstBuildTimestamp()}"
+        }
+      )
+    }
+  }
+}
+
+val finalizeAppBuildVersionState = tasks.register("finalizeAppBuildVersionState") {
+  group = "versioning"
+  description = "Advance versionCode and record completion time after a successful APK/AAB build."
+
+  onlyIf {
+    val artifactTasks = gradle.taskGraph.allTasks.filter { task ->
+      task.name == "assemble" || task.name.startsWith("assemble") ||
+        task.name == "bundle" || task.name.startsWith("bundle")
+    }
+    artifactTasks.isNotEmpty() && artifactTasks.all { it.state.failure == null }
+  }
+
+  doLast {
+    val lockFile = layout.buildDirectory.file("versioning/app-version.lock").get().asFile
+    lockFile.parentFile.mkdirs()
+    java.io.RandomAccessFile(lockFile, "rw").channel.use { channel ->
+      channel.lock().use {
+        val latestState = java.util.Properties()
+        appVersionFile.inputStream().use { latestState.load(it) }
+        val nextVersionCode = latestState.getProperty("versionCode").toInt() + 1
+        latestState.setProperty("versionCode", nextVersionCode.toString())
+
+        val temporaryFile = rootProject.file("gradle/app-version.properties.tmp")
+        temporaryFile.outputStream().use {
+          latestState.store(it, "Updated after successful Android artifact build")
+        }
+        java.nio.file.Files.move(
+          temporaryFile.toPath(),
+          appVersionFile.toPath(),
+          java.nio.file.StandardCopyOption.REPLACE_EXISTING
+        )
+      }
+    }
+
+    val completionFile = layout.buildDirectory.file("outputs/versioning/last-build-completed.txt").get().asFile
+    completionFile.parentFile.mkdirs()
+    completionFile.writeText(currentKstBuildTimestamp() + System.lineSeparator())
+  }
+}
+
+tasks.configureEach {
+  if (name == "assemble" || name.startsWith("assemble") ||
+    name == "bundle" || name.startsWith("bundle")
+  ) {
+    finalizedBy(finalizeAppBuildVersionState)
+  }
 }
