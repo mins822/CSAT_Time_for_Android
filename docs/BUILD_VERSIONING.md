@@ -13,7 +13,7 @@ The current version state is stored in `gradle/app-version.properties`. Current 
 
 ## versionCode
 
-`versionCode` is stored in `gradle/app-version.properties` and is used for every APK/AAB output in a build invocation. After a successful `assemble*` or `bundle*` task, the Gradle finalizer increments the stored value by exactly one. Therefore, the artifact produced by the current build uses the current stored value; the next build uses the incremented value. Failed artifact builds do not advance the value.
+`versionCode` in `gradle/app-version.properties` stores the last successful artifact's code. Each APK/AAB build is assigned the stored value plus exactly one. After a successful `assemble*` or `bundle*` task, the Gradle finalizer persists that assigned value. Failed artifact builds do not advance the stored value. Thus, if the stored value is `2165007`, the next successful artifact is `2165008`.
 
 Builds should be run sequentially from the same working tree so that the persisted counter is carried into the next build. The state file is intentionally updated locally after the build and should be committed with the corresponding release state.
 
