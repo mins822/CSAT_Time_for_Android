@@ -104,6 +104,7 @@ class NavBackdropBlurHolder {
             this.alpha = clampedAlpha
             isVisible = valid
             geometryVersion.intValue++
+            if (valid) pulseSync()
         }
     }
 
@@ -115,6 +116,7 @@ class NavBackdropBlurHolder {
             this.alpha = clampedAlpha
             isVisible = valid
             geometryVersion.intValue++
+            if (valid) pulseSync()
         }
     }
 
