@@ -11,6 +11,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlurEffect
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsContext
@@ -185,7 +186,7 @@ class NavBackdropBlurHolder {
 fun Modifier.navBackdropBlurCapture(
     holder: NavBackdropBlurHolder?,
     fallbackBgColor: Color,
-    blurRadius: Dp = 36.dp
+    blurRadius: Dp = 48.dp
 ): Modifier = if (holder == null) {
     this
 } else {
@@ -327,6 +328,9 @@ private class NavBackdropBlurNode(
         val gc = graphicsContext ?: currentValueOf(LocalGraphicsContext).also { graphicsContext = it }
         val bLayer = backdropLayer ?: gc.createGraphicsLayer().also { backdropLayer = it }
         val blurLayer = blurredLayer ?: gc.createGraphicsLayer().also { blurredLayer = it }
+        // RenderEffect must be composited from an isolated GPU surface before it is drawn
+        // over the original, sharp backdrop. Keep this explicit for OEM/API consistency.
+        blurLayer.compositingStrategy = CompositingStrategy.Offscreen
 
         val fullW = ceil(size.width).toInt().coerceAtLeast(1)
         val fullH = ceil(size.height).toInt().coerceAtLeast(1)
