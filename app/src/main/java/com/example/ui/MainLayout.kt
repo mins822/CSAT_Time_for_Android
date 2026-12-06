@@ -453,6 +453,11 @@ fun MainLayout(
         }
     } else {
         val clothScrollTracker = remember { ClothScrollActivityTracker() }
+        LaunchedEffect(navBackdropBlurHolder, clothScrollTracker) {
+            navBackdropBlurHolder.runSyncLoop {
+                clothScrollTracker.isAnyScrolling()
+            }
+        }
         val bottomNavPillCutoutHolder = remember { BottomNavPillCutoutHolder() }
         LaunchedEffect(isWideScreen) {
             if (isWideScreen) {

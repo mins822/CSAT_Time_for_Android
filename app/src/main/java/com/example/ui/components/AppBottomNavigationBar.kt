@@ -150,9 +150,13 @@ fun AppBottomNavigationBar(
     // 사운드 탭 카드와 동일한 중립 무채색 내부 데이터 박스 토큰 (현재 열린 창 디스플레이 모드 연동 + 강조 표시 테두리 제거)
     val systemIsDarkCloth = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isDarkCloth = forceDarkTheme ?: systemIsDarkCloth
-    val hasBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurHolder != null
+    val hasBackdropBlur =
+        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
+            backdropBlurHolder != null &&
+            localView.isHardwareAccelerated
     val targetNavSurfaceBg = if (hasBackdropBlur) {
-        if (isDarkCloth) Color(0x9C121317) else Color(0xADFFFFFF)
+        // GPU blur remains visible beneath a sufficiently dense frosted surface.
+        if (isDarkCloth) Color(0xD9121317) else Color(0xD9FFFFFF)
     } else {
         if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
     }
