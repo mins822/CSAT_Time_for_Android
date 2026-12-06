@@ -328,9 +328,7 @@ private class NavBackdropBlurNode(
         val gc = graphicsContext ?: currentValueOf(LocalGraphicsContext).also { graphicsContext = it }
         val bLayer = backdropLayer ?: gc.createGraphicsLayer().also { backdropLayer = it }
         val blurLayer = blurredLayer ?: gc.createGraphicsLayer().also { blurredLayer = it }
-        // RenderEffect must be composited from an isolated GPU surface before it is drawn
-        // over the original, sharp backdrop. Keep this explicit for OEM/API consistency.
-        blurLayer.compositingStrategy = CompositingStrategy.Offscreen
+
 
         val fullW = ceil(size.width).toInt().coerceAtLeast(1)
         val fullH = ceil(size.height).toInt().coerceAtLeast(1)
