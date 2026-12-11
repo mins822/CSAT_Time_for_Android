@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Alarm
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Info
@@ -14,7 +13,8 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import com.example.utils.tr
 
 /**
- * 설정 8대 카테고리 및 상위-세부정보(Master-Detail) 매핑 모델.
+ * 설정 7대 카테고리 및 상위-세부정보(Master-Detail) 매핑 모델.
+ * 기존 타종 및 재생(BELL_PLAYBACK)은 전체 서비스 > 타종 관리 영역으로 분리되었습니다.
  * 태블릿/폴더블 대화면에서는 좌측 1차 목록, 우측 2차 세부정보 패널로 분할되며,
  * 스마트폰에서는 단일 영역 목록 → 세부정보 화면 전환으로 동작합니다.
  */
@@ -32,13 +32,6 @@ enum class SettingsCategoryId(
         shortDescription = "앱 테마, 타종 테마, 블러 효과, 앰비언트 배경",
         enShortDescription = "App theme, bell theme, blur effects, ambient backdrop",
         icon = Icons.Default.Palette
-    ),
-    BELL_PLAYBACK(
-        title = "타종 및 재생",
-        enTitle = "Bell & Playback",
-        shortDescription = "타종 구성, 프리셋, 영어 듣기, 음량, 시작 예약",
-        enShortDescription = "Bell sequence, presets, listening audio, volume, schedule",
-        icon = Icons.Default.Alarm
     ),
     VIBRATION(
         title = "진동",
@@ -121,12 +114,38 @@ enum class SettingsCategoryId(
             if (id.isNullOrBlank()) return null
             val normalizedId = when (id) {
                 "AMBIENT" -> DISPLAY.name
-                "AUDIO" -> BELL_PLAYBACK.name
                 "BACKUP" -> DATA_MANAGEMENT.name
                 else -> id
             }
             val matched = entries.firstOrNull { it.name == normalizedId } ?: return null
             return if (matched.developerOnly && !developerModeEnabled) null else matched
+        }
+
+        /** 기존 AUDIO / BELL_PLAYBACK 식별자를 타종 관리의 타종 설정으로 변환하는 호환 매핑 */
+        fun legacyBellItemForCategoryId(id: String?): BellManagementItemId? {
+            return when (id) {
+                "AUDIO", "BELL_PLAYBACK" -> BellManagementItemId.BELL_SETTINGS
+                else -> null
+            }
+        }
+
+        fun isBellManagementSearchIndex(scrollIndex: Int): Boolean {
+            return scrollIndex == 4 || scrollIndex in 20..29
+        }
+
+        fun bellManagementItemForSearchIndex(scrollIndex: Int): BellManagementItemId? {
+            return when (scrollIndex) {
+                SEARCH_INDEX_BELL_CONFIG,
+                SEARCH_INDEX_BELL_JSON -> BellManagementItemId.BELL_CONFIGURATION
+                SEARCH_INDEX_BELL_PRESETS -> BellManagementItemId.SAVED_BELL_CONFIGURATIONS
+                SEARCH_INDEX_BELL_ENGLISH_AUDIO -> BellManagementItemId.ENGLISH_LISTENING
+                4,
+                SEARCH_INDEX_BELL_VOLUME,
+                SEARCH_INDEX_BELL_GENERAL_AUDIO,
+                SEARCH_INDEX_BELL_SCHEDULE,
+                SEARCH_INDEX_BELL_KEEP_SCREEN_ON -> BellManagementItemId.BELL_SETTINGS
+                else -> null
+            }
         }
 
         fun visibleCategories(developerModeEnabled: Boolean): List<SettingsCategoryId> {
@@ -140,7 +159,6 @@ enum class SettingsCategoryId(
         fun fromSearchScrollIndex(scrollIndex: Int, developerModeEnabled: Boolean): SettingsCategoryId {
             return when (scrollIndex) {
                 1, 2, 11, 12 -> DISPLAY
-                4, in 20..29 -> BELL_PLAYBACK
                 8, in 30..39 -> VIBRATION
                 3, 5, in 40..49 -> CONVENIENCE
                 7, in 50..59 -> DATA_MANAGEMENT

@@ -104,6 +104,8 @@ fun MainLayout(
             val reservationOriginTab by navigationViewModel.parentBellTabIndex.collectAsStateWithLifecycle()
             val selectedSettingsCategoryId by navigationViewModel.selectedSettingsCategoryId.collectAsStateWithLifecycle()
             val mobileSettingsDetailCategoryId by navigationViewModel.mobileSettingsDetailCategoryId.collectAsStateWithLifecycle()
+            val allServicesDestinationKey by navigationViewModel.allServicesDestinationKey.collectAsStateWithLifecycle()
+            val expandedServiceCategoriesEncoded by viewModel.allServicesExpandedCategories.collectAsStateWithLifecycle()
 
             val navigateToTab: (Int) -> Unit = remember(navigationViewModel, viewModel) {
                 { targetTab ->
@@ -466,6 +468,7 @@ fun MainLayout(
         }
         LaunchedEffect(
             selectedTab,
+            allServicesDestinationKey,
             mobileSettingsDetailCategoryId,
             selectedSettingsCategoryId,
             isSearchActive,
@@ -555,8 +558,20 @@ fun MainLayout(
                         fallbackBgColor = backdropFallbackBg
                     )
             ) {
+            var keepAmbientDuringTimerEntry by remember { mutableStateOf(false) }
+            var prevIsTimerTabForAmbient by remember { mutableStateOf(isTimerTab) }
+            LaunchedEffect(isTimerTab, ambientEnabled) {
+                if (isTimerTab && !prevIsTimerTabForAmbient && ambientEnabled) {
+                    keepAmbientDuringTimerEntry = true
+                    kotlinx.coroutines.delay(380L)
+                    keepAmbientDuringTimerEntry = false
+                } else if (!isTimerTab || !ambientEnabled) {
+                    keepAmbientDuringTimerEntry = false
+                }
+                prevIsTimerTabForAmbient = isTimerTab
+            }
             AmbientBackground(
-                enabled = ambientEnabled && !isTimerTab,
+                enabled = ambientEnabled && (!isTimerTab || keepAmbientDuringTimerEntry),
                 intensity = ambientIntensity,
                 colorPaletteIndex = ambientColorPalette,
                 modifier = Modifier.fillMaxSize()
@@ -631,6 +646,10 @@ fun MainLayout(
                             onSelectSettingsCategoryId = { navigationViewModel.selectSettingsCategory(it) },
                             mobileSettingsDetailCategoryId = mobileSettingsDetailCategoryId,
                             onMobileSettingsDetailCategoryChange = { navigationViewModel.setMobileSettingsDetailCategory(it) },
+                            allServicesDestinationKey = allServicesDestinationKey,
+                            onAllServicesDestinationChange = { navigationViewModel.setAllServicesDestination(it) },
+                            expandedServiceCategoriesEncoded = expandedServiceCategoriesEncoded,
+                            onToggleServiceCategoryExpanded = { viewModel.toggleAllServicesCategoryExpanded(it) },
                             viewModel = viewModel,
                             csatTimerVm = persistentCsatTimerVm,
                             selectedGroupFilter = selectedGroupFilter,
@@ -867,6 +886,10 @@ fun MainLayout(
                                     onSelectSettingsCategoryId = { navigationViewModel.selectSettingsCategory(it) },
                                     mobileSettingsDetailCategoryId = mobileSettingsDetailCategoryId,
                                     onMobileSettingsDetailCategoryChange = { navigationViewModel.setMobileSettingsDetailCategory(it) },
+                                    allServicesDestinationKey = allServicesDestinationKey,
+                                    onAllServicesDestinationChange = { navigationViewModel.setAllServicesDestination(it) },
+                                    expandedServiceCategoriesEncoded = expandedServiceCategoriesEncoded,
+                                    onToggleServiceCategoryExpanded = { viewModel.toggleAllServicesCategoryExpanded(it) },
                                     viewModel = viewModel,
                                     csatTimerVm = persistentCsatTimerVm,
                                     selectedGroupFilter = selectedGroupFilter,
@@ -1422,6 +1445,10 @@ private fun MainContentScreen(
     onSelectSettingsCategoryId: (String?) -> Unit,
     mobileSettingsDetailCategoryId: String?,
     onMobileSettingsDetailCategoryChange: (String?) -> Unit,
+    allServicesDestinationKey: String?,
+    onAllServicesDestinationChange: (String?) -> Unit,
+    expandedServiceCategoriesEncoded: String,
+    onToggleServiceCategoryExpanded: (String) -> Unit,
     viewModel: SoundViewModel,
     csatTimerVm: com.example.ui.screens.timer.CsatTimerViewModel,
     selectedGroupFilter: Long?,
@@ -1515,13 +1542,13 @@ private fun MainContentScreen(
         stateOrderSelector = { tabIndex ->
             when (tabIndex) {
                 0, 3 -> when (reservationOriginTab) {
-                    NavigationViewModel.SETTINGS_TAB_INDEX -> 2
+                    NavigationViewModel.ALL_SERVICES_TAB_INDEX -> 2
                     NavigationViewModel.STOPWATCH_TAB_INDEX -> 1
                     else -> 0
                 }
                 1 -> 0        // 타종
                 2 -> 1        // 스톱워치
-                4, 5 -> 2     // 설정 (+ 종속: 사운드 보관함)
+                4, 5 -> 2     // 전체 서비스 (+ 종속: 설정 · 사운드 보관함)
                 else -> 0
             }
         },
@@ -1703,16 +1730,21 @@ private fun MainContentScreen(
             val audioStreamUsageMode by viewModel.audioStreamUsageMode.collectAsState()
 
 
-            SettingsScreen(
+            AllServicesScreen(
                 pendingScrollIndex = pendingScrollIndex,
                 onResetScrollIndex = { viewModel.setPendingSettingsScrollIndex(null) },
                 onNavigateToTab = onNavigateToTab,
                 onOpenReservation = onOpenReservationFromBell,
+                onBackToMain = { onNavigateToTab(NavigationViewModel.BELL_TAB_INDEX) },
                 csatTimerVm = csatTimerVm,
-                selectedCategoryId = selectedSettingsCategoryId,
-                onSelectCategoryId = onSelectSettingsCategoryId,
-                mobileDetailCategoryId = mobileSettingsDetailCategoryId,
-                onMobileDetailCategoryChange = onMobileSettingsDetailCategoryChange,
+                allServicesDestinationKey = allServicesDestinationKey,
+                onAllServicesDestinationChange = onAllServicesDestinationChange,
+                expandedServiceCategoriesEncoded = expandedServiceCategoriesEncoded,
+                onToggleServiceCategoryExpanded = onToggleServiceCategoryExpanded,
+                selectedSettingsCategoryId = selectedSettingsCategoryId,
+                onSelectSettingsCategoryId = onSelectSettingsCategoryId,
+                mobileSettingsDetailCategoryId = mobileSettingsDetailCategoryId,
+                onMobileSettingsDetailCategoryChange = onMobileSettingsDetailCategoryChange,
                 onEnterAmbientOnlyMode = onEnterAmbientOnlyMode,
                 backupExportPath = backupExportPath,
                 onSetBackupExportPath = { dirPickerLauncher.launch(null) },

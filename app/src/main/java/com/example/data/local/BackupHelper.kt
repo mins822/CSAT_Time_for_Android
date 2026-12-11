@@ -99,6 +99,9 @@ object BackupHelper {
                     ?.takeIf { it == "TOP" || it == "BOTTOM" } ?: "BOTTOM"
                 "audio_stream_usage_mode" -> (value as? String)?.takeIf { it.isNotBlank() }
                 "backupExportPath" -> (value as? String)?.takeIf { it.isNotBlank() }
+                "all_services_expanded_categories" -> (value as? String)?.let {
+                    com.example.ui.screens.ServiceCategoryId.normalizeExpandedEncoded(it)
+                }
                 else -> value
             }
             if (normalizedValue != null) {

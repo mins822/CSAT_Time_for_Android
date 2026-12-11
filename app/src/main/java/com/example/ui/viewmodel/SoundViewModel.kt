@@ -301,6 +301,23 @@ class SoundViewModel(
     private val _ambientColorPalette = MutableStateFlow(prefs.getInt("ambientColorPalette", 0))
     val ambientColorPalette: StateFlow<Int> = _ambientColorPalette.asStateFlow()
 
+    private fun loadAllServicesExpandedCategories(): String {
+        val raw = runCatching { prefs.getString(KEY_ALL_SERVICES_EXPANDED_CATEGORIES, null) }.getOrNull()
+        return com.example.ui.screens.ServiceCategoryId.normalizeExpandedEncoded(raw)
+    }
+
+    private val _allServicesExpandedCategories = MutableStateFlow(loadAllServicesExpandedCategories())
+    val allServicesExpandedCategories: StateFlow<String> = _allServicesExpandedCategories.asStateFlow()
+
+    fun toggleAllServicesCategoryExpanded(categoryName: String) {
+        val updated = com.example.ui.screens.ServiceCategoryId.toggleExpandedEncoded(
+            currentEncoded = _allServicesExpandedCategories.value,
+            categoryName = categoryName
+        )
+        _allServicesExpandedCategories.value = updated
+        prefs.edit().putString(KEY_ALL_SERVICES_EXPANDED_CATEGORIES, updated).apply()
+    }
+
     private val _gestureScaleState = MutableStateFlow(com.example.ui.utils.GestureScaleState.NORMAL)
     val gestureScaleState: StateFlow<com.example.ui.utils.GestureScaleState> = _gestureScaleState.asStateFlow()
 
@@ -1499,6 +1516,7 @@ class SoundViewModel(
             _ambientColorPalette.value = runCatching { prefs.getInt("ambientColorPalette", 0) }.getOrDefault(0).coerceAtLeast(0)
             _backupExportPath.value = runCatching { prefs.getString("backupExportPath", null) }.getOrNull()
             _audioStreamUsageMode.value = AudioDeviceResolver.getAudioStreamUsageMode(application)
+            _allServicesExpandedCategories.value = loadAllServicesExpandedCategories()
         }
 
         val normalizedCsat = com.example.data.local.BackupHelper.normalizeCsatTimerSettings(csatTimerSettings)
@@ -2845,5 +2863,9 @@ class SoundViewModel(
     override fun onCleared() {
         stopTestSound()
         super.onCleared()
+    }
+
+    companion object {
+        const val KEY_ALL_SERVICES_EXPANDED_CATEGORIES = "all_services_expanded_categories"
     }
 }

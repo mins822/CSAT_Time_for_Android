@@ -104,12 +104,19 @@ private fun createUnitInkBrush(
     )
 }
 
+@Stable
+private class AmbientTouchRelay {
+    var onDown: ((Offset) -> Unit)? = null
+    var onMove: ((Offset) -> Unit)? = null
+    var onUp: ((Offset) -> Unit)? = null
+}
+
 /**
  * 앰비언트 배경 래퍼:
  * - 비활성 상태(앰비언트 OFF 또는 백그라운드/화면 꺼짐)에서는 무한 애니메이션·중력 센서·GPU 셰이더를
  *   컴포지션에서 완전히 제외하여 0% CPU/GPU 오버헤드로 단색 바탕만 렌더링합니다.
- * - 활성 상태에서는 API 33+ Skia-Vulkan 백엔드에서 단일 패스(1.0x 불투명 오버드로우) SPIR-V 셰이더로
- *   3개 유기적 블롭 + 터치 잉크 확산 + 프로스트 베일 + 다크 비네팅 + 안티밴딩 디더링을 일괄 처리합니다.
+ * - 단일 부모 Box 내에서 content()의 컴포지션 위치를 고정 유지하여,
+ *   타종/스톱워치 ↔ 전체 서비스 등 enabled 전환 시에도 탭 슬라이드 애니메이션(ViscoelasticTabTransition)이 끊기지 않습니다.
  */
 @Composable
 fun AmbientBackground(
@@ -122,34 +129,57 @@ fun AmbientBackground(
     val backgroundColor = MaterialTheme.colorScheme.background
     val appState by AppStateManager.executionState.collectAsStateWithLifecycle()
     val isAmbientActive = enabled && appState == AppExecutionState.FOREGROUND
+    val touchRelay = remember { AmbientTouchRelay() }
 
-    if (!isAmbientActive) {
-        Box(
-            modifier = modifier
-                .fillMaxSize()
-                .background(backgroundColor)
-        ) {
-            content()
+    val gestureModifier = if (isAmbientActive) {
+        Modifier.pointerInput(touchRelay) {
+            awaitEachGesture {
+                val down = awaitFirstDown(requireUnconsumed = false)
+                var lastPos = down.position
+                touchRelay.onDown?.invoke(lastPos)
+
+                do {
+                    val event = awaitPointerEvent()
+                    val change = event.changes.firstOrNull { it.pressed }
+                    if (change != null) {
+                        val currentPos = change.position
+                        lastPos = currentPos
+                        touchRelay.onMove?.invoke(currentPos)
+                    }
+                } while (event.changes.any { it.pressed })
+
+                touchRelay.onUp?.invoke(lastPos)
+            }
         }
-        return
+    } else {
+        Modifier
     }
 
-    ActiveAmbientBackground(
-        modifier = modifier,
-        backgroundColor = backgroundColor,
-        intensity = intensity,
-        colorPaletteIndex = colorPaletteIndex,
-        content = content
-    )
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(backgroundColor)
+            .then(gestureModifier)
+    ) {
+        if (isAmbientActive) {
+            ActiveAmbientBackdrop(
+                backgroundColor = backgroundColor,
+                intensity = intensity,
+                colorPaletteIndex = colorPaletteIndex,
+                touchRelay = touchRelay
+            )
+        }
+        // Foreground content stays mounted in a stable composition slot across ambient toggles
+        content()
+    }
 }
 
 @Composable
-private fun ActiveAmbientBackground(
-    modifier: Modifier,
+private fun ActiveAmbientBackdrop(
     backgroundColor: Color,
     intensity: Float,
     colorPaletteIndex: Int,
-    content: @Composable () -> Unit
+    touchRelay: AmbientTouchRelay
 ) {
     val vulkanCaps = com.example.ui.graphics.LocalVulkanCapabilities.current
 
@@ -378,64 +408,66 @@ private fun ActiveAmbientBackground(
     val currentCachedTouchBrushes by rememberUpdatedState(cachedTouchBrushes)
     val maxInkDropsToRender = vulkanCaps.maxAmbientInkDrops
 
-    Box(
-        modifier = modifier
-            .fillMaxSize()
-            .pointerInput(Unit) {
-                awaitEachGesture {
-                    val down = awaitFirstDown(requireUnconsumed = false)
-                    var lastPos = down.position
+    DisposableEffect(touchRelay, minDragDistSq) {
+        var gestureActiveColorIdx = 0
+        var gestureLastPos = Offset.Zero
+        var gestureChosenBrush: Brush? = null
 
-                    val paletteSize = currentTouchColors.size.coerceAtLeast(1)
-                    val chosenIdx = (++nextDropCounter and 0x7FFFFFFF) % paletteSize
-                    val chosenBrush = currentCachedTouchBrushes?.getOrNull(chosenIdx)
-                    activeTouchColorIdx = chosenIdx
-                    activeTouchDownMs = SystemClock.uptimeMillis()
-                    activeTouchPos = lastPos
+        touchRelay.onDown = { downPos ->
+            gestureLastPos = downPos
+            val paletteSize = currentTouchColors.size.coerceAtLeast(1)
+            val chosenIdx = (++nextDropCounter and 0x7FFFFFFF) % paletteSize
+            gestureActiveColorIdx = chosenIdx
+            gestureChosenBrush = currentCachedTouchBrushes?.getOrNull(chosenIdx)
+            activeTouchColorIdx = chosenIdx
+            activeTouchDownMs = SystemClock.uptimeMillis()
+            activeTouchPos = downPos
+        }
 
-                    do {
-                        val event = awaitPointerEvent()
-                        val change = event.changes.firstOrNull { it.pressed }
-                        if (change != null) {
-                            val currentPos = change.position
-                            activeTouchPos = currentPos
-
-                            val dx = currentPos.x - lastPos.x
-                            val dy = currentPos.y - lastPos.y
-                            if (dx * dx + dy * dy >= minDragDistSq) {
-                                inkDropRing.push(
-                                    x = lastPos.x,
-                                    y = lastPos.y,
-                                    timeMs = SystemClock.uptimeMillis(),
-                                    cIdx = chosenIdx,
-                                    brush = chosenBrush
-                                )
-                                lastPos = currentPos
-                            }
-                        }
-                    } while (event.changes.any { it.pressed })
-
-                    val releasePos = if (activeTouchPos != Offset.Unspecified) activeTouchPos else lastPos
-                    inkDropRing.push(
-                        x = releasePos.x,
-                        y = releasePos.y,
-                        timeMs = SystemClock.uptimeMillis(),
-                        cIdx = chosenIdx,
-                        brush = chosenBrush
-                    )
-                    activeTouchPos = Offset.Unspecified
-                }
+        touchRelay.onMove = { currentPos ->
+            activeTouchPos = currentPos
+            val dx = currentPos.x - gestureLastPos.x
+            val dy = currentPos.y - gestureLastPos.y
+            if (dx * dx + dy * dy >= minDragDistSq) {
+                inkDropRing.push(
+                    x = gestureLastPos.x,
+                    y = gestureLastPos.y,
+                    timeMs = SystemClock.uptimeMillis(),
+                    cIdx = gestureActiveColorIdx,
+                    brush = gestureChosenBrush
+                )
+                gestureLastPos = currentPos
             }
-    ) {
-        val baseCanvasColor = backgroundColor
-        val frostedVeilAlpha = if (isDarkTheme) 0.16f else 0.10f
-        val frostedVeilColor = backgroundColor.copy(alpha = frostedVeilAlpha)
+        }
 
-        Canvas(
-            modifier = Modifier
-                .fillMaxSize()
-                .preferredFrameRate(FrameRateCategory.Normal)
-        ) {
+        touchRelay.onUp = { lastPointerPos ->
+            val releasePos = if (activeTouchPos != Offset.Unspecified) activeTouchPos else lastPointerPos
+            inkDropRing.push(
+                x = releasePos.x,
+                y = releasePos.y,
+                timeMs = SystemClock.uptimeMillis(),
+                cIdx = gestureActiveColorIdx,
+                brush = gestureChosenBrush
+            )
+            activeTouchPos = Offset.Unspecified
+        }
+
+        onDispose {
+            touchRelay.onDown = null
+            touchRelay.onMove = null
+            touchRelay.onUp = null
+        }
+    }
+
+    val baseCanvasColor = backgroundColor
+    val frostedVeilAlpha = if (isDarkTheme) 0.16f else 0.10f
+    val frostedVeilColor = backgroundColor.copy(alpha = frostedVeilAlpha)
+
+    Canvas(
+        modifier = Modifier
+            .fillMaxSize()
+            .preferredFrameRate(FrameRateCategory.Normal)
+    ) {
             val width = size.width
             val height = size.height
             if (width <= 0f || height <= 0f) return@Canvas
@@ -671,10 +703,6 @@ private fun ActiveAmbientBackground(
                 }
             }
         }
-
-        // Foreground content on top of ambient background
-        content()
-    }
 }
 
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)

@@ -14,6 +14,11 @@ import com.example.ui.components.SettingSearchResult
 import com.example.ui.components.normalizeSearchToken
 import com.example.ui.components.scoreSettingMatch
 import com.example.ui.components.splitSearchTokens
+import com.example.ui.screens.AllServicesDestination
+import com.example.ui.screens.BellManagementItemId
+import com.example.ui.screens.LearningManagementItemId
+import com.example.ui.screens.ServiceCategoryId
+import com.example.ui.screens.SettingsCategoryId
 import com.example.ui.screens.timer.CsatSequenceConfig
 import com.example.ui.screens.timer.CsatThemePref
 import com.example.ui.screens.timer.CsatTimerPhase
@@ -262,32 +267,129 @@ class CsatBackupScheduleRecreationTest {
         assertEquals(NavigationViewModel.BELL_TAB_INDEX, targetAfterExit1)
         assertEquals(NavigationViewModel.BELL_TAB_INDEX, recreatedNavVm1.activeTabIndex.value)
 
-        // 2. 설정 탭(5)에서 예약 창(0) 진입 -> 프로세스 재생성 -> 나가기 시 설정 탭(5) 및 세부 카테고리 복원
+        // 2. 전체 서비스(5) 내 종속 설정 화면에서 예약 창(0) 진입 -> 프로세스 재생성 -> 복귀 시 전체 서비스(5) 및 하위 상태 복원
         val handle2 = SavedStateHandle()
         val navVm2 = NavigationViewModel(handle2)
-        navVm2.selectTab(NavigationViewModel.SETTINGS_TAB_INDEX)
-        navVm2.selectSettingsCategory("BELL_PLAYBACK")
-        navVm2.setMobileSettingsDetailCategory("BELL_PLAYBACK")
-        navVm2.openReservationFromBell(NavigationViewModel.SETTINGS_TAB_INDEX)
+        navVm2.selectTab(NavigationViewModel.ALL_SERVICES_TAB_INDEX)
+        navVm2.openSubordinateSettings(categoryId = "DISPLAY", openMobileDetail = true)
+        navVm2.openReservationFromBell(NavigationViewModel.ALL_SERVICES_TAB_INDEX)
 
         val restoredHandle2 = SavedStateHandle(
             mapOf(
                 "nav_active_tab_index" to navVm2.activeTabIndex.value,
                 "nav_parent_bell_tab_index" to navVm2.parentBellTabIndex.value,
                 "nav_settings_category_id" to navVm2.selectedSettingsCategoryId.value,
-                "nav_mobile_settings_detail_id" to navVm2.mobileSettingsDetailCategoryId.value
+                "nav_mobile_settings_detail_id" to navVm2.mobileSettingsDetailCategoryId.value,
+                "nav_all_services_destination" to navVm2.allServicesDestinationKey.value,
+                "nav_expanded_service_categories" to navVm2.expandedServiceCategoriesEncoded.value
             )
         )
         val recreatedNavVm2 = NavigationViewModel(restoredHandle2)
         assertEquals(NavigationViewModel.RESERVATION_TAB_INDEX, recreatedNavVm2.activeTabIndex.value)
-        assertEquals("BELL_PLAYBACK", recreatedNavVm2.selectedSettingsCategoryId.value)
-        assertEquals("BELL_PLAYBACK", recreatedNavVm2.mobileSettingsDetailCategoryId.value)
+        assertEquals("DISPLAY", recreatedNavVm2.selectedSettingsCategoryId.value)
+        assertEquals("DISPLAY", recreatedNavVm2.mobileSettingsDetailCategoryId.value)
+        assertEquals("SETTINGS", recreatedNavVm2.allServicesDestinationKey.value)
 
         val targetAfterExit2 = recreatedNavVm2.exitReservationToBell()
-        assertEquals(NavigationViewModel.SETTINGS_TAB_INDEX, targetAfterExit2)
-        assertEquals(NavigationViewModel.SETTINGS_TAB_INDEX, recreatedNavVm2.activeTabIndex.value)
-        recreatedNavVm2.setMobileSettingsDetailCategory(null)
+        assertEquals(NavigationViewModel.ALL_SERVICES_TAB_INDEX, targetAfterExit2)
+        assertEquals(NavigationViewModel.ALL_SERVICES_TAB_INDEX, recreatedNavVm2.activeTabIndex.value)
+        recreatedNavVm2.openAllServicesHub()
+        assertNull(recreatedNavVm2.allServicesDestinationKey.value)
         assertNull(recreatedNavVm2.mobileSettingsDetailCategoryId.value)
+    }
+
+    @Test
+    fun allServices_defaultsToAllThreeSectionsExpanded_andRoundTripsDestinations() {
+        val navVm = NavigationViewModel(SavedStateHandle())
+        val initialExpanded = ServiceCategoryId.decodeExpandedSet(navVm.expandedServiceCategoriesEncoded.value)
+        assertEquals(
+            setOf(
+                ServiceCategoryId.BELL_MANAGEMENT.name,
+                ServiceCategoryId.LEARNING_MANAGEMENT.name
+            ),
+            initialExpanded
+        )
+
+        // 펼침 상태 토글 시 순서 보존 및 나머지 영역 유지
+        navVm.toggleServiceCategoryExpanded(ServiceCategoryId.LEARNING_MANAGEMENT.name)
+        val afterCollapse = ServiceCategoryId.decodeExpandedSet(navVm.expandedServiceCategoriesEncoded.value)
+        assertEquals(
+            setOf(ServiceCategoryId.BELL_MANAGEMENT.name),
+            afterCollapse
+        )
+        navVm.toggleServiceCategoryExpanded(ServiceCategoryId.LEARNING_MANAGEMENT.name)
+        assertEquals(initialExpanded, ServiceCategoryId.decodeExpandedSet(navVm.expandedServiceCategoriesEncoded.value))
+
+        // Destination 직렬화/역직렬화 라운드트립 검증
+        assertEquals(AllServicesDestination.Hub, AllServicesDestination.deserialize(AllServicesDestination.Hub.serialize()))
+        assertEquals(
+            AllServicesDestination.Bell(BellManagementItemId.ENGLISH_LISTENING),
+            AllServicesDestination.deserialize(AllServicesDestination.Bell(BellManagementItemId.ENGLISH_LISTENING).serialize())
+        )
+        assertEquals(
+            AllServicesDestination.Learning(LearningManagementItemId.COURSE_MANAGEMENT),
+            AllServicesDestination.deserialize(AllServicesDestination.Learning(LearningManagementItemId.COURSE_MANAGEMENT).serialize())
+        )
+        assertEquals(
+            AllServicesDestination.Settings,
+            AllServicesDestination.deserialize(AllServicesDestination.Settings.serialize())
+        )
+        // 외부 화면(예약)은 허브로 안전 폴백
+        assertEquals(
+            AllServicesDestination.Hub,
+            AllServicesDestination.deserialize(AllServicesDestination.Learning(LearningManagementItemId.RESERVATION).serialize())
+        )
+    }
+
+    @Test
+    fun settingsCategoryModel_excludesBellPlaybackFromSettingsAndMapsLegacyAndSearchIndices() {
+        val visibleAll = SettingsCategoryId.visibleCategories(developerModeEnabled = true)
+        assertEquals(7, visibleAll.size)
+        assertEquals(
+            listOf(
+                SettingsCategoryId.DISPLAY,
+                SettingsCategoryId.VIBRATION,
+                SettingsCategoryId.CONVENIENCE,
+                SettingsCategoryId.DATA_MANAGEMENT,
+                SettingsCategoryId.PERMISSIONS,
+                SettingsCategoryId.APP_INFO,
+                SettingsCategoryId.DEVELOPER
+            ),
+            visibleAll
+        )
+        assertEquals(6, SettingsCategoryId.visibleCategories(developerModeEnabled = false).size)
+
+        // 기존 AUDIO / BELL_PLAYBACK은 설정 카테고리에서 제외되고 타종 관리 호환 매핑으로 변환
+        assertNull(SettingsCategoryId.fromNullableId("BELL_PLAYBACK", developerModeEnabled = true))
+        assertNull(SettingsCategoryId.fromNullableId("AUDIO", developerModeEnabled = true))
+        assertEquals(BellManagementItemId.BELL_SETTINGS, SettingsCategoryId.legacyBellItemForCategoryId("BELL_PLAYBACK"))
+        assertEquals(BellManagementItemId.BELL_SETTINGS, SettingsCategoryId.legacyBellItemForCategoryId("AUDIO"))
+
+        // 타종 관리 검색 인덱스 라우팅 검증
+        assertTrue(SettingsCategoryId.isBellManagementSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG))
+        assertTrue(SettingsCategoryId.isBellManagementSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO))
+        assertFalse(SettingsCategoryId.isBellManagementSearchIndex(SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME))
+
+        assertEquals(
+            BellManagementItemId.BELL_CONFIGURATION,
+            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG)
+        )
+        assertEquals(
+            BellManagementItemId.BELL_CONFIGURATION,
+            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
+        )
+        assertEquals(
+            BellManagementItemId.SAVED_BELL_CONFIGURATIONS,
+            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
+        )
+        assertEquals(
+            BellManagementItemId.ENGLISH_LISTENING,
+            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO)
+        )
+        assertEquals(
+            BellManagementItemId.BELL_SETTINGS,
+            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME)
+        )
     }
 
     @Test
