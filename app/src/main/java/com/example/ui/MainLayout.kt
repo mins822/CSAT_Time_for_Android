@@ -46,8 +46,10 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Download
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -59,6 +61,8 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.testTagsAsResourceId
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.ui.components.*
@@ -67,6 +71,8 @@ import com.example.ui.screens.timer.CsatAdaptiveMetrics
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.NavigationViewModel
 import com.example.ui.viewmodel.SoundViewModel
+import com.example.update.PlayUpdateStatus
+import com.example.update.PlayUpdateUiState
 import com.example.utils.tr
 import kotlinx.coroutines.launch
 
@@ -81,7 +87,12 @@ fun MainLayout(
     onOpenAddGroupDialog: () -> Unit,
     onClickEditSchedule: (com.example.data.model.SoundSchedule) -> Unit,
     onClickEditGroup: (com.example.data.model.SoundGroup) -> Unit,
-    onEnterAmbientOnlyMode: () -> Unit = {}
+    onEnterAmbientOnlyMode: () -> Unit = {},
+    playUpdateUiState: PlayUpdateUiState = PlayUpdateUiState(),
+    onCheckForPlayUpdate: () -> Unit = {},
+    onStartPlayUpdate: () -> Unit = {},
+    onCompletePlayUpdate: () -> Unit = {},
+    onOpenPlayStoreListing: () -> Unit = {}
 ) {
     val navController = rememberNavController()
     NavHost(
@@ -728,7 +739,12 @@ fun MainLayout(
                             onTimerThemePrefChanged = { timerThemePref = it },
                             onTimerLeftOverlayActiveChanged = { isTimerLeftOverlayActive = it },
                             onTimerRunningChanged = { isTimerRunning = it },
-                            onTimerModalOpenChanged = { isTimerModalOpen = it }
+                            onTimerModalOpenChanged = { isTimerModalOpen = it },
+                            playUpdateUiState = playUpdateUiState,
+                            onCheckForPlayUpdate = onCheckForPlayUpdate,
+                            onStartPlayUpdate = onStartPlayUpdate,
+                            onCompletePlayUpdate = onCompletePlayUpdate,
+                            onOpenPlayStoreListing = onOpenPlayStoreListing
                         )
 
                         // 🔍 Top Floating Search Bar (Wide Screen: 좌측 위치·높이·내부 요소 고정, 타종 탭 전환 시 우측 끝만 수축하여 우측 상단 버튼 가림 방지)
@@ -967,7 +983,12 @@ fun MainLayout(
                                     onTimerFullscreenChanged = { isTimerFullscreen = it },
                                     onTimerThemePrefChanged = { timerThemePref = it },
                                     onTimerRunningChanged = { isTimerRunning = it },
-                                    onTimerModalOpenChanged = { isTimerModalOpen = it }
+                                    onTimerModalOpenChanged = { isTimerModalOpen = it },
+                                    playUpdateUiState = playUpdateUiState,
+                                    onCheckForPlayUpdate = onCheckForPlayUpdate,
+                                    onStartPlayUpdate = onStartPlayUpdate,
+                                    onCompletePlayUpdate = onCompletePlayUpdate,
+                                    onOpenPlayStoreListing = onOpenPlayStoreListing
                                 )
 
                                 // 🔍 Floating Search Bar (Mobile: 타종·스톱워치 및 좌측 나가기 버튼 표시 화면에서 동일한 축소 길이 적용, 다른 탭 전환 시 전체 길이로 확장 애니메이션, 높이 68.dp 고정)
@@ -1500,6 +1521,23 @@ fun MainLayout(
                     }
                 }
             }
+            if (playUpdateUiState.status == PlayUpdateStatus.DOWNLOADED &&
+                !isTimerFullscreen &&
+                !isCsatModalOpen
+            ) {
+                PlayUpdateReadyFloatingBanner(
+                    isDark = effectiveChromeIsDark,
+                    onRestartToInstall = onCompletePlayUpdate,
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
+                        .padding(
+                            start = if (isWideScreen) sidebarSlotWidth + 24.dp else 18.dp,
+                            end = 18.dp,
+                            bottom = if (isWideScreen) 24.dp else 104.dp
+                        )
+                )
+            }
             } // end outer overlay Box
         }
         }
@@ -1547,7 +1585,12 @@ private fun MainContentScreen(
     onTimerThemePrefChanged: (com.example.ui.screens.timer.CsatThemePref) -> Unit = {},
     onTimerLeftOverlayActiveChanged: (Boolean) -> Unit = {},
     onTimerRunningChanged: (Boolean) -> Unit = {},
-    onTimerModalOpenChanged: (Boolean) -> Unit = {}
+    onTimerModalOpenChanged: (Boolean) -> Unit = {},
+    playUpdateUiState: PlayUpdateUiState = PlayUpdateUiState(),
+    onCheckForPlayUpdate: () -> Unit = {},
+    onStartPlayUpdate: () -> Unit = {},
+    onCompletePlayUpdate: () -> Unit = {},
+    onOpenPlayStoreListing: () -> Unit = {}
 ) {
     val developerModeEnabled by viewModel.developerModeEnabled.collectAsState()
     val blockNotificationSettingsRedirect by viewModel.blockNotificationSettingsRedirect.collectAsState()
@@ -1915,7 +1958,12 @@ private fun MainContentScreen(
                 onTestPlaySound = { uri, vol -> viewModel.testPlaySound(uri, vol) },
                 onStopTestSound = { viewModel.stopTestSound() },
                 audioStreamUsageMode = audioStreamUsageMode,
-                onAudioStreamUsageModeChange = { viewModel.setAudioStreamUsageMode(it) }
+                onAudioStreamUsageModeChange = { viewModel.setAudioStreamUsageMode(it) },
+                playUpdateUiState = playUpdateUiState,
+                onCheckForPlayUpdate = onCheckForPlayUpdate,
+                onStartPlayUpdate = onStartPlayUpdate,
+                onCompletePlayUpdate = onCompletePlayUpdate,
+                onOpenPlayStoreListing = onOpenPlayStoreListing
             )
         }
                 }
@@ -2043,3 +2091,79 @@ private fun FloatingTopExitBackButton(
         }
     }
 }
+
+@Composable
+private fun PlayUpdateReadyFloatingBanner(
+    isDark: Boolean,
+    onRestartToInstall: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val containerColor = if (isDark) Color(0xF01C1D22) else Color(0xFAFFFFFF)
+    val contentColor = if (isDark) Color(0xFFF3F4F6) else Color(0xFF141519)
+    val subColor = if (isDark) Color(0xFFB6BAC4) else Color(0xFF565B66)
+    val accentBg = if (isDark) Color(0xFF334155) else Color(0xFFE8EEF8)
+    val accentFg = if (isDark) Color(0xFFF8FAFC) else Color(0xFF1E3A8A)
+
+    Row(
+        modifier = modifier
+            .widthIn(max = 520.dp)
+            .fillMaxWidth()
+            .clothLiftElement(
+                id = "play_update_ready_banner",
+                shape = ClothLiftShape.Pill,
+                lift = 0.92f,
+                darkThemeOverride = isDark,
+                clipOutInterior = true
+            )
+            .clip(CircleShape)
+            .background(containerColor)
+            .padding(start = 18.dp, end = 10.dp, top = 10.dp, bottom = 10.dp)
+            .testTag("play_update_ready_banner"),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(12.dp)
+    ) {
+        Icon(
+            imageVector = Icons.Default.Download,
+            contentDescription = tr("앱 업데이트 준비 완료", "App update ready"),
+            tint = accentFg,
+            modifier = Modifier.size(20.dp)
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = tr("업데이트 준비 완료", "Update ready to install"),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = contentColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = tr("앱을 재시작하면 최신 버전이 적용됩니다.", "Restart the app to apply the latest version."),
+                style = MaterialTheme.typography.bodySmall,
+                color = subColor,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+        }
+        Surface(
+            onClick = onRestartToInstall,
+            shape = CircleShape,
+            color = accentBg,
+            contentColor = accentFg,
+            modifier = Modifier
+                .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
+                .testTag("play_update_restart_button")
+        ) {
+            Box(
+                contentAlignment = Alignment.Center,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                Text(
+                    text = tr("재시작", "Restart"),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1
+                )
+            }
+        }
+    }
+}
+

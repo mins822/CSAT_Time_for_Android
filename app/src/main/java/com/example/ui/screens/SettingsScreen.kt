@@ -69,6 +69,8 @@ import com.example.ui.screens.timer.CsatPalettes
 import com.example.ui.screens.timer.CsatThemePref
 import com.example.ui.screens.timer.CsatTimerViewModel
 import com.example.ui.utils.NavHapticHelper
+import com.example.update.PlayUpdateStatus
+import com.example.update.PlayUpdateUiState
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 
@@ -165,6 +167,11 @@ fun SettingsScreen(
     mobileDetailCategoryId: String? = null,
     onMobileDetailCategoryChange: ((String?) -> Unit)? = null,
     hideInlineBackButtons: Boolean = false,
+    playUpdateUiState: PlayUpdateUiState = PlayUpdateUiState(),
+    onCheckForPlayUpdate: () -> Unit = {},
+    onStartPlayUpdate: () -> Unit = {},
+    onCompletePlayUpdate: () -> Unit = {},
+    onOpenPlayStoreListing: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val localContext = LocalContext.current
@@ -337,6 +344,11 @@ fun SettingsScreen(
             SettingsCategoryId.APP_INFO -> AppInfoSettingsDetailPane(
                 cardShape = cardShape,
                 displayVersion = displayVersion,
+                playUpdateUiState = playUpdateUiState,
+                onCheckForPlayUpdate = onCheckForPlayUpdate,
+                onStartPlayUpdate = onStartPlayUpdate,
+                onCompletePlayUpdate = onCompletePlayUpdate,
+                onOpenPlayStoreListing = onOpenPlayStoreListing,
                 onOpenCsatInfoSection = { secIdx ->
                     if (onOpenCsatInfoSection != null) {
                         onOpenCsatInfoSection(secIdx)
@@ -394,7 +406,8 @@ fun SettingsScreen(
         liveNotificationsEnabled,
         backupExportPath,
         displayVersion,
-        isLoggingActive
+        isLoggingActive,
+        playUpdateUiState.status
     ) {
         { cat ->
             when (cat) {
@@ -457,7 +470,14 @@ fun SettingsScreen(
                     }
                     "$exactLabel · $liveLabel"
                 }
-                SettingsCategoryId.APP_INFO -> if (isKo) "수능 타종 정보 · 버전 $displayVersion" else "CSAT Bell Info · v$displayVersion"
+                SettingsCategoryId.APP_INFO -> when (playUpdateUiState.status) {
+                    PlayUpdateStatus.UPDATE_AVAILABLE ->
+                        if (isKo) "수능 타종 정보 · 새 업데이트 있음" else "CSAT Bell Info · Update available"
+                    PlayUpdateStatus.DOWNLOADED ->
+                        if (isKo) "수능 타종 정보 · 재시작 후 설치" else "CSAT Bell Info · Ready to install"
+                    else ->
+                        if (isKo) "수능 타종 정보 · 버전 $displayVersion" else "CSAT Bell Info · v$displayVersion"
+                }
                 SettingsCategoryId.DEVELOPER -> if (isLoggingActive) {
                     if (isKo) "개발자 진단 활성 · 로깅 기록 중" else "Developer Diagnostics · Logging Active"
                 } else {

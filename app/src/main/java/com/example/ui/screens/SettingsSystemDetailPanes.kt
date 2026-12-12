@@ -80,6 +80,8 @@ import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomSound
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.utils.ViscoelasticAnimatedVisibility
+import com.example.update.PlayUpdateStatus
+import com.example.update.PlayUpdateUiState
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import java.io.File
@@ -1885,6 +1887,11 @@ internal fun SoundLibraryPillItem(
 internal fun AppInfoSettingsDetailPane(
     cardShape: Shape,
     displayVersion: String,
+    playUpdateUiState: PlayUpdateUiState = PlayUpdateUiState(),
+    onCheckForPlayUpdate: () -> Unit = {},
+    onStartPlayUpdate: () -> Unit = {},
+    onCompletePlayUpdate: () -> Unit = {},
+    onOpenPlayStoreListing: () -> Unit = {},
     onOpenCsatInfoSection: (Int) -> Unit = {}
 ) {
     val localContext = LocalContext.current
@@ -1992,10 +1999,12 @@ internal fun AppInfoSettingsDetailPane(
             }
         }
 
-        // 7.02 애플리케이션 정보 카드
+        // 7.02 애플리케이션 정보 및 Play 스토어 업데이트 카드
         SettingsClothCard(
             id = "settings_appinfo_summary_card",
-            modifier = Modifier.fillMaxWidth(),
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_appinfo_summary_card"),
             shape = cardShape,
             clothShape = ClothLiftShape.RoundedRect(40.dp),
             lift = 0.98f
@@ -2033,6 +2042,222 @@ internal fun AppInfoSettingsDetailPane(
                     style = MaterialTheme.typography.bodySmall.copy(lineHeight = 20.sp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+
+                Spacer(modifier = Modifier.height(14.dp))
+
+                val availableVerSuffixKo = playUpdateUiState.availableVersionCode?.let { " (빌드 $it)" }.orEmpty()
+                val availableVerSuffixEn = playUpdateUiState.availableVersionCode?.let { " (build $it)" }.orEmpty()
+                val progressPct = playUpdateUiState.downloadProgress?.let { (it * 100f).roundToInt() }
+
+                val updateStatusText = when (playUpdateUiState.status) {
+                    PlayUpdateStatus.IDLE -> tr(
+                        "Google Play 스토어에서 최신 업데이트 여부를 확인할 수 있습니다.",
+                        "Check Google Play Store for the latest update."
+                    )
+                    PlayUpdateStatus.CHECKING -> tr(
+                        "Google Play 스토어에서 업데이트를 확인하는 중입니다…",
+                        "Checking Google Play Store for updates…"
+                    )
+                    PlayUpdateStatus.UP_TO_DATE -> tr(
+                        "현재 최신 버전($displayVersion)을 사용 중입니다.",
+                        "You are using the latest version ($displayVersion)."
+                    )
+                    PlayUpdateStatus.UPDATE_AVAILABLE -> tr(
+                        "새 업데이트가 있습니다$availableVerSuffixKo. 지금 설치할 수 있습니다.",
+                        "A new update is available$availableVerSuffixEn."
+                    )
+                    PlayUpdateStatus.DOWNLOADING -> if (progressPct != null) {
+                        tr("업데이트를 다운로드하는 중입니다… ($progressPct%)", "Downloading update… ($progressPct%)")
+                    } else {
+                        tr("업데이트를 다운로드하는 중입니다…", "Downloading update…")
+                    }
+                    PlayUpdateStatus.DOWNLOADED -> tr(
+                        "업데이트 다운로드가 완료되었습니다. 앱을 재시작하여 설치하세요.",
+                        "Update downloaded. Restart the app to finish installing."
+                    )
+                    PlayUpdateStatus.INSTALLING -> tr(
+                        "업데이트를 설치하는 중입니다…",
+                        "Installing update…"
+                    )
+                    PlayUpdateStatus.UNAVAILABLE -> tr(
+                        "현재 환경에서는 인앱 업데이트 확인을 지원하지 않습니다. Play 스토어에서 직접 확인하세요.",
+                        "In-app updates are unavailable in this environment. Check Google Play Store directly."
+                    )
+                    PlayUpdateStatus.ERROR -> tr(
+                        "업데이트 확인 중 오류가 발생했습니다. 네트워크 상태를 확인한 후 다시 시도하세요.",
+                        "Failed to check for updates. Check your connection and try again."
+                    )
+                }
+
+                val statusTint = when (playUpdateUiState.status) {
+                    PlayUpdateStatus.UPDATE_AVAILABLE,
+                    PlayUpdateStatus.DOWNLOADED -> MaterialTheme.colorScheme.primary
+                    PlayUpdateStatus.ERROR -> MaterialTheme.colorScheme.error
+                    else -> MaterialTheme.colorScheme.onSurfaceVariant
+                }
+
+                Text(
+                    text = updateStatusText,
+                    style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Medium),
+                    color = statusTint,
+                    modifier = Modifier.testTag("settings_appinfo_update_status_text")
+                )
+
+                if (playUpdateUiState.status == PlayUpdateStatus.DOWNLOADING) {
+                    Spacer(modifier = Modifier.height(8.dp))
+                    val progress = playUpdateUiState.downloadProgress
+                    if (progress != null) {
+                        LinearProgressIndicator(
+                            progress = { progress },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    } else {
+                        LinearProgressIndicator(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(6.dp)
+                                .clip(CircleShape)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(12.dp))
+
+                val actionTitle = when (playUpdateUiState.status) {
+                    PlayUpdateStatus.CHECKING -> tr("업데이트 확인 중…", "Checking for updates…")
+                    PlayUpdateStatus.DOWNLOADING -> tr("업데이트 다운로드 중…", "Downloading update…")
+                    PlayUpdateStatus.INSTALLING -> tr("업데이트 설치 중…", "Installing update…")
+                    PlayUpdateStatus.UPDATE_AVAILABLE -> tr("Play 스토어 업데이트 설치", "Install Play Store update")
+                    PlayUpdateStatus.DOWNLOADED -> tr("재시작하여 업데이트 설치", "Restart to install update")
+                    else -> tr("Play 스토어 업데이트 확인", "Check Play Store updates")
+                }
+
+                val actionSubtitle = when (playUpdateUiState.status) {
+                    PlayUpdateStatus.UPDATE_AVAILABLE -> tr(
+                        "새로운 버전이 준비되었습니다. 탭하여 업데이트를 시작하세요.",
+                        "A new release is ready. Tap to begin updating."
+                    )
+                    PlayUpdateStatus.DOWNLOADED -> tr(
+                        "다운로드가 완료되었습니다. 탭하면 앱이 재시작되며 적용됩니다.",
+                        "Download complete. Tap to restart and apply."
+                    )
+                    else -> tr(
+                        "Google Play 스토어에 배포된 최신 버전이 있는지 확인합니다.",
+                        "Verify if a newer version is available on Google Play Store."
+                    )
+                }
+
+                SettingsClothSubTile(
+                    id = "settings_appinfo_check_update_btn",
+                    onClick = if (playUpdateUiState.isBusy) null else {
+                        when (playUpdateUiState.status) {
+                            PlayUpdateStatus.UPDATE_AVAILABLE -> onStartPlayUpdate
+                            PlayUpdateStatus.DOWNLOADED -> onCompletePlayUpdate
+                            else -> onCheckForPlayUpdate
+                        }
+                    },
+                    shape = RoundedCornerShape(22.dp),
+                    clothShape = ClothLiftShape.RoundedRect(22.dp),
+                    lift = 0.58f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .testTag("settings_appinfo_check_update_btn")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 18.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = actionTitle,
+                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = actionSubtitle,
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                        Spacer(modifier = Modifier.width(10.dp))
+                        if (playUpdateUiState.isBusy) {
+                            CircularProgressIndicator(
+                                modifier = Modifier.size(18.dp),
+                                strokeWidth = 2.dp
+                            )
+                        } else {
+                            val trailingIcon = when (playUpdateUiState.status) {
+                                PlayUpdateStatus.UPDATE_AVAILABLE -> Icons.Default.Download
+                                PlayUpdateStatus.UP_TO_DATE -> Icons.Default.CheckCircle
+                                else -> Icons.Default.Refresh
+                            }
+                            Icon(
+                                imageVector = trailingIcon,
+                                contentDescription = actionTitle,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (playUpdateUiState.status == PlayUpdateStatus.UNAVAILABLE ||
+                    playUpdateUiState.status == PlayUpdateStatus.ERROR
+                ) {
+                    Spacer(modifier = Modifier.height(10.dp))
+                    val storeTitle = tr("Google Play 스토어에서 열기", "Open in Google Play Store")
+                    SettingsClothSubTile(
+                        id = "settings_appinfo_open_play_store_btn",
+                        onClick = onOpenPlayStoreListing,
+                        shape = RoundedCornerShape(22.dp),
+                        clothShape = ClothLiftShape.RoundedRect(22.dp),
+                        lift = 0.52f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 52.dp)
+                            .testTag("settings_appinfo_open_play_store_btn")
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 18.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = storeTitle,
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Spacer(modifier = Modifier.height(2.dp))
+                                Text(
+                                    text = tr(
+                                        "Play 스토어 앱 페이지로 직접 이동하여 업데이트를 확인합니다.",
+                                        "Go directly to the Play Store listing to check for updates."
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(10.dp))
+                            Icon(
+                                imageVector = Icons.Default.Link,
+                                contentDescription = storeTitle,
+                                tint = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
 

@@ -73,6 +73,7 @@ import com.example.ui.screens.timer.CsatTimerViewModel
 import com.example.ui.screens.timer.CsatToastOverlay
 import com.example.ui.utils.NavHapticHelper
 import com.example.ui.viewmodel.NavigationViewModel
+import com.example.update.PlayUpdateUiState
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import kotlin.math.roundToInt
@@ -181,6 +182,11 @@ fun AllServicesScreen(
     mobileSettingsDetailCategoryId: String? = null,
     onMobileSettingsDetailCategoryChange: ((String?) -> Unit)? = null,
     useFloatingTopExitButton: Boolean = false,
+    playUpdateUiState: PlayUpdateUiState = PlayUpdateUiState(),
+    onCheckForPlayUpdate: () -> Unit = {},
+    onStartPlayUpdate: () -> Unit = {},
+    onCompletePlayUpdate: () -> Unit = {},
+    onOpenPlayStoreListing: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val localContext = LocalContext.current
@@ -492,6 +498,11 @@ fun AllServicesScreen(
                 mobileDetailCategoryId = mobileSettingsDetailCategoryId,
                 onMobileDetailCategoryChange = onMobileSettingsDetailCategoryChange,
                 hideInlineBackButtons = useFloatingTopExitButton,
+                playUpdateUiState = playUpdateUiState,
+                onCheckForPlayUpdate = onCheckForPlayUpdate,
+                onStartPlayUpdate = onStartPlayUpdate,
+                onCompletePlayUpdate = onCompletePlayUpdate,
+                onOpenPlayStoreListing = onOpenPlayStoreListing,
                 modifier = Modifier.fillMaxSize()
             )
         } else {

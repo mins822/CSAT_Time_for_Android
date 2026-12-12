@@ -586,13 +586,13 @@ private fun SearchOverlayContent(
                 )
                 add(
                     SettingSearchResult(
-                        title = "앱 정보 · 버전 및 연락처",
-                        description = "수능타임 앱 버전, 오디오 엔진 사양 및 개발자 연락처",
+                        title = "앱 정보 · 버전 및 업데이트 확인",
+                        description = "수능타임 앱 버전, Play 스토어 업데이트 확인 및 개발자 연락처",
                         category = "데이터",
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION,
-                        keywords = "앱 정보 버전 연락처 이메일 오디오 엔진"
+                        keywords = "앱 정보 버전 업데이트 확인 플레이 스토어 play store update 연락처 이메일 오디오 엔진"
                     )
                 )
                 if (developerModeEnabled) {
@@ -678,7 +678,7 @@ private fun SearchOverlayContent(
                 add(SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS, "exact alarm permission"))
                 add(SettingSearchResult("Notifications & Live Updates", "Manage notifications and Android 16/17 Live Updates", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS, "notifications live updates android 16"))
                 add(SettingSearchResult("CSAT Bell Info (Timetable & 37 Bells)", "View full timetable, 37 bell specs, and bell version", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_CSAT, "csat bell info timetable 37 bells"))
-                add(SettingSearchResult("App Info, Version & Contact", "CSAT Time version, audio engine specs, and contact", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION, "app info version contact email"))
+                add(SettingSearchResult("App Info, Version & Updates", "CSAT Time version, Play Store update check, and contact", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_APP_INFO_VERSION, "app info version play store update check latest contact email"))
                 if (developerModeEnabled) {
                     add(SettingSearchResult("Developer Options (Diagnostics)", "Live update controls, 10s test alarm, and system logs", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DEVELOPER, "developer options diagnostics logs build timestamp"))
                 }

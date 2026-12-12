@@ -14,6 +14,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.activity.viewModels
 import androidx.compose.foundation.layout.fillMaxSize
@@ -38,6 +39,7 @@ import com.example.ui.graphics.VulkanFramePacingController
 import com.example.ui.graphics.VulkanRenderEngine
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.SoundViewModel
+import com.example.update.PlayAppUpdateController
 import com.example.utils.tr
 import kotlinx.coroutines.flow.first
 
@@ -46,6 +48,15 @@ class MainActivity : ComponentActivity() {
     private val viewModel: SoundViewModel by viewModels()
     private var targetRefreshRateHz: Float = 60f
     private lateinit var vulkanFramePacingController: VulkanFramePacingController
+    private lateinit var playUpdateController: PlayAppUpdateController
+
+    private val playUpdateFlowLauncher = registerForActivityResult(
+        ActivityResultContracts.StartIntentSenderForResult()
+    ) { result ->
+        if (::playUpdateController.isInitialized) {
+            playUpdateController.onUpdateFlowActivityResult(result.resultCode)
+        }
+    }
 
     private val systemPermissionsLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
@@ -98,6 +109,8 @@ class MainActivity : ComponentActivity() {
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         AppStateManager.setForegroundVisible(true)
+        playUpdateController = PlayAppUpdateController(applicationContext)
+        playUpdateController.registerInstallListener()
 
         // Screen On/Off receiver
         val screenFilter = android.content.IntentFilter().apply {
@@ -170,6 +183,12 @@ class MainActivity : ComponentActivity() {
                 viewModel.warmUpAfterFirstFrame()
                 kotlinx.coroutines.delay(600)
                 requestSystemPermissions()
+                if (::playUpdateController.isInitialized) {
+                    playUpdateController.checkForUpdate(
+                        isUserInitiated = false,
+                        launcher = playUpdateFlowLauncher
+                    )
+                }
             }
 
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -235,6 +254,8 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
+                    val playUpdateUiState by playUpdateController.uiState.collectAsStateWithLifecycle()
+
                     MainLayout(
                         viewModel = viewModel,
                         onSelectCustomAudioFile = { audioPickerLauncher.launch("audio/*") },
@@ -259,6 +280,22 @@ class MainActivity : ComponentActivity() {
                             PlaybackLogger.logEventIfEnabled(this@MainActivity, "UI_INTERACTION_OPEN_EDIT_GROUP", "그룹 편집 창 열기 (ID: ${group.id})")
                             editingGroup = group
                             showGroupDialog = true
+                        },
+                        playUpdateUiState = playUpdateUiState,
+                        onCheckForPlayUpdate = {
+                            playUpdateController.checkForUpdate(
+                                isUserInitiated = true,
+                                launcher = playUpdateFlowLauncher
+                            )
+                        },
+                        onStartPlayUpdate = {
+                            playUpdateController.startAvailableUpdate(playUpdateFlowLauncher)
+                        },
+                        onCompletePlayUpdate = {
+                            playUpdateController.completeDownloadedUpdate()
+                        },
+                        onOpenPlayStoreListing = {
+                            playUpdateController.openPlayStoreListing(this@MainActivity)
                         }
                     )
 
@@ -367,6 +404,9 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppStateManager.setForegroundVisible(true)
+        if (::playUpdateController.isInitialized) {
+            playUpdateController.resumeInProgressIfNeeded(playUpdateFlowLauncher)
+        }
         PlaybackLogger.logEventIfEnabled(
             this,
             "APP_LIFECYCLE_ON_RESUME",
@@ -599,6 +639,9 @@ class MainActivity : ComponentActivity() {
 
     override fun onDestroy() {
         super.onDestroy()
+        if (::playUpdateController.isInitialized) {
+            playUpdateController.unregisterInstallListener()
+        }
         if (::vulkanFramePacingController.isInitialized) {
             vulkanFramePacingController.stop()
         }
