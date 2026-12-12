@@ -8,12 +8,11 @@ import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -80,9 +79,10 @@ import kotlin.math.roundToInt
 
 /**
  * 전체 서비스(All Services) 최상위 화면:
- * - 타종 관리 / 학습 관리 2개 영역을 기본 펼침 상태로 제공
- * - 타종 관리 하위 기능(타종 설정, 타종 구성, 영어 듣기 평가 관리, 저장된 타종 구성) 및 학습 관리(일정, 강좌 관리, 교재, 학습 정리, 예약) 연결
- * - 우측 상단 바로가기(⚙ 설정 / 📅 예약)로 설정 화면 및 예약 화면 즉시 진입
+ * - 시험 운영 / 학습 관리 / 일정 관리 3대 최상위 범주를 기본 펼침 상태로 제공
+ * - 시험 운영(타종 관리, 시험장 모드, 타종 음원 관리, 시험 진행 시간표), 학습 관리(학습 계획, 과목 관리, 진도 관리, 학습 기록),
+ *   일정 관리(시험 및 모의고사 일정, 수업 및 학원 일정, 개인 일정, D-Day, 일정 알림) 계층 연결
+ * - 우측 상단 바로가기(⚙ 설정 / 📅 예약)로 종속 설정 화면 및 예약 화면 즉시 진입
  */
 @Composable
 fun AllServicesScreen(
@@ -180,6 +180,7 @@ fun AllServicesScreen(
     onSelectSettingsCategoryId: ((String?) -> Unit)? = null,
     mobileSettingsDetailCategoryId: String? = null,
     onMobileSettingsDetailCategoryChange: ((String?) -> Unit)? = null,
+    useFloatingTopExitButton: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val localContext = LocalContext.current
@@ -263,15 +264,15 @@ fun AllServicesScreen(
         ServiceCategoryId.decodeExpandedSet(expandedServiceCategoriesEncoded)
     }
 
-    // 검색 결과 선택 시 타종 관리 하위 화면 또는 종속 설정 화면으로 즉시 라우팅
+    // 검색 결과 선택 시 시험 운영 하위 화면 또는 종속 설정 화면으로 즉시 라우팅
     LaunchedEffect(pendingScrollIndex, developerModeEnabled) {
         pendingScrollIndex?.let { index ->
-            if (SettingsCategoryId.isBellManagementSearchIndex(index)) {
-                val bellItem = SettingsCategoryId.bellManagementItemForSearchIndex(index)
-                    ?: BellManagementItemId.BELL_SETTINGS
+            if (SettingsCategoryId.isExamOperationSearchIndex(index)) {
+                val examItem = SettingsCategoryId.examOperationItemForSearchIndex(index)
+                    ?: ExamOperationItemId.BELL_MANAGEMENT
                 autoExpandPresets = (index == SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
                 autoExpandJson = (index == SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
-                onAllServicesDestinationChange(AllServicesDestination.Bell(bellItem).serialize())
+                onAllServicesDestinationChange(AllServicesDestination.ExamOperation(examItem).serialize())
                 onResetScrollIndex()
             } else {
                 val targetCategory = SettingsCategoryId.fromSearchScrollIndex(index, developerModeEnabled)
@@ -290,7 +291,9 @@ fun AllServicesScreen(
         }
     }
 
-    val isSubItemDetailOpen = destination is AllServicesDestination.Bell || destination is AllServicesDestination.Learning
+    val isSubItemDetailOpen = destination is AllServicesDestination.ExamOperation ||
+        destination is AllServicesDestination.Learning ||
+        destination is AllServicesDestination.Schedule
     BackHandler(enabled = isSubItemDetailOpen && !csatState.isBuilderOpen && !csatState.isInfoModalOpen) {
         onAllServicesDestinationChange(null)
     }
@@ -308,42 +311,16 @@ fun AllServicesScreen(
         label = "allServicesModalBlurRadius"
     )
 
-    val renderBellDetail: @Composable (BellManagementItemId) -> Unit = { bellItem ->
-        when (bellItem) {
-            BellManagementItemId.BELL_SETTINGS -> BellSettingsDetailPane(
-                cardShape = cardShape,
-                csatState = csatState,
-                onBellVolumeChange = timerVm::setBellVolume,
-                audioStreamUsageMode = audioStreamUsageMode,
-                onAudioStreamUsageModeChange = onAudioStreamUsageModeChange,
-                defaultVolume = defaultVolume,
-                onDefaultVolumeChange = onDefaultVolumeChange,
-                isTestingSound = isTestingSound,
-                onTestPlaySound = onTestPlaySound,
-                onStopTestSound = onStopTestSound,
-                onScheduleTimeChange = timerVm::setScheduledStartHm,
-                onToggleScheduleActive = timerVm::toggleScheduledStart,
-                onToggleKeepScreenOn = timerVm::setKeepScreenOn
-            )
-            BellManagementItemId.BELL_CONFIGURATION -> BellConfigurationDetailPane(
+    val renderExamOperationDetail: @Composable (ExamOperationItemId) -> Unit = { examItem ->
+        when (examItem) {
+            ExamOperationItemId.BELL_MANAGEMENT -> ExamOperationBellManagementPane(
                 cardShape = cardShape,
                 csatState = csatState,
                 autoExpandJson = autoExpandJson,
+                autoExpandPresets = autoExpandPresets,
                 onOpenBuilder = { timerVm.openBuilder(initialStep = 1) },
                 onExportJson = { exportJsonLauncher.launch("csat_bell_settings.json") },
-                onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) }
-            )
-            BellManagementItemId.ENGLISH_LISTENING -> EnglishListeningDetailPane(
-                cardShape = cardShape,
-                csatState = csatState,
-                onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
-                onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
-                onEnglishVolumeChange = timerVm::setEnglishVolume
-            )
-            BellManagementItemId.SAVED_BELL_CONFIGURATIONS -> SavedBellConfigurationsDetailPane(
-                cardShape = cardShape,
-                csatState = csatState,
-                autoExpandPresets = autoExpandPresets,
+                onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
                 onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
                 onCreateFolder = timerVm::createBookmarkFolder,
                 onDeleteFolder = timerVm::deleteBookmarkFolder,
@@ -355,7 +332,48 @@ fun AllServicesScreen(
                 onOverwriteBookmark = timerVm::overwriteBookmarkWithCurrent,
                 onDuplicateBookmark = timerVm::duplicateBookmark,
                 onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
-                onUndoDeleteBookmark = timerVm::restoreDeletedBookmark
+                onUndoDeleteBookmark = timerVm::restoreDeletedBookmark,
+                onToggleKeepScreenOn = timerVm::setKeepScreenOn
+            )
+            ExamOperationItemId.EXAM_HALL_MODE -> ExamHallModeDetailPane(
+                cardShape = cardShape,
+                csatState = csatState,
+                onToggleExamHallEnabled = timerVm::setExamHallEnabled,
+                onToggleStandalonePreview = timerVm::toggleExamHallStandalone,
+                onTestExamHallSound = timerVm::testExamHallSound,
+                onReseedSchedule = timerVm::reseedExamHallSchedule,
+                onSelectSeat = timerVm::selectExamHallSeat,
+                onVolumeChange = timerVm::setExamHallVolume,
+                onStudentCountChange = timerVm::setExamHallStudentCount,
+                onToggleAmbientAir = timerVm::setExamHallAmbientAir
+            )
+            ExamOperationItemId.BELL_SOUND_MANAGEMENT -> BellSoundManagementDetailPane(
+                cardShape = cardShape,
+                csatState = csatState,
+                onBellVolumeChange = timerVm::setBellVolume,
+                audioStreamUsageMode = audioStreamUsageMode,
+                onAudioStreamUsageModeChange = onAudioStreamUsageModeChange,
+                defaultVolume = defaultVolume,
+                onDefaultVolumeChange = onDefaultVolumeChange,
+                isTestingSound = isTestingSound,
+                onTestPlaySound = onTestPlaySound,
+                onStopTestSound = onStopTestSound,
+                onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
+                onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
+                onEnglishVolumeChange = timerVm::setEnglishVolume,
+                onOpenSoundLibrary = { onNavigateToTab(4) }
+            )
+            ExamOperationItemId.EXAM_TIMETABLE -> ExamTimetableDetailPane(
+                cardShape = cardShape,
+                csatState = csatState,
+                onSelectTimetableMode = timerVm::setTimetableMode,
+                onScheduleTimeChange = timerVm::setScheduledStartHm,
+                onToggleScheduleActive = timerVm::toggleScheduledStart,
+                onOpenTimetableInfo = {
+                    infoModalSectionIndex = 0
+                    timerVm.openInfoModal()
+                },
+                onOpenBuilder = { timerVm.openBuilder(initialStep = 1) }
             )
         }
     }
@@ -378,13 +396,8 @@ fun AllServicesScreen(
         AnimatedContent(
             targetState = destination is AllServicesDestination.Settings,
             transitionSpec = {
-                if (targetState) {
-                    (slideInHorizontally(tween(240)) { fullW -> fullW / 4 } + fadeIn(tween(210))) togetherWith
-                        (slideOutHorizontally(tween(200)) { fullW -> -fullW / 6 } + fadeOut(tween(150)))
-                } else {
-                    (slideInHorizontally(tween(220)) { fullW -> -fullW / 5 } + fadeIn(tween(210))) togetherWith
-                        (slideOutHorizontally(tween(200)) { fullW -> fullW / 4 } + fadeOut(tween(150)))
-                }
+                (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
+                    .using(SizeTransform(clip = false))
             },
             label = "allServicesSettingsLayerTransition",
             modifier = contentModifier
@@ -478,6 +491,7 @@ fun AllServicesScreen(
                 onSelectCategoryId = onSelectSettingsCategoryId,
                 mobileDetailCategoryId = mobileSettingsDetailCategoryId,
                 onMobileDetailCategoryChange = onMobileSettingsDetailCategoryChange,
+                hideInlineBackButtons = useFloatingTopExitButton,
                 modifier = Modifier.fillMaxSize()
             )
         } else {
@@ -502,16 +516,9 @@ fun AllServicesScreen(
                         AllServicesHeader(
                             title = tr("전체 서비스", "All Services"),
                             subtitle = tr(
-                                "타종 관리와 학습 관리 영역을 한곳에서 이동하고 관리합니다.",
-                                "Access bell management and learning management in one place."
+                                "시험 운영, 학습 관리, 일정 관리 서비스를 한곳에서 이용합니다.",
+                                "Access Exam Operation, Learning Management, and Schedule Management."
                             ),
-                            onBack = {
-                                if (destination != AllServicesDestination.Hub) {
-                                    onAllServicesDestinationChange(null)
-                                } else {
-                                    onBackToMain()
-                                }
-                            },
                             onOpenSettings = { openSettingsAt(null) },
                             onOpenReservation = onOpenReservation,
                             modifier = Modifier.padding(horizontal = 8.dp)
@@ -533,51 +540,56 @@ fun AllServicesScreen(
                                 enableHaptic = enableHapticOnToggle,
                                 isTwoPane = true,
                                 cardShape = cardShape,
-                                topContentPadding = 16.dp,
+                                topContentPadding = 24.dp,
                                 bottomContentPadding = 44.dp,
-                                onSelectBellItem = { item ->
-                                    val isAlreadySelected = (destination as? AllServicesDestination.Bell)?.item == item
+                                onSelectExamOperationItem = { item ->
+                                    val isAlreadySelected = (destination as? AllServicesDestination.ExamOperation)?.item == item
                                     onAllServicesDestinationChange(
-                                        if (isAlreadySelected) null else AllServicesDestination.Bell(item).serialize()
+                                        if (isAlreadySelected) null else AllServicesDestination.ExamOperation(item).serialize()
                                     )
                                 },
                                 onSelectLearningItem = { item ->
-                                    if (item == LearningManagementItemId.RESERVATION) {
-                                        onOpenReservation()
-                                    } else {
-                                        val isAlreadySelected = (destination as? AllServicesDestination.Learning)?.item == item
-                                        onAllServicesDestinationChange(
-                                            if (isAlreadySelected) null else AllServicesDestination.Learning(item).serialize()
-                                        )
-                                    }
+                                    val isAlreadySelected = (destination as? AllServicesDestination.Learning)?.item == item
+                                    onAllServicesDestinationChange(
+                                        if (isAlreadySelected) null else AllServicesDestination.Learning(item).serialize()
+                                    )
+                                },
+                                onSelectScheduleItem = { item ->
+                                    val isAlreadySelected = (destination as? AllServicesDestination.Schedule)?.item == item
+                                    onAllServicesDestinationChange(
+                                        if (isAlreadySelected) null else AllServicesDestination.Schedule(item).serialize()
+                                    )
                                 },
                                 modifier = Modifier
-                                    .weight(0.42f)
-                                    .widthIn(min = 280.dp, max = 420.dp)
+                                    .weight(0.40f)
+                                    .widthIn(min = 268.dp, max = 396.dp)
                                     .fillMaxHeight()
                             )
 
                             Box(
                                 modifier = Modifier
-                                    .weight(0.58f)
+                                    .weight(0.60f)
                                     .fillMaxHeight()
                                     .testTag("all_services_tablet_detail_pane")
                             ) {
                                 AnimatedContent(
                                     targetState = destination,
-                                    transitionSpec = { fadeIn(tween(180)) togetherWith fadeOut(tween(140)) },
+                                    transitionSpec = {
+                                        (fadeIn(tween(180)) togetherWith fadeOut(tween(140)))
+                                            .using(SizeTransform(clip = false))
+                                    },
                                     label = "tabletAllServicesDetailTransition",
                                     modifier = Modifier.fillMaxSize()
                                 ) { activeDest ->
                                     when (activeDest) {
-                                        is AllServicesDestination.Bell -> {
+                                        is AllServicesDestination.ExamOperation -> {
                                             val detailScroll = rememberScrollState()
                                             BindScrollToClothTracker(detailScroll.isScrollInProgress)
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .verticalScroll(detailScroll)
-                                                    .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 52.dp)
+                                                    .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
                                             ) {
                                                 AllServicesSubDetailHeader(
                                                     title = activeDest.item.localizedTitle(),
@@ -587,7 +599,7 @@ fun AllServicesScreen(
                                                     onBack = {}
                                                 )
                                                 Spacer(modifier = Modifier.height(20.dp))
-                                                renderBellDetail(activeDest.item)
+                                                renderExamOperationDetail(activeDest.item)
                                             }
                                         }
                                         is AllServicesDestination.Learning -> {
@@ -597,7 +609,7 @@ fun AllServicesScreen(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .verticalScroll(detailScroll)
-                                                    .padding(start = 12.dp, end = 12.dp, top = 16.dp, bottom = 52.dp)
+                                                    .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
                                             ) {
                                                 AllServicesSubDetailHeader(
                                                     title = activeDest.item.localizedTitle(),
@@ -613,6 +625,30 @@ fun AllServicesScreen(
                                                 )
                                             }
                                         }
+                                        is AllServicesDestination.Schedule -> {
+                                            val detailScroll = rememberScrollState()
+                                            BindScrollToClothTracker(detailScroll.isScrollInProgress)
+                                            Column(
+                                                modifier = Modifier
+                                                    .fillMaxSize()
+                                                    .verticalScroll(detailScroll)
+                                                    .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
+                                            ) {
+                                                AllServicesSubDetailHeader(
+                                                    title = activeDest.item.localizedTitle(),
+                                                    subtitle = activeDest.item.localizedShortDescription(),
+                                                    icon = activeDest.item.icon,
+                                                    showBackButton = false,
+                                                    onBack = {}
+                                                )
+                                                Spacer(modifier = Modifier.height(20.dp))
+                                                ScheduleManagementPlaceholderPane(
+                                                    item = activeDest.item,
+                                                    cardShape = cardShape,
+                                                    onOpenReservation = onOpenReservation
+                                                )
+                                            }
+                                        }
                                         else -> Spacer(modifier = Modifier.fillMaxSize())
                                     }
                                 }
@@ -623,15 +659,8 @@ fun AllServicesScreen(
                     AnimatedContent(
                         targetState = destination,
                         transitionSpec = {
-                            if (targetState != AllServicesDestination.Hub && initialState == AllServicesDestination.Hub) {
-                                (slideInHorizontally(tween(230)) { fullW -> fullW / 4 } + fadeIn(tween(200))) togetherWith
-                                    (slideOutHorizontally(tween(200)) { fullW -> -fullW / 6 } + fadeOut(tween(150)))
-                            } else if (targetState == AllServicesDestination.Hub && initialState != AllServicesDestination.Hub) {
-                                (slideInHorizontally(tween(220)) { fullW -> -fullW / 5 } + fadeIn(tween(200))) togetherWith
-                                    (slideOutHorizontally(tween(200)) { fullW -> fullW / 4 } + fadeOut(tween(150)))
-                            } else {
-                                fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                            }
+                            (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
+                                .using(SizeTransform(clip = false))
                         },
                         label = "mobileAllServicesTransition",
                         modifier = Modifier
@@ -652,30 +681,28 @@ fun AllServicesScreen(
                                     cardShape = cardShape,
                                     topContentPadding = 0.dp,
                                     bottomContentPadding = AppDesignDimensions.BottomNavContentPadding,
-                                    onBack = onBackToMain,
                                     onOpenSettings = { openSettingsAt(null) },
                                     onOpenReservation = onOpenReservation,
-                                    onSelectBellItem = { item ->
-                                        onAllServicesDestinationChange(AllServicesDestination.Bell(item).serialize())
+                                    onSelectExamOperationItem = { item ->
+                                        onAllServicesDestinationChange(AllServicesDestination.ExamOperation(item).serialize())
                                     },
                                     onSelectLearningItem = { item ->
-                                        if (item == LearningManagementItemId.RESERVATION) {
-                                            onOpenReservation()
-                                        } else {
-                                            onAllServicesDestinationChange(AllServicesDestination.Learning(item).serialize())
-                                        }
+                                        onAllServicesDestinationChange(AllServicesDestination.Learning(item).serialize())
+                                    },
+                                    onSelectScheduleItem = { item ->
+                                        onAllServicesDestinationChange(AllServicesDestination.Schedule(item).serialize())
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
                             }
-                            is AllServicesDestination.Bell -> {
+                            is AllServicesDestination.ExamOperation -> {
                                 val mobileScroll = rememberScrollState()
                                 BindScrollToClothTracker(mobileScroll.isScrollInProgress)
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(mobileScroll)
-                                        .padding(start = 12.dp, end = 12.dp, bottom = AppDesignDimensions.BottomNavContentPadding)
+                                        .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
                                 ) {
                                     TopSafeZoneSpacer()
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -683,11 +710,11 @@ fun AllServicesScreen(
                                         title = activeDest.item.localizedTitle(),
                                         subtitle = activeDest.item.localizedShortDescription(),
                                         icon = activeDest.item.icon,
-                                        showBackButton = true,
+                                        showBackButton = !useFloatingTopExitButton,
                                         onBack = { onAllServicesDestinationChange(null) }
                                     )
                                     Spacer(modifier = Modifier.height(18.dp))
-                                    renderBellDetail(activeDest.item)
+                                    renderExamOperationDetail(activeDest.item)
                                 }
                             }
                             is AllServicesDestination.Learning -> {
@@ -697,7 +724,7 @@ fun AllServicesScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(mobileScroll)
-                                        .padding(start = 12.dp, end = 12.dp, bottom = AppDesignDimensions.BottomNavContentPadding)
+                                        .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
                                 ) {
                                     TopSafeZoneSpacer()
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -705,13 +732,39 @@ fun AllServicesScreen(
                                         title = activeDest.item.localizedTitle(),
                                         subtitle = activeDest.item.localizedShortDescription(),
                                         icon = activeDest.item.icon,
-                                        showBackButton = true,
+                                        showBackButton = !useFloatingTopExitButton,
                                         onBack = { onAllServicesDestinationChange(null) }
                                     )
                                     Spacer(modifier = Modifier.height(18.dp))
                                     LearningManagementPlaceholderPane(
                                         item = activeDest.item,
                                         cardShape = cardShape
+                                    )
+                                }
+                            }
+                            is AllServicesDestination.Schedule -> {
+                                val mobileScroll = rememberScrollState()
+                                BindScrollToClothTracker(mobileScroll.isScrollInProgress)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .verticalScroll(mobileScroll)
+                                        .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
+                                ) {
+                                    TopSafeZoneSpacer()
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    AllServicesSubDetailHeader(
+                                        title = activeDest.item.localizedTitle(),
+                                        subtitle = activeDest.item.localizedShortDescription(),
+                                        icon = activeDest.item.icon,
+                                        showBackButton = !useFloatingTopExitButton,
+                                        onBack = { onAllServicesDestinationChange(null) }
+                                    )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    ScheduleManagementPlaceholderPane(
+                                        item = activeDest.item,
+                                        cardShape = cardShape,
+                                        onOpenReservation = onOpenReservation
                                     )
                                 }
                             }
@@ -795,11 +848,11 @@ private fun AllServicesHubListPane(
     cardShape: Shape,
     topContentPadding: androidx.compose.ui.unit.Dp,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
-    onBack: () -> Unit = {},
     onOpenSettings: () -> Unit = {},
     onOpenReservation: () -> Unit = {},
-    onSelectBellItem: (BellManagementItemId) -> Unit,
+    onSelectExamOperationItem: (ExamOperationItemId) -> Unit,
     onSelectLearningItem: (LearningManagementItemId) -> Unit,
+    onSelectScheduleItem: (ScheduleManagementItemId) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val listState = androidx.compose.foundation.lazy.rememberLazyListState()
@@ -835,64 +888,72 @@ private fun AllServicesHubListPane(
                 AllServicesHeader(
                     title = tr("전체 서비스", "All Services"),
                     subtitle = tr(
-                        "타종 관리와 학습 관리 서비스로 빠르게 이동합니다.",
-                        "Quickly jump to Bell Management or Learning Management."
+                        "시험 운영, 학습 관리, 일정 관리 서비스로 빠르게 이동합니다.",
+                        "Quickly access Exam Operation, Learning, or Schedule Management."
                     ),
-                    onBack = onBack,
                     onOpenSettings = onOpenSettings,
                     onOpenReservation = onOpenReservation
                 )
             }
         }
 
-        // 1. 타종 관리
-        item(key = ServiceCategoryId.BELL_MANAGEMENT.name, contentType = "service_section") {
+        // 1. 시험 운영
+        item(key = ServiceCategoryId.EXAM_OPERATION.name, contentType = "service_section") {
             AllServicesSectionCard(
-                category = ServiceCategoryId.BELL_MANAGEMENT,
-                isExpanded = ServiceCategoryId.BELL_MANAGEMENT.name in expandedCategories,
-                onToggleExpand = { onToggleCategoryExpand(ServiceCategoryId.BELL_MANAGEMENT.name) },
+                category = ServiceCategoryId.EXAM_OPERATION,
+                isExpanded = ServiceCategoryId.EXAM_OPERATION.name in expandedCategories,
+                onToggleExpand = { onToggleCategoryExpand(ServiceCategoryId.EXAM_OPERATION.name) },
                 cardShape = cardShape
             ) {
-                BellManagementItemId.entries.forEach { item ->
+                ExamOperationItemId.entries.forEach { item ->
                     val dynamicSubtitle = when (item) {
-                        BellManagementItemId.BELL_SETTINGS -> {
+                        ExamOperationItemId.BELL_MANAGEMENT -> {
+                            val count = csatState.customConfig.selectedIds.size
+                            val savedCount = csatState.bookmarks.size
+                            tr("선택 ${count}개 · 저장된 구성 ${savedCount}개", "$count selected · $savedCount saved presets")
+                        }
+                        ExamOperationItemId.EXAM_HALL_MODE -> {
+                            val eh = csatState.examHallSettings
+                            if (eh.enabled) {
+                                tr(
+                                    "연동 켜짐 · ${eh.mySeatCol + 1}분단 ${eh.mySeatRow + 1}번 · ${eh.studentCount}명",
+                                    "Active · Seat ${eh.mySeatCol + 1}-${eh.mySeatRow + 1} · ${eh.studentCount} examinees"
+                                )
+                            } else {
+                                item.localizedShortDescription()
+                            }
+                        }
+                        ExamOperationItemId.BELL_SOUND_MANAGEMENT -> {
                             val volPct = (csatState.bellVolume * 100f).roundToInt()
                             val stream = if (audioStreamUsageMode == "USAGE_ALARM") {
                                 if (isKo) "알람 스트림" else "Alarm"
                             } else {
                                 if (isKo) "미디어 스트림" else "Media"
                             }
-                            if (isKo) "$stream · 타종 음량 ${volPct}%" else "$stream · Bell Vol ${volPct}%"
+                            val audioLabel = csatState.englishAudioName?.let { " · $it" } ?: ""
+                            if (isKo) "$stream · 타종 ${volPct}%$audioLabel" else "$stream · Bell ${volPct}%$audioLabel"
                         }
-                        BellManagementItemId.BELL_CONFIGURATION -> {
-                            val count = csatState.customConfig.selectedIds.size
-                            val muted = csatState.customConfig.mutedIds.size
-                            if (muted > 0) {
-                                tr("선택 ${count}개 · ${muted}개 음소거", "$count selected · $muted muted")
+                        ExamOperationItemId.EXAM_TIMETABLE -> {
+                            if (csatState.scheduledStartActive) {
+                                tr("시작 예약 ${csatState.scheduledStartHm}", "Scheduled ${csatState.scheduledStartHm}")
                             } else {
-                                tr("선택 ${count}개 · JSON 관리", "$count selected · JSON")
+                                item.localizedShortDescription()
                             }
                         }
-                        BellManagementItemId.ENGLISH_LISTENING -> {
-                            csatState.englishAudioName ?: item.localizedShortDescription()
-                        }
-                        BellManagementItemId.SAVED_BELL_CONFIGURATIONS -> {
-                            tr("저장된 구성 ${csatState.bookmarks.size}개", "${csatState.bookmarks.size} saved presets")
-                        }
                     }
-                    val selectedOnWide = isTwoPane && (destination as? AllServicesDestination.Bell)?.item == item
+                    val selectedOnWide = isTwoPane && (destination as? AllServicesDestination.ExamOperation)?.item == item
                     AllServicesChildTile(
-                        id = "all_services_bell_${item.name}",
+                        id = "all_services_exam_${item.name}",
                         title = item.localizedTitle(),
                         subtitle = dynamicSubtitle,
                         icon = item.icon,
                         isSelected = selectedOnWide,
                         isExternalRoute = false,
                         badgeText = null,
-                        testTag = "all_services_bell_${item.name}",
+                        testTag = "all_services_exam_${item.name}",
                         onClick = {
                             hapticClick()
-                            onSelectBellItem(item)
+                            onSelectExamOperationItem(item)
                         }
                     )
                 }
@@ -915,12 +976,40 @@ private fun AllServicesHubListPane(
                         subtitle = item.localizedShortDescription(),
                         icon = item.icon,
                         isSelected = selectedOnWide,
-                        isExternalRoute = item.isExternalScreen,
-                        badgeText = if (item.isExternalScreen) tr("별도 화면", "Screen") else null,
+                        isExternalRoute = false,
+                        badgeText = null,
                         testTag = "all_services_learning_${item.name}",
                         onClick = {
                             hapticClick()
                             onSelectLearningItem(item)
+                        }
+                    )
+                }
+            }
+        }
+
+        // 3. 일정 관리
+        item(key = ServiceCategoryId.SCHEDULE_MANAGEMENT.name, contentType = "service_section") {
+            AllServicesSectionCard(
+                category = ServiceCategoryId.SCHEDULE_MANAGEMENT,
+                isExpanded = ServiceCategoryId.SCHEDULE_MANAGEMENT.name in expandedCategories,
+                onToggleExpand = { onToggleCategoryExpand(ServiceCategoryId.SCHEDULE_MANAGEMENT.name) },
+                cardShape = cardShape
+            ) {
+                ScheduleManagementItemId.entries.forEach { item ->
+                    val selectedOnWide = isTwoPane && (destination as? AllServicesDestination.Schedule)?.item == item
+                    AllServicesChildTile(
+                        id = "all_services_schedule_${item.name}",
+                        title = item.localizedTitle(),
+                        subtitle = item.localizedShortDescription(),
+                        icon = item.icon,
+                        isSelected = selectedOnWide,
+                        isExternalRoute = false,
+                        badgeText = null,
+                        testTag = "all_services_schedule_${item.name}",
+                        onClick = {
+                            hapticClick()
+                            onSelectScheduleItem(item)
                         }
                     )
                 }

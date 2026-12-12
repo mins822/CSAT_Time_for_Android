@@ -2,10 +2,13 @@ package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
@@ -329,8 +332,9 @@ fun GroupManagementListModule(
         color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = if (isDark) 0.24f else 0.32f)
     )
     val cardLift = if (isExpanded) 1.06f else 0.98f
+    val interactionSource = remember { MutableInteractionSource() }
 
-    Column(
+    Box(
         modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 74.dp)
@@ -344,10 +348,9 @@ fun GroupManagementListModule(
                 lift = cardLift,
                 clipOutInterior = true
             )
-            .clip(cardShape)
-            .background(cardContainerColor)
-            .border(cardBorder, cardShape)
             .combinedClickable(
+                interactionSource = interactionSource,
+                indication = null,
                 onClick = { isExpanded = !isExpanded },
                 onLongClick = {
                     haptic.performHapticFeedback(HapticFeedbackType.LongPress)
@@ -355,9 +358,18 @@ fun GroupManagementListModule(
                 }
             )
             .testTag("group_mgmt_card_${group.id}"),
-        verticalArrangement = Arrangement.Center
+        propagateMinConstraints = true
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 13.dp)) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(cardShape)
+                .background(cardContainerColor)
+                .border(cardBorder, cardShape)
+                .indication(interactionSource, LocalIndication.current)
+        )
+        Column(verticalArrangement = Arrangement.Center) {
+            Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 13.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
@@ -559,6 +571,7 @@ fun GroupManagementListModule(
                     }
                 }
             }
+        }
         }
     }
 }

@@ -41,10 +41,13 @@ import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.paging.compose.collectAsLazyPagingItems
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowLeft
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -61,10 +64,6 @@ import androidx.compose.ui.unit.dp
 import com.example.ui.components.*
 import com.example.ui.screens.*
 import com.example.ui.screens.timer.CsatAdaptiveMetrics
-import com.example.ui.screens.timer.CsatGlassTier
-import com.example.ui.screens.timer.CsatPalettes
-import com.example.ui.screens.timer.CsatThemePref
-import com.example.ui.screens.timer.csatLiquidGlass
 import com.example.ui.theme.*
 import com.example.ui.viewmodel.NavigationViewModel
 import com.example.ui.viewmodel.SoundViewModel
@@ -165,7 +164,9 @@ fun MainLayout(
             val availableWidth = screenWidth.dp - sidebarSlotWidth
             if (availableWidth - 32.dp < 520.dp) (availableWidth - 32.dp).coerceAtLeast(240.dp) else 520.dp
         } else {
-            if (screenWidth - 36 > 380) 380.dp else (screenWidth - 36).dp
+            (screenWidth.dp - AppDesignDimensions.ScreenHorizontalPadding * 2)
+                .coerceAtMost(AppDesignDimensions.MaxContentWidthMobile - AppDesignDimensions.ScreenHorizontalPadding * 2)
+                .coerceAtLeast(180.dp)
         }
     }
     val topBarSearchWidth = remember(isWideScreen, screenWidth, isSelectionMode, fullSearchBarWidth) {
@@ -223,6 +224,60 @@ fun MainLayout(
     val navBackdropBlurHolder = remember { NavBackdropBlurHolder() }
     val isTimerTab = selectedTab == NavigationViewModel.BELL_TAB_INDEX || selectedTab == NavigationViewModel.STOPWATCH_TAB_INDEX
     val isReservationTab = selectedTab == NavigationViewModel.RESERVATION_TAB_INDEX
+    val activeAllServicesDestination = remember(allServicesDestinationKey) {
+        AllServicesDestination.deserialize(allServicesDestinationKey)
+    }
+    val hasMobileFloatingExitButton = when (selectedTab) {
+        NavigationViewModel.RESERVATION_TAB_INDEX,
+        NavigationViewModel.GROUP_MANAGEMENT_TAB_INDEX,
+        NavigationViewModel.SOUND_LIBRARY_TAB_INDEX -> true
+        NavigationViewModel.ALL_SERVICES_TAB_INDEX -> activeAllServicesDestination != AllServicesDestination.Hub
+        else -> false
+    }
+    val hasWideFloatingExitButton = when (selectedTab) {
+        NavigationViewModel.RESERVATION_TAB_INDEX,
+        NavigationViewModel.GROUP_MANAGEMENT_TAB_INDEX,
+        NavigationViewModel.SOUND_LIBRARY_TAB_INDEX -> true
+        NavigationViewModel.ALL_SERVICES_TAB_INDEX -> activeAllServicesDestination is AllServicesDestination.Settings
+        else -> false
+    }
+    val handleFloatingExitClick: () -> Unit = {
+        when (selectedTab) {
+            NavigationViewModel.RESERVATION_TAB_INDEX -> {
+                if (isSelectionMode) {
+                    viewModel.setSelectionMode(false)
+                }
+                exitReservationToBell()
+            }
+            NavigationViewModel.GROUP_MANAGEMENT_TAB_INDEX -> {
+                navigateToTab(NavigationViewModel.RESERVATION_TAB_INDEX)
+            }
+            NavigationViewModel.SOUND_LIBRARY_TAB_INDEX -> {
+                navigateToTab(NavigationViewModel.ALL_SERVICES_TAB_INDEX)
+            }
+            NavigationViewModel.ALL_SERVICES_TAB_INDEX -> {
+                if (activeAllServicesDestination is AllServicesDestination.Settings &&
+                    !isWideScreen &&
+                    !mobileSettingsDetailCategoryId.isNullOrBlank()
+                ) {
+                    navigationViewModel.setMobileSettingsDetailCategory(null)
+                } else {
+                    navigationViewModel.setAllServicesDestination(null)
+                }
+            }
+        }
+    }
+    val floatingExitTestTag = when (selectedTab) {
+        NavigationViewModel.RESERVATION_TAB_INDEX -> "reservation_exit_back_btn"
+        NavigationViewModel.ALL_SERVICES_TAB_INDEX -> when {
+            activeAllServicesDestination is AllServicesDestination.Settings &&
+                !isWideScreen &&
+                !mobileSettingsDetailCategoryId.isNullOrBlank() -> "settings_detail_back_button"
+            activeAllServicesDestination is AllServicesDestination.Settings -> "settings_back_to_all_services_btn"
+            else -> "all_services_subdetail_back_btn"
+        }
+        else -> "floating_top_exit_back_btn"
+    }
     val currentSelectedTab by rememberUpdatedState(selectedTab)
     val currentIsTimerTab by rememberUpdatedState(isTimerTab)
     val nestedScrollConnection = remember(gestureSearchEnabled, navBackdropBlurHolder) {
@@ -301,7 +356,7 @@ fun MainLayout(
     val ambientIntensity by viewModel.ambientIntensity.collectAsStateWithLifecycle()
     val ambientColorPalette by viewModel.ambientColorPalette.collectAsStateWithLifecycle()
     
-    var isAmbientOnlyMode by rememberSaveable { mutableStateOf(false) }
+    var isAmbientOnlyMode by remember { mutableStateOf(false) }
     var isTimerFullscreen by rememberSaveable { mutableStateOf(false) }
     var isTimerLeftOverlayActive by remember { mutableStateOf(false) }
     var isTimerRunning by remember { mutableStateOf(false) }
@@ -511,7 +566,9 @@ fun MainLayout(
                 specs.add(ClothPrewarmSpec(timerSearchW, searchH, ClothLiftShape.RoundedRect(searchRadius), 1.04f, "top_search_bar_timer_idle"))
             }
             if (!isWideScreen) {
-                val navBarDp = (screenWidth.dp - 36.dp).coerceAtMost(384.dp).coerceAtLeast(180.dp)
+                val navBarDp = (screenWidth.dp - AppDesignDimensions.ScreenHorizontalPadding * 2)
+                    .coerceAtMost(AppDesignDimensions.MaxContentWidthMobile - AppDesignDimensions.ScreenHorizontalPadding * 2)
+                    .coerceAtLeast(180.dp)
                 val navW = with(density) { navBarDp.toPx() }
                 val navH = with(density) { 76.dp.toPx() }
                 if (navW > 2f && navH > 2f) {
@@ -523,7 +580,7 @@ fun MainLayout(
                     val contentW = (screenWidth.dp - sidebarSlotWidth - 52.dp).coerceAtLeast(320.dp)
                     (contentW * 0.36f).coerceIn(220.dp, 380.dp)
                 } else {
-                    (screenWidth.dp - 32.dp).coerceAtLeast(200.dp)
+                    (screenWidth.dp - AppDesignDimensions.ScreenHorizontalPadding * 2).coerceAtLeast(200.dp)
                 }
                 val masterW = with(density) { settingsMasterDp.toPx() }
                 val masterH = with(density) { 74.dp.toPx() }
@@ -913,7 +970,7 @@ fun MainLayout(
                                     onTimerModalOpenChanged = { isTimerModalOpen = it }
                                 )
 
-                                // 🔍 Floating Search Bar (Mobile: 타종·스톱워치 및 예약 탭에서 동일한 축소 길이 적용, 다른 탭 전환 시 전체 길이로 확장 애니메이션, 높이 68.dp 고정)
+                                // 🔍 Floating Search Bar (Mobile: 타종·스톱워치 및 좌측 나가기 버튼 표시 화면에서 동일한 축소 길이 적용, 다른 탭 전환 시 전체 길이로 확장 애니메이션, 높이 68.dp 고정)
                                 val mobileSideClearance = if (screenWidth <= 360) 60.dp else 62.dp
                                 val baseCompactMobileSearchWidth = (screenWidth.dp - mobileSideClearance * 2)
                                     .coerceAtLeast(140.dp)
@@ -921,7 +978,7 @@ fun MainLayout(
                                 val timerMobileSearchWidth = (baseCompactMobileSearchWidth * 0.95f)
                                     .coerceAtLeast(132.dp)
                                 val targetMobileSearchWidth = when {
-                                    isTimerTab || isReservationTab -> timerMobileSearchWidth
+                                    isTimerTab || hasMobileFloatingExitButton -> timerMobileSearchWidth
                                     else -> fullSearchBarWidth
                                 }
                                 val animatedMobileSearchWidth by animateDpAsState(
@@ -1006,29 +1063,40 @@ fun MainLayout(
                                     }
                                 }
 
-                                // 예약(0) 탭 좌측 상단 나가기(<) 버튼 (Mobile: 타종 탭의 좌측 상단 버튼과 1:1 동일 좌표·크기)
-                                val mobileReservationExitVisible = isReservationTab && !isSearchActive && !isSelectionMode
-                                val mobileReservationExitAlpha by animateFloatAsState(
-                                    targetValue = if (mobileReservationExitVisible) 1f else 0f,
+                                // 예약(0) · 설정/하위 탭 · 전체 서비스 하위 화면 · 그룹/사운드 보관함 좌측 상단 통합 나가기 버튼 (Mobile: 검색 바 좌측 정렬)
+                                val mobileFloatingExitVisible = hasMobileFloatingExitButton &&
+                                    !isSearchActive &&
+                                    !isSelectionMode &&
+                                    !isCsatModalOpen
+                                val mobileFloatingExitAlpha by animateFloatAsState(
+                                    targetValue = if (mobileFloatingExitVisible) 1f else 0f,
                                     animationSpec = tween(durationMillis = 180),
-                                    label = "mobileReservationExitAlpha"
+                                    label = "mobileFloatingExitAlpha"
                                 )
-                                if (mobileReservationExitVisible || mobileReservationExitAlpha > 0.01f) {
-                                    val mobileResMetrics = remember(mobileRootWidth, mobileRootHeight) {
+                                if (mobileFloatingExitVisible || mobileFloatingExitAlpha > 0.01f) {
+                                    val mobileExitMetrics = remember(mobileRootWidth, mobileRootHeight) {
                                         CsatAdaptiveMetrics.from(mobileRootWidth.coerceAtLeast(320.dp), mobileRootHeight)
                                     }
-                                    ReservationExitBackButton(
-                                        isDark = effectiveChromeIsDark,
-                                        sizeDp = mobileResMetrics.topCircleBtnDp,
-                                        topControlPadDp = 26.dp,
-                                        startOffsetDp = mobileResMetrics.sideEdgePadDp,
-                                        alpha = mobileReservationExitAlpha,
-                                        enabled = mobileReservationExitVisible,
-                                        onClick = {
-                                            exitReservationToBell()
-                                        },
-                                        modifier = Modifier.align(Alignment.TopStart)
-                                    )
+                                    val baseClothConfig = LocalClothLiftConfig.current
+                                    val mobileExitClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
+                                        (baseClothConfig ?: ClothLiftSurfaceConfig(
+                                            ambientEnabled = ambientEnabled,
+                                            isDarkTheme = effectiveChromeIsDark
+                                        )).copy(isDarkTheme = effectiveChromeIsDark)
+                                    }
+                                    CompositionLocalProvider(LocalClothLiftConfig provides mobileExitClothConfig) {
+                                        FloatingTopExitBackButton(
+                                            isDark = effectiveChromeIsDark,
+                                            sizeDp = mobileExitMetrics.topCircleBtnDp,
+                                            topControlPadDp = 46.dp - (mobileExitMetrics.topCircleBtnDp * 0.5f),
+                                            startOffsetDp = mobileExitMetrics.sideEdgePadDp,
+                                            alpha = mobileFloatingExitAlpha,
+                                            enabled = mobileFloatingExitVisible,
+                                            testTag = floatingExitTestTag,
+                                            onClick = handleFloatingExitClick,
+                                            modifier = Modifier.align(Alignment.TopStart)
+                                        )
+                                    }
                                 }
 
                                 // SearchOverlay rendered before Floating Navigation Bar (검색 바 크기 및 현재 창 라이트/다크 모드 연동)
@@ -1218,33 +1286,38 @@ fun MainLayout(
                         }
                     }
 
-                    // 예약(0) 탭 좌측 상단 나가기(<) 버튼: 타종 탭의 좌측 상단 버튼과 1:1 동일 좌표·크기
-                    val wideReservationExitVisible = isReservationTab && !isSearchActive
-                    val wideReservationExitAlpha by animateFloatAsState(
-                        targetValue = if (wideReservationExitVisible) 1f else 0f,
+                    // 예약(0) · 설정 · 그룹/사운드 보관함 사이드바 상단 통합 나가기 버튼 (Tablet: 사이드바 상단, 상단 검색 바와 동일 높이)
+                    val wideFloatingExitVisible = hasWideFloatingExitButton && !isSearchActive && !isCsatModalOpen
+                    val wideFloatingExitAlpha by animateFloatAsState(
+                        targetValue = if (wideFloatingExitVisible) 1f else 0f,
                         animationSpec = tween(durationMillis = 180),
-                        label = "wideReservationExitAlpha"
+                        label = "wideFloatingExitAlpha"
                     )
-                    if (wideReservationExitVisible || wideReservationExitAlpha > 0.01f) {
-                        val wideResMetrics = remember(availableContentWidth, maxHeight) {
+                    if (wideFloatingExitVisible || wideFloatingExitAlpha > 0.01f) {
+                        val wideExitMetrics = remember(availableContentWidth, maxHeight) {
                             CsatAdaptiveMetrics.from(availableContentWidth, maxHeight)
                         }
-                        val wideResStartOffset = ((sidebarSlotWidth - wideResMetrics.topCircleBtnDp) * 0.5f).coerceAtLeast(14.dp)
-                        ReservationExitBackButton(
-                            isDark = effectiveChromeIsDark,
-                            sizeDp = wideResMetrics.topCircleBtnDp,
-                            topControlPadDp = 26.dp,
-                            startOffsetDp = wideResStartOffset,
-                            alpha = wideReservationExitAlpha,
-                            enabled = wideReservationExitVisible,
-                            onClick = {
-                                if (isSelectionMode) {
-                                    viewModel.setSelectionMode(false)
-                                }
-                                exitReservationToBell()
-                            },
-                            modifier = Modifier.align(Alignment.TopStart)
-                        )
+                        val wideExitStartOffset = ((sidebarSlotWidth - wideExitMetrics.topCircleBtnDp) * 0.5f).coerceAtLeast(14.dp)
+                        val baseClothConfig = LocalClothLiftConfig.current
+                        val wideExitClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
+                            (baseClothConfig ?: ClothLiftSurfaceConfig(
+                                ambientEnabled = ambientEnabled,
+                                isDarkTheme = effectiveChromeIsDark
+                            )).copy(isDarkTheme = effectiveChromeIsDark)
+                        }
+                        CompositionLocalProvider(LocalClothLiftConfig provides wideExitClothConfig) {
+                            FloatingTopExitBackButton(
+                                isDark = effectiveChromeIsDark,
+                                sizeDp = wideExitMetrics.topCircleBtnDp,
+                                topControlPadDp = 48.dp - (wideExitMetrics.topCircleBtnDp * 0.5f),
+                                startOffsetDp = wideExitStartOffset,
+                                alpha = wideFloatingExitAlpha,
+                                enabled = wideFloatingExitVisible,
+                                testTag = floatingExitTestTag,
+                                onClick = handleFloatingExitClick,
+                                modifier = Modifier.align(Alignment.TopStart)
+                            )
+                        }
                     }
                 }
             } else {
@@ -1745,6 +1818,7 @@ private fun MainContentScreen(
                 onSelectSettingsCategoryId = onSelectSettingsCategoryId,
                 mobileSettingsDetailCategoryId = mobileSettingsDetailCategoryId,
                 onMobileSettingsDetailCategoryChange = onMobileSettingsDetailCategoryChange,
+                useFloatingTopExitButton = true,
                 onEnterAmbientOnlyMode = onEnterAmbientOnlyMode,
                 backupExportPath = backupExportPath,
                 onSetBackupExportPath = { dirPickerLauncher.launch(null) },
@@ -1876,29 +1950,28 @@ private fun MainContentScreen(
 }
 
 /**
- * 예약(0) 하위 화면 좌측 상단 나가기(<) 원형 버튼.
- * 타종 탭(TimerScreen)의 좌측 상단 옵션 버튼과 동일한 좌표·크기·글래스 스타일로 배치되며,
- * 시각적 원형 크기를 유지하면서도 접근성 최소 터치 영역(48.dp)을 보장합니다.
+ * 통합 상단 플로팅 나가기(←) 원형 버튼 (예약 · 설정 및 하위 탭 · 전체 서비스 하위 화면 · 그룹 · 사운드 보관함 공용).
+ * - 모바일: 상단 검색 바 좌측과 수직 중심선을 1:1로 맞춘 Cloth-Lift 원형 버튼
+ * - 태블릿: 좌측 사이드바 상단 영역에 상단 검색 바와 동일한 높이로 배치
+ * - 시각적 원형 크기를 유지하면서도 접근성 최소 터치 영역(48.dp)을 보장합니다.
  */
 @Composable
-private fun ReservationExitBackButton(
+private fun FloatingTopExitBackButton(
     isDark: Boolean,
     sizeDp: Dp,
     topControlPadDp: Dp,
     startOffsetDp: Dp,
     alpha: Float,
     enabled: Boolean,
+    testTag: String,
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val palette = remember(isDark) {
-        CsatPalettes.resolve(
-            pref = if (isDark) CsatThemePref.DARK else CsatThemePref.LIGHT,
-            systemIsDark = isDark
-        )
-    }
+    val surfaceBg = if (isDark) Color(0xD8111216) else Color(0xF2FFFFFF)
+    val iconTint = if (isDark) Color(0xFFF2F0EC) else Color(0xFF1A1A1A)
     val hitSize = maxOf(48.dp, sizeDp)
     val hitPadInset = (hitSize - sizeDp) * 0.5f
+    val interactionSource = remember { MutableInteractionSource() }
 
     val exitBackDesc = tr("이전 화면으로 나가기", "Back to previous screen")
     Box(
@@ -1909,33 +1982,64 @@ private fun ReservationExitBackButton(
                 start = (startOffsetDp - hitPadInset).coerceAtLeast(0.dp)
             )
             .size(hitSize)
-            .graphicsLayer {
-                this.alpha = alpha
-                val scale = 0.88f + 0.12f * alpha
-                scaleX = scale
-                scaleY = scale
-            }
-            .clip(CircleShape)
-            .clickable(enabled = enabled, role = Role.Button, onClick = onClick)
+            .clickable(
+                interactionSource = interactionSource,
+                indication = null,
+                enabled = enabled,
+                role = Role.Button,
+                onClickLabel = exitBackDesc,
+                onClick = onClick
+            )
             .semantics {
                 contentDescription = exitBackDesc
                 role = Role.Button
             }
-            .testTag("reservation_exit_back_btn"),
+            .testTag(testTag),
         contentAlignment = Alignment.Center
     ) {
         Box(
             modifier = Modifier
-                .size(sizeDp)
-                .csatLiquidGlass(palette, CsatGlassTier.STAGE_PILL, cornerRadius = 999.dp),
+                .requiredSize(sizeDp + 40.dp)
+                .graphicsLayer {
+                    clip = false
+                    this.alpha = alpha
+                    val scale = 0.88f + 0.12f * alpha
+                    scaleX = scale
+                    scaleY = scale
+                    compositingStrategy = if (alpha < 0.995f) {
+                        CompositingStrategy.Offscreen
+                    } else {
+                        CompositingStrategy.Auto
+                    }
+                },
             contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Filled.KeyboardArrowLeft,
-                contentDescription = exitBackDesc,
-                tint = palette.btnInk,
-                modifier = Modifier.size(if (sizeDp >= 44.dp) 24.dp else 22.dp)
-            )
+            Box(
+                modifier = Modifier
+                    .size(sizeDp)
+                    .graphicsLayer {
+                        clip = false
+                        compositingStrategy = CompositingStrategy.Auto
+                    }
+                    .clothLiftElement(
+                        id = "floating_top_exit_back_btn",
+                        shape = ClothLiftShape.Circle,
+                        lift = 0.58f,
+                        darkThemeOverride = isDark,
+                        clipOutInterior = true
+                    )
+                    .clip(CircleShape)
+                    .background(surfaceBg)
+                    .indication(interactionSource, LocalIndication.current),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                    contentDescription = null,
+                    tint = iconTint,
+                    modifier = Modifier.size(if (sizeDp >= 44.dp) 22.dp else 20.dp)
+                )
+            }
         }
     }
 }

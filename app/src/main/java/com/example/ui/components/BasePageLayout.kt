@@ -33,7 +33,7 @@ object AppDesignDimensions {
     val TopSafeZoneWithTitleHeight: Dp = 104.dp
 
     // 📱 화면 너비 및 하단 여백 표준
-    val ScreenHorizontalPadding: Dp = 16.dp
+    val ScreenHorizontalPadding: Dp = 24.dp
     val MaxContentWidthMobile: Dp = 680.dp
     val MaxContentWidthTablet: Dp = 1200.dp
     val BottomNavContentPadding: Dp = 156.dp

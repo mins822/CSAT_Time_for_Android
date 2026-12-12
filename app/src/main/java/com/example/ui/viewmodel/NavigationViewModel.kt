@@ -2,12 +2,14 @@ package com.example.ui.viewmodel
 
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.ViewModel
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 
 /**
  * 내비게이션 컴포넌트(NavHost / NavBackStackEntry)에 스코프되어
- * 앱 프로세스 종료 및 재생성(Process Recreation) 이후에도 활성 탭 인덱스와
- * 설정 목록-세부정보 선택 상태를 안전하게 복원하는 ViewModel입니다.
+ * 앱 프로세스 종료 및 재생성(Process Recreation) 시 활성 탭과 전체 서비스 영역 펼침 상태만 복원하고,
+ * 전체 서비스 내 열었던 하위 옵션 및 종속 설정 선택 상태는 메모리에만 유지하는 ViewModel입니다.
  */
 class NavigationViewModel(
     private val savedStateHandle: SavedStateHandle
@@ -28,25 +30,19 @@ class NavigationViewModel(
         BELL_TAB_INDEX
     )
 
-    /** 태블릿 2분할 및 공통 설정 대분류 선택 식별자 (초기값: null = 미선택 상태) */
-    val selectedSettingsCategoryId: StateFlow<String?> = savedStateHandle.getStateFlow(
-        KEY_SETTINGS_CATEGORY_ID,
-        null
-    )
+    /** 태블릿 2분할 및 공통 설정 대분류 선택 식별자 (메모리 전용, 앱 재시작 시 null 초기화) */
+    private val _selectedSettingsCategoryId = MutableStateFlow<String?>(null)
+    val selectedSettingsCategoryId: StateFlow<String?> = _selectedSettingsCategoryId.asStateFlow()
 
-    /** 스마트폰 단일 영역 설정 화면에서 현재 열려 있는 세부정보 대분류 식별자 (null이면 대분류 목록 표시) */
-    val mobileSettingsDetailCategoryId: StateFlow<String?> = savedStateHandle.getStateFlow(
-        KEY_MOBILE_SETTINGS_DETAIL_ID,
-        null
-    )
+    /** 스마트폰 단일 영역 설정 화면에서 현재 열려 있는 세부정보 대분류 식별자 (메모리 전용, 앱 재시작 시 null 초기화) */
+    private val _mobileSettingsDetailCategoryId = MutableStateFlow<String?>(null)
+    val mobileSettingsDetailCategoryId: StateFlow<String?> = _mobileSettingsDetailCategoryId.asStateFlow()
 
-    /** 전체 서비스(5) 내 현재 활성화된 하위 화면 경로 (null = 전체 서비스 허브 루트) */
-    val allServicesDestinationKey: StateFlow<String?> = savedStateHandle.getStateFlow(
-        KEY_ALL_SERVICES_DESTINATION,
-        null
-    )
+    /** 전체 서비스(5) 내 현재 활성화된 하위 화면 경로 (메모리 전용, null = 전체 서비스 허브 루트) */
+    private val _allServicesDestinationKey = MutableStateFlow<String?>(null)
+    val allServicesDestinationKey: StateFlow<String?> = _allServicesDestinationKey.asStateFlow()
 
-    /** 전체 서비스 2개 영역의 펼침 상태 (기본값: 타종 관리·학습 관리 모두 펼침) */
+    /** 전체 서비스 3개 영역의 펼침 상태 (기본값: 시험 운영·학습 관리·일정 관리 모두 펼침) */
     val expandedServiceCategoriesEncoded: StateFlow<String> = savedStateHandle.getStateFlow(
         KEY_EXPANDED_SERVICES,
         DEFAULT_EXPANDED_SERVICES
@@ -56,6 +52,13 @@ class NavigationViewModel(
         val sanitized = if (tabIndex in 0..5) tabIndex else DEFAULT_TAB_INDEX
         if (sanitized == BELL_TAB_INDEX || sanitized == STOPWATCH_TAB_INDEX || sanitized == ALL_SERVICES_TAB_INDEX) {
             savedStateHandle[KEY_PARENT_BELL_TAB_INDEX] = sanitized
+        }
+        if (sanitized != ALL_SERVICES_TAB_INDEX &&
+            sanitized != RESERVATION_TAB_INDEX &&
+            sanitized != GROUP_MANAGEMENT_TAB_INDEX &&
+            sanitized != SOUND_LIBRARY_TAB_INDEX
+        ) {
+            openAllServicesHub()
         }
         savedStateHandle[KEY_ACTIVE_TAB_INDEX] = sanitized
     }
@@ -83,34 +86,36 @@ class NavigationViewModel(
     }
 
     fun selectSettingsCategory(categoryId: String?) {
-        savedStateHandle[KEY_SETTINGS_CATEGORY_ID] = categoryId
+        _selectedSettingsCategoryId.value = categoryId
     }
 
     fun setMobileSettingsDetailCategory(categoryId: String?) {
-        savedStateHandle[KEY_MOBILE_SETTINGS_DETAIL_ID] = categoryId
+        _mobileSettingsDetailCategoryId.value = categoryId
         if (categoryId != null) {
-            savedStateHandle[KEY_SETTINGS_CATEGORY_ID] = categoryId
+            _selectedSettingsCategoryId.value = categoryId
         }
     }
 
     fun setAllServicesDestination(destinationKey: String?) {
-        savedStateHandle[KEY_ALL_SERVICES_DESTINATION] = destinationKey
+        _allServicesDestinationKey.value = destinationKey
         if (destinationKey != DEST_SETTINGS_KEY) {
-            savedStateHandle[KEY_MOBILE_SETTINGS_DETAIL_ID] = null
+            _mobileSettingsDetailCategoryId.value = null
+            _selectedSettingsCategoryId.value = null
         }
     }
 
     fun openAllServicesHub() {
-        savedStateHandle[KEY_ALL_SERVICES_DESTINATION] = null
-        savedStateHandle[KEY_MOBILE_SETTINGS_DETAIL_ID] = null
+        _allServicesDestinationKey.value = null
+        _mobileSettingsDetailCategoryId.value = null
+        _selectedSettingsCategoryId.value = null
     }
 
     fun openSubordinateSettings(categoryId: String? = null, openMobileDetail: Boolean = false) {
-        savedStateHandle[KEY_ALL_SERVICES_DESTINATION] = DEST_SETTINGS_KEY
+        _allServicesDestinationKey.value = DEST_SETTINGS_KEY
         if (categoryId != null) {
-            savedStateHandle[KEY_SETTINGS_CATEGORY_ID] = categoryId
+            _selectedSettingsCategoryId.value = categoryId
             if (openMobileDetail) {
-                savedStateHandle[KEY_MOBILE_SETTINGS_DETAIL_ID] = categoryId
+                _mobileSettingsDetailCategoryId.value = categoryId
             }
         }
     }
@@ -128,6 +133,8 @@ class NavigationViewModel(
         const val RESERVATION_TAB_INDEX = 0
         const val BELL_TAB_INDEX = 1
         const val STOPWATCH_TAB_INDEX = 2
+        const val GROUP_MANAGEMENT_TAB_INDEX = 3
+        const val SOUND_LIBRARY_TAB_INDEX = 4
         const val ALL_SERVICES_TAB_INDEX = 5
         const val SETTINGS_TAB_INDEX = ALL_SERVICES_TAB_INDEX
         const val DEFAULT_TAB_INDEX = BELL_TAB_INDEX
@@ -138,13 +145,11 @@ class NavigationViewModel(
                 tabIndex == STOPWATCH_TAB_INDEX
 
         private const val DEST_SETTINGS_KEY = "SETTINGS"
-        private const val DEFAULT_EXPANDED_SERVICES = "BELL_MANAGEMENT,LEARNING_MANAGEMENT"
+        private val DEFAULT_EXPANDED_SERVICES =
+            com.example.ui.screens.ServiceCategoryId.defaultExpandedEncoded()
 
         private const val KEY_ACTIVE_TAB_INDEX = "nav_active_tab_index"
         private const val KEY_PARENT_BELL_TAB_INDEX = "nav_parent_bell_tab_index"
-        private const val KEY_SETTINGS_CATEGORY_ID = "nav_settings_category_id"
-        private const val KEY_MOBILE_SETTINGS_DETAIL_ID = "nav_mobile_settings_detail_id"
-        private const val KEY_ALL_SERVICES_DESTINATION = "nav_all_services_destination"
         private const val KEY_EXPANDED_SERVICES = "nav_expanded_service_categories"
     }
 }

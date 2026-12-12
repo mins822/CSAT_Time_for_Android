@@ -50,6 +50,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipRect
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -2181,19 +2182,54 @@ fun ViscoelasticAnimatedVisibility(
                     if (expandHeight) {
                         Modifier
                             .drawWithContent {
-                                if (alphaVal < 0.995f) {
-                                    val horizontalApron = 32.dp.toPx()
-                                    val topApron = 6.dp.toPx()
+                                val settleP = clampedP.coerceAtMost(1f)
+                                val subtleScaleX = 0.988f + 0.012f * settleP
+                                val isSettled = alphaVal >= 0.999f && subtleScaleX >= 0.9999f
+                                if (isSettled) {
+                                    this@drawWithContent.drawContent()
+                                } else if (size.height > 0.5f && alphaVal > 0.001f) {
+                                    // placeRelativeWithLayer는 레이아웃 바운드(0..w) 바깥의 ClothLift 그림자/광택 에이프런을
+                                    // 절단하므로, 넉넉한 좌우·상단 에이프런을 포함한 clipRect + saveLayerAlpha로 합성합니다.
+                                    val horizontalApron = 44.dp.toPx()
+                                    val topApron = 32.dp.toPx()
+                                    val bottomApron = 18.dp.toPx() * ((alphaVal - 0.92f) / 0.08f).coerceIn(0f, 1f)
+                                    val clipLeft = -horizontalApron
+                                    val clipTop = -topApron
+                                    val clipRight = size.width + horizontalApron
+                                    val clipBottom = size.height + bottomApron
                                     clipRect(
-                                        left = -horizontalApron,
-                                        top = -topApron,
-                                        right = size.width + horizontalApron,
-                                        bottom = size.height
+                                        left = clipLeft,
+                                        top = clipTop,
+                                        right = clipRight,
+                                        bottom = clipBottom
                                     ) {
-                                        this@drawWithContent.drawContent()
+                                        val alphaInt = (alphaVal * 255f).roundToInt().coerceIn(0, 255)
+                                        val canvas = drawContext.canvas.nativeCanvas
+                                        val saveCount = if (alphaInt < 255) {
+                                            canvas.saveLayerAlpha(
+                                                clipLeft,
+                                                clipTop,
+                                                clipRight,
+                                                clipBottom,
+                                                alphaInt
+                                            )
+                                        } else {
+                                            -1
+                                        }
+                                        try {
+                                            scale(
+                                                scaleX = subtleScaleX,
+                                                scaleY = 1f,
+                                                pivot = Offset(size.width * 0.5f, 0f)
+                                            ) {
+                                                this@drawWithContent.drawContent()
+                                            }
+                                        } finally {
+                                            if (saveCount != -1) {
+                                                canvas.restoreToCount(saveCount)
+                                            }
+                                        }
                                     }
-                                } else {
-                                    drawContent()
                                 }
                             }
                             .layout { measurable, constraints ->
@@ -2201,17 +2237,13 @@ fun ViscoelasticAnimatedVisibility(
                                 val currentH = (placeable.height * alphaVal).roundToInt().coerceAtLeast(0)
                                 layout(placeable.width, currentH) {
                                     val yOff = ((1f - clampedP.coerceAtMost(1f)) * placeable.height * slideFactorY).roundToInt()
-                                    val subtleScaleX = 0.988f + 0.012f * clampedP.coerceAtMost(1f)
-                                    placeable.placeRelativeWithLayer(0, yOff) {
-                                        transformOrigin = TransformOrigin(0.5f, 0f)
-                                        alpha = alphaVal
-                                        scaleX = subtleScaleX
-                                        scaleY = 1f
-                                    }
+                                    placeable.placeRelative(0, yOff)
                                 }
                             }
                     } else {
                         Modifier.graphicsLayer {
+                            clip = false
+                            compositingStrategy = CompositingStrategy.Auto
                             alpha = alphaVal
                             scaleX = scaleVal
                             scaleY = scaleVal
@@ -2295,7 +2327,7 @@ fun <T> ViscoelasticTabTransition(
                 } else {
                     slideOutHorizontally(animationSpec = slideSpec) { fullWidth -> -direction * fullWidth }
                 }
-                (enter togetherWith exit) using SizeTransform(clip = true)
+                (enter togetherWith exit) using SizeTransform(clip = false)
             } else {
                 fadeIn(
                     animationSpec = tween(

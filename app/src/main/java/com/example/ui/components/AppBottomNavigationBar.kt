@@ -1,6 +1,5 @@
 package com.example.ui.components
 
-import android.os.Build
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
@@ -147,19 +146,10 @@ fun AppBottomNavigationBar(
         }
     }
 
-    // 사운드 탭 카드와 동일한 중립 무채색 내부 데이터 박스 토큰 (현재 열린 창 디스플레이 모드 연동 + 강조 표시 테두리 제거)
+    // 완전 불투명(100% Opaque) 중립 무채색 바 표면 토큰 (현재 열린 창 디스플레이 모드 연동)
     val systemIsDarkCloth = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isDarkCloth = forceDarkTheme ?: systemIsDarkCloth
-    val hasBackdropBlur =
-        Build.VERSION.SDK_INT >= Build.VERSION_CODES.S &&
-            backdropBlurHolder != null &&
-            localView.isHardwareAccelerated
-    val targetNavSurfaceBg = if (hasBackdropBlur) {
-        // Keep the tint light enough for the blurred backdrop to remain clearly visible.
-        if (isDarkCloth) Color(0x70121317) else Color(0x70FFFFFF)
-    } else {
-        if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
-    }
+    val targetNavSurfaceBg = if (isDarkCloth) Color(0xFF121317) else Color(0xFFFFFFFF)
     val targetActivePillBg = if (isDarkCloth) Color(0x28FFFFFF) else Color(0x14000000)
     val targetSelectedContentColor = if (isDarkCloth == systemIsDarkCloth) {
         MaterialTheme.colorScheme.onSurface
@@ -175,12 +165,7 @@ fun AppBottomNavigationBar(
     } else {
         Color(0xFF49454F)
     }).copy(
-        alpha = when {
-            hasBackdropBlur && isDarkCloth -> 0.78f
-            hasBackdropBlur -> 0.74f
-            isDarkCloth -> 0.72f
-            else -> 0.68f
-        }
+        alpha = if (isDarkCloth) 0.74f else 0.70f
     )
 
     val navSurfaceBg by animateColorAsState(targetNavSurfaceBg, tween(240), label = "bottomNavSurfaceBg")
@@ -196,9 +181,9 @@ fun AppBottomNavigationBar(
     BoxWithConstraints(
         modifier = modifier
             .navigationBarsPadding()
-            .padding(horizontal = 18.dp)
+            .padding(horizontal = AppDesignDimensions.ScreenHorizontalPadding)
             .padding(bottom = 18.dp)
-            .widthIn(max = 384.dp)
+            .widthIn(max = AppDesignDimensions.MaxContentWidthMobile - AppDesignDimensions.ScreenHorizontalPadding * 2)
             .fillMaxWidth()
             .height(76.dp)
             .graphicsLayer {
@@ -227,12 +212,7 @@ fun AppBottomNavigationBar(
                     if (coords.isAttached) {
                         val rootBounds = coords.boundsInRoot()
                         pillCutoutHolder?.updatePillBounds(rootBounds, pillRadiusPx)
-                        backdropBlurHolder?.updateBounds(
-                            boundsInRoot = rootBounds,
-                            radiusPx = pillRadiusPx,
-                            alpha = 1f,
-                            owner = "bottom_nav"
-                        )
+                        backdropBlurHolder?.clear(owner = "bottom_nav")
                     }
                 }
                 .graphicsLayer {

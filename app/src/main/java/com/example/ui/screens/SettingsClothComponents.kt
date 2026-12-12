@@ -11,6 +11,8 @@ import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -62,6 +64,7 @@ import androidx.compose.ui.unit.sp
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.LocalClothScrollTracker
 import com.example.ui.components.clothLiftElement
+import com.example.ui.utils.ViscoelasticRippleIndication
 import java.util.concurrent.atomic.AtomicInteger
 import kotlin.math.abs
 import kotlin.math.roundToInt
@@ -126,7 +129,9 @@ internal fun SettingsClothCard(
         if (isSelected) Color(0xFFFFFFFF) else Color(0xF5FFFFFF)
     }
 
-    Column(
+    val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
+
+    Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.minimumInteractiveComponentSize() else Modifier)
             .graphicsLayer {
@@ -140,19 +145,38 @@ internal fun SettingsClothCard(
                 clipOutInterior = true,
                 verticalSplitStretch = verticalSplitStretch
             )
-            .clip(shape)
-            .background(resolvedContainerColor)
-            .then(if (border != null) Modifier.border(border, shape) else Modifier)
             .then(
-                if (onClick != null) {
-                    Modifier.clickable(onClick = onClick)
+                if (onClick != null && interactionSource != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    )
                 } else {
                     Modifier
                 }
             ),
-        verticalArrangement = verticalArrangement,
-        content = content
-    )
+        propagateMinConstraints = true
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(shape)
+                .background(resolvedContainerColor)
+                .then(if (border != null) Modifier.border(border, shape) else Modifier)
+                .then(
+                    if (onClick != null && interactionSource != null) {
+                        Modifier.indication(interactionSource, ViscoelasticRippleIndication)
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+        Column(
+            verticalArrangement = verticalArrangement,
+            content = content
+        )
+    }
 }
 
 /**
@@ -182,8 +206,9 @@ internal fun SettingsClothSubTile(
     } else {
         if (isSelected) Color(0xFFFFFFFF) else Color(0xF2F5F5F5)
     }
+    val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
 
-    Column(
+    Box(
         modifier = modifier
             .then(if (onClick != null) Modifier.minimumInteractiveComponentSize() else Modifier)
             .graphicsLayer {
@@ -197,19 +222,38 @@ internal fun SettingsClothSubTile(
                 clipOutInterior = true,
                 verticalSplitStretch = verticalSplitStretch
             )
-            .clip(shape)
-            .background(resolvedContainerColor)
-            .then(if (border != null) Modifier.border(border, shape) else Modifier)
             .then(
-                if (onClick != null) {
-                    Modifier.clickable(onClick = onClick)
+                if (onClick != null && interactionSource != null) {
+                    Modifier.clickable(
+                        interactionSource = interactionSource,
+                        indication = null,
+                        onClick = onClick
+                    )
                 } else {
                     Modifier
                 }
             ),
-        verticalArrangement = verticalArrangement,
-        content = content
-    )
+        propagateMinConstraints = true
+    ) {
+        Box(
+            modifier = Modifier
+                .matchParentSize()
+                .clip(shape)
+                .background(resolvedContainerColor)
+                .then(if (border != null) Modifier.border(border, shape) else Modifier)
+                .then(
+                    if (onClick != null && interactionSource != null) {
+                        Modifier.indication(interactionSource, ViscoelasticRippleIndication)
+                    } else {
+                        Modifier
+                    }
+                )
+        )
+        Column(
+            verticalArrangement = verticalArrangement,
+            content = content
+        )
+    }
 }
 
 /**

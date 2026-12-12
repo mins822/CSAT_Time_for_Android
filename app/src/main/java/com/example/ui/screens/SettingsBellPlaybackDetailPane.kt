@@ -37,7 +37,6 @@ import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,59 +79,12 @@ internal fun BellSettingsDetailPane(
     onToggleScheduleActive: (Boolean) -> Unit,
     onToggleKeepScreenOn: (Boolean) -> Unit
 ) {
-    val isKo = isKoreanLocale()
-    var showScheduleTimeDialog by remember { mutableStateOf(false) }
-
-    val switchColors = SwitchDefaults.colors(
-        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
-        checkedThumbColor = MaterialTheme.colorScheme.primary,
-        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
-        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
-        checkedBorderColor = Color.Transparent,
-        uncheckedBorderColor = Color.Transparent
-    )
-
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
-        // 타종 음량 카드
-        SettingsClothCard(
-            id = "settings_bell_volume_card",
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_bell_volume_card"),
-            shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(40.dp),
-            lift = 0.98f,
-            verticalArrangement = Arrangement.Top
-        ) {
-            val bellPct = (csatState.bellVolume * 100f).roundToInt()
-            Column(modifier = Modifier.padding(22.dp)) {
-                BellSectionHeader(
-                    icon = Icons.Default.GraphicEq,
-                    iconId = "settings_bell_volume_icon",
-                    title = tr("타종 음량", "Bell Volume"),
-                    subtitle = tr(
-                        "수능 타종 소리의 출력 음량을 조절합니다.",
-                        "Adjust the playback volume level for CSAT bells."
-                    )
-                )
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                VolumeSliderLabelRow(
-                    title = tr("타종 음량", "Bell Volume"),
-                    percent = bellPct,
-                    badgeId = "settings_bell_vol_badge"
-                )
-                Spacer(modifier = Modifier.height(8.dp))
-                SettingsClothSlider(
-                    value = csatState.bellVolume,
-                    onValueChange = onBellVolumeChange,
-                    valueRange = 0f..1f,
-                    showPercentageScale = true,
-                    modifier = Modifier.testTag("settings_bell_vol_slider")
-                )
-            }
-        }
+        BellVolumeCard(
+            cardShape = cardShape,
+            bellVolume = csatState.bellVolume,
+            onBellVolumeChange = onBellVolumeChange
+        )
 
         // 일반 알람 오디오 (출력 스트림 + 기본 음량 + 미리듣기)
         AudioSettingsDetailPane(
@@ -146,169 +98,263 @@ internal fun BellSettingsDetailPane(
             onStopTestSound = onStopTestSound
         )
 
-        // 시작 예약 카드
-        SettingsClothCard(
-            id = "settings_bell_schedule_card",
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_bell_schedule_card"),
-            shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(40.dp),
-            lift = 0.98f,
-            verticalArrangement = Arrangement.Top
-        ) {
-            Column(modifier = Modifier.padding(22.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    BellSectionHeader(
-                        icon = Icons.Default.Schedule,
-                        iconId = "settings_bell_schedule_icon",
-                        title = tr("시작 예약", "Scheduled Start"),
-                        subtitle = tr(
-                            "지정한 실제 시각이 되면 타종을 자동으로 시작합니다.",
-                            "Automatically starts the bell sequence at the chosen real-clock time."
-                        ),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(modifier = Modifier.width(10.dp))
-                    Switch(
-                        checked = csatState.scheduledStartActive,
-                        onCheckedChange = onToggleScheduleActive,
-                        colors = switchColors,
-                        modifier = Modifier.testTag("settings_bell_schedule_switch")
-                    )
-                }
+        BellScheduleStartCard(
+            cardShape = cardShape,
+            scheduledStartHm = csatState.scheduledStartHm,
+            scheduledStartActive = csatState.scheduledStartActive,
+            onScheduleTimeChange = onScheduleTimeChange,
+            onToggleScheduleActive = onToggleScheduleActive
+        )
 
-                Spacer(modifier = Modifier.height(14.dp))
+        BellKeepScreenOnCard(
+            keepScreenOn = csatState.keepScreenOn,
+            onToggleKeepScreenOn = onToggleKeepScreenOn
+        )
+    }
+}
 
-                SettingsClothSubTile(
-                    id = "settings_bell_schedule_time_tile",
-                    onClick = { showScheduleTimeDialog = true },
-                    shape = CircleShape,
-                    clothShape = ClothLiftShape.Pill,
-                    lift = 0.58f,
-                    isSelected = csatState.scheduledStartActive,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 52.dp)
-                        .testTag("settings_bell_schedule_time_tile")
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(horizontal = 20.dp, vertical = 12.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Row(
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.AccessTime,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(20.dp)
-                            )
-                            Text(
-                                text = tr("예약 시작 시각", "Scheduled Time"),
-                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                        }
-                        Text(
-                            text = formatClockTimeForSettings(csatState.scheduledStartHm, isKo),
-                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                            color = MaterialTheme.colorScheme.primary
-                        )
-                    }
-                }
-            }
+@Composable
+internal fun BellVolumeCard(
+    cardShape: Shape,
+    bellVolume: Float,
+    onBellVolumeChange: (Float) -> Unit
+) {
+    SettingsClothCard(
+        id = "settings_bell_volume_card",
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_bell_volume_card"),
+        shape = cardShape,
+        clothShape = ClothLiftShape.RoundedRect(40.dp),
+        lift = 0.98f,
+        verticalArrangement = Arrangement.Top
+    ) {
+        val bellPct = (bellVolume * 100f).roundToInt()
+        Column(modifier = Modifier.padding(22.dp)) {
+            BellSectionHeader(
+                icon = Icons.Default.GraphicEq,
+                iconId = "settings_bell_volume_icon",
+                title = tr("타종 음량", "Bell Volume"),
+                subtitle = tr(
+                    "수능 타종 소리의 출력 음량을 조절합니다.",
+                    "Adjust the playback volume level for CSAT bells."
+                )
+            )
+
+            Spacer(modifier = Modifier.height(16.dp))
+
+            VolumeSliderLabelRow(
+                title = tr("타종 음량", "Bell Volume"),
+                percent = bellPct,
+                badgeId = "settings_bell_vol_badge"
+            )
+            Spacer(modifier = Modifier.height(8.dp))
+            SettingsClothSlider(
+                value = bellVolume,
+                onValueChange = onBellVolumeChange,
+                valueRange = 0f..1f,
+                showPercentageScale = true,
+                modifier = Modifier.testTag("settings_bell_vol_slider")
+            )
         }
+    }
+}
 
-        // 실행 중 동작 (화면 켜짐 유지)
-        SettingsClothCard(
-            id = "settings_bell_keep_screen_on_card",
-            onClick = { onToggleKeepScreenOn(!csatState.keepScreenOn) },
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("settings_bell_keep_screen_on_card"),
-            shape = RoundedCornerShape(30.dp),
-            clothShape = ClothLiftShape.RoundedRect(30.dp),
-            lift = 0.98f,
-            isSelected = csatState.keepScreenOn
-        ) {
+@Composable
+internal fun BellScheduleStartCard(
+    cardShape: Shape,
+    scheduledStartHm: String,
+    scheduledStartActive: Boolean,
+    onScheduleTimeChange: (String) -> Unit,
+    onToggleScheduleActive: (Boolean) -> Unit
+) {
+    val isKo = isKoreanLocale()
+    var showScheduleTimeDialog by remember { mutableStateOf(false) }
+
+    val switchColors = SwitchDefaults.colors(
+        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+        checkedThumbColor = MaterialTheme.colorScheme.primary,
+        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+        checkedBorderColor = Color.Transparent,
+        uncheckedBorderColor = Color.Transparent
+    )
+
+    SettingsClothCard(
+        id = "settings_bell_schedule_card",
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_bell_schedule_card"),
+        shape = cardShape,
+        clothShape = ClothLiftShape.RoundedRect(40.dp),
+        lift = 0.98f,
+        verticalArrangement = Arrangement.Top
+    ) {
+        Column(modifier = Modifier.padding(22.dp)) {
             Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 22.dp, vertical = 18.dp),
+                modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
+                BellSectionHeader(
+                    icon = Icons.Default.Schedule,
+                    iconId = "settings_bell_schedule_icon",
+                    title = tr("시작 예약", "Scheduled Start"),
+                    subtitle = tr(
+                        "지정한 실제 시각이 되면 타종을 자동으로 시작합니다.",
+                        "Automatically starts the bell sequence at the chosen real-clock time."
+                    ),
                     modifier = Modifier.weight(1f)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(42.dp)
-                            .settingsClothPill(
-                                id = "settings_keep_screen_icon",
-                                lift = 0.50f,
-                                shape = ClothLiftShape.Circle
-                            )
-                            .clip(CircleShape)
-                            .background(MaterialTheme.colorScheme.surface),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.LightMode,
-                            contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
-                            modifier = Modifier.size(21.dp)
-                        )
-                    }
-                    Spacer(modifier = Modifier.width(12.dp))
-                    Column {
-                        Text(
-                            text = tr("화면 켜짐 유지", "Keep Screen On"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Spacer(modifier = Modifier.height(3.dp))
-                        Text(
-                            text = tr(
-                                "타종 및 대기 중 기기 화면 자동 꺼짐을 방지합니다.",
-                                "Prevent screen sleep while bell timer is active or waiting."
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
-                    }
-                }
+                )
                 Spacer(modifier = Modifier.width(10.dp))
                 Switch(
-                    checked = csatState.keepScreenOn,
-                    onCheckedChange = onToggleKeepScreenOn,
+                    checked = scheduledStartActive,
+                    onCheckedChange = onToggleScheduleActive,
                     colors = switchColors,
-                    modifier = Modifier.testTag("settings_bell_keep_screen_on_switch")
+                    modifier = Modifier.testTag("settings_bell_schedule_switch")
                 )
+            }
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            SettingsClothSubTile(
+                id = "settings_bell_schedule_time_tile",
+                onClick = { showScheduleTimeDialog = true },
+                shape = CircleShape,
+                clothShape = ClothLiftShape.Pill,
+                lift = 0.58f,
+                isSelected = scheduledStartActive,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 52.dp)
+                    .testTag("settings_bell_schedule_time_tile")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.AccessTime,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                        Text(
+                            text = tr("예약 시작 시각", "Scheduled Time"),
+                            style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                    Text(
+                        text = formatClockTimeForSettings(scheduledStartHm, isKo),
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
             }
         }
     }
 
     if (showScheduleTimeDialog) {
         SettingsScheduleTimePickerDialog(
-            initialTimeStr = csatState.scheduledStartHm,
+            initialTimeStr = scheduledStartHm,
             onDismiss = { showScheduleTimeDialog = false },
             onConfirm = { formatted ->
                 onScheduleTimeChange(formatted)
                 showScheduleTimeDialog = false
             }
         )
+    }
+}
+
+@Composable
+internal fun BellKeepScreenOnCard(
+    keepScreenOn: Boolean,
+    onToggleKeepScreenOn: (Boolean) -> Unit
+) {
+    val switchColors = SwitchDefaults.colors(
+        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+        checkedThumbColor = MaterialTheme.colorScheme.primary,
+        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+        checkedBorderColor = Color.Transparent,
+        uncheckedBorderColor = Color.Transparent
+    )
+
+    SettingsClothCard(
+        id = "settings_bell_keep_screen_on_card",
+        onClick = { onToggleKeepScreenOn(!keepScreenOn) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("settings_bell_keep_screen_on_card"),
+        shape = RoundedCornerShape(30.dp),
+        clothShape = ClothLiftShape.RoundedRect(30.dp),
+        lift = 0.98f,
+        isSelected = keepScreenOn
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 22.dp, vertical = 18.dp),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .settingsClothPill(
+                            id = "settings_keep_screen_icon",
+                            lift = 0.50f,
+                            shape = ClothLiftShape.Circle
+                        )
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.LightMode,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(21.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = tr("화면 켜짐 유지", "Keep Screen On"),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(3.dp))
+                    Text(
+                        text = tr(
+                            "타종 및 대기 중 기기 화면 자동 꺼짐을 방지합니다.",
+                            "Prevent screen sleep while bell timer is active or waiting."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(10.dp))
+            Switch(
+                checked = keepScreenOn,
+                onCheckedChange = onToggleKeepScreenOn,
+                colors = switchColors,
+                modifier = Modifier.testTag("settings_bell_keep_screen_on_switch")
+            )
+        }
     }
 }
 
@@ -327,7 +373,7 @@ internal fun BellConfigurationDetailPane(
     onExportJson: () -> Unit,
     onImportJson: () -> Unit
 ) {
-    var jsonSectionExpanded by rememberSaveable { mutableStateOf(true) }
+    var jsonSectionExpanded by remember { mutableStateOf(true) }
     LaunchedEffect(autoExpandJson) {
         if (autoExpandJson) jsonSectionExpanded = true
     }
@@ -761,7 +807,7 @@ internal fun SavedBellConfigurationsDetailPane(
     onDeleteBookmark: (CsatBookmark) -> Unit,
     onUndoDeleteBookmark: () -> Unit
 ) {
-    var presetManageExpanded by rememberSaveable { mutableStateOf(true) }
+    var presetManageExpanded by remember { mutableStateOf(true) }
     LaunchedEffect(autoExpandPresets) {
         if (autoExpandPresets) presetManageExpanded = true
     }

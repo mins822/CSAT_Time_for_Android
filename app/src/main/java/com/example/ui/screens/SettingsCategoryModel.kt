@@ -96,6 +96,8 @@ enum class SettingsCategoryId(
         const val SEARCH_INDEX_BELL_SCHEDULE = 25
         const val SEARCH_INDEX_BELL_KEEP_SCREEN_ON = 26
         const val SEARCH_INDEX_BELL_JSON = 27
+        const val SEARCH_INDEX_EXAM_HALL = 28
+        const val SEARCH_INDEX_EXAM_TIMETABLE = 29
 
         const val SEARCH_INDEX_VIBRATION = 30
         const val SEARCH_INDEX_CONVENIENCE_SEARCH = 40
@@ -121,29 +123,31 @@ enum class SettingsCategoryId(
             return if (matched.developerOnly && !developerModeEnabled) null else matched
         }
 
-        /** 기존 AUDIO / BELL_PLAYBACK 식별자를 타종 관리의 타종 설정으로 변환하는 호환 매핑 */
-        fun legacyBellItemForCategoryId(id: String?): BellManagementItemId? {
+        /** 기존 AUDIO / BELL_PLAYBACK 식별자를 시험 운영 > 타종 관리로 변환하는 호환 매핑 */
+        fun legacyExamOperationItemForCategoryId(id: String?): ExamOperationItemId? {
             return when (id) {
-                "AUDIO", "BELL_PLAYBACK" -> BellManagementItemId.BELL_SETTINGS
+                "AUDIO", "BELL_PLAYBACK" -> ExamOperationItemId.BELL_MANAGEMENT
                 else -> null
             }
         }
 
-        fun isBellManagementSearchIndex(scrollIndex: Int): Boolean {
+        fun isExamOperationSearchIndex(scrollIndex: Int): Boolean {
             return scrollIndex == 4 || scrollIndex in 20..29
         }
 
-        fun bellManagementItemForSearchIndex(scrollIndex: Int): BellManagementItemId? {
+        fun examOperationItemForSearchIndex(scrollIndex: Int): ExamOperationItemId? {
             return when (scrollIndex) {
                 SEARCH_INDEX_BELL_CONFIG,
-                SEARCH_INDEX_BELL_JSON -> BellManagementItemId.BELL_CONFIGURATION
-                SEARCH_INDEX_BELL_PRESETS -> BellManagementItemId.SAVED_BELL_CONFIGURATIONS
-                SEARCH_INDEX_BELL_ENGLISH_AUDIO -> BellManagementItemId.ENGLISH_LISTENING
-                4,
+                SEARCH_INDEX_BELL_JSON,
+                SEARCH_INDEX_BELL_PRESETS,
+                SEARCH_INDEX_BELL_KEEP_SCREEN_ON -> ExamOperationItemId.BELL_MANAGEMENT
+                SEARCH_INDEX_EXAM_HALL -> ExamOperationItemId.EXAM_HALL_MODE
+                SEARCH_INDEX_BELL_ENGLISH_AUDIO,
                 SEARCH_INDEX_BELL_VOLUME,
                 SEARCH_INDEX_BELL_GENERAL_AUDIO,
+                4 -> ExamOperationItemId.BELL_SOUND_MANAGEMENT
                 SEARCH_INDEX_BELL_SCHEDULE,
-                SEARCH_INDEX_BELL_KEEP_SCREEN_ON -> BellManagementItemId.BELL_SETTINGS
+                SEARCH_INDEX_EXAM_TIMETABLE -> ExamOperationItemId.EXAM_TIMETABLE
                 else -> null
             }
         }

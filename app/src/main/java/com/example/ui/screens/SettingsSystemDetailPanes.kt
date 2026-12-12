@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Upload
 import androidx.compose.material.icons.filled.Warning
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
@@ -862,8 +861,8 @@ internal fun DataManagementDetailPane(
     LaunchedEffect(Unit) {
         onRefreshManagedStorage()
     }
-    var soundSearchQuery by rememberSaveable { mutableStateOf("") }
-    var showSoundLibrarySection by rememberSaveable { mutableStateOf(true) }
+    var soundSearchQuery by remember { mutableStateOf("") }
+    var showSoundLibrarySection by remember { mutableStateOf(true) }
 
     val filteredSounds by remember(customSounds, soundSearchQuery) {
         derivedStateOf {
@@ -876,7 +875,7 @@ internal fun DataManagementDetailPane(
         }
     }
 
-    var showBackupSubFeature by rememberSaveable { mutableStateOf(true) }
+    var showBackupSubFeature by remember { mutableStateOf(true) }
     val backupChevronRotation by animateFloatAsState(
         targetValue = if (showBackupSubFeature) 180f else 0f,
         animationSpec = spring(dampingRatio = 0.78f, stiffness = 520f),

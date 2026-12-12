@@ -391,82 +391,93 @@ private fun SearchOverlayContent(
                         keywords = "본령 준비령 종료 전 블러 애니메이션 번짐 효과 시침 분침 초침"
                     )
                 )
-                // 타종 관리 (전체 서비스)
+                // 시험 운영 (전체 서비스)
                 add(
                     SettingSearchResult(
-                        title = "타종 구성 (타종 관리)",
+                        title = "타종 관리 · 타종 구성 (시험 운영)",
                         description = "시험 영역 및 개별 타종·음소거 구성 편집 및 전체 활성 초기화",
                         category = "오디오",
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG,
-                        keywords = "타종 구성 영역 타종 선택 구성 음소거 전체 활성 타이머 및 재생 타종 관리"
+                        keywords = "시험 운영 타종 관리 타종 구성 영역 타종 선택 구성 음소거 전체 활성"
                     )
                 )
                 add(
                     SettingSearchResult(
-                        title = "저장된 타종 구성 (타종 관리)",
+                        title = "시험장 모드 (시험 운영)",
+                        description = "시험장 좌석 배치, 응시 인원, 주변 소음 연동 및 미리듣기",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_EXAM_HALL,
+                        keywords = "시험 운영 시험장 모드 고사실 좌석 소음 공기음 응시 인원"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "저장된 타종 구성 (시험 운영)",
                         description = "저장된 타종 프리셋 빠른 적용, 저장, 폴더·항목 관리",
                         category = "오디오",
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS,
-                        keywords = "저장된 타종 구성 프리셋 북마크 폴더 자주 쓰는 구성 타종 관리"
+                        keywords = "시험 운영 타종 관리 저장된 타종 구성 프리셋 북마크 폴더"
                     )
                 )
                 add(
                     SettingSearchResult(
-                        title = "영어 듣기 평가 관리 (타종 관리)",
+                        title = "타종 음원 관리 · 영어 듣기 (시험 운영)",
                         description = "3교시 13:07 영어 듣기 자동 재생 음원 선택·해제 및 듣기 음량 설정",
                         category = "오디오",
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO,
-                        keywords = "영어 듣기 음원 영어 듣기 평가 관리 3교시 13:07 듣기평가 mp3 wav 타종 관리"
+                        keywords = "시험 운영 타종 음원 관리 영어 듣기 음원 3교시 13:07 듣기평가 mp3 wav"
                     )
                 )
                 add(
                     SettingSearchResult(
-                        title = "타종 음량 · 듣기 음량 (타종 관리)",
+                        title = "타종 음량 · 듣기 음량 (시험 운영)",
                         description = "수능 타종 소리와 영어 듣기 음원의 개별 음량 조절",
                         category = "오디오",
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME,
-                        keywords = "타종 음량 타이머 음량 듣기 음량 볼륨 소리 크기 타종 설정 타종 관리"
+                        keywords = "시험 운영 타종 음원 관리 타종 음량 타이머 음량 듣기 음량 볼륨"
                     )
                 )
                 add(
                     SettingSearchResult(
-                        title = "타종 설정 · 일반 알람 오디오 (타종 관리)",
+                        title = "일반 알람 오디오 · 출력 스트림 (시험 운영)",
                         description = "알람/미디어 오디오 스트림 선택 및 기본 음량 미리듣기",
                         category = "오디오",
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO,
-                        keywords = "타종 설정 일반 알람 오디오 스트림 미디어 기본 음량 미리듣기 타종 관리"
+                        keywords = "시험 운영 타종 음원 관리 일반 알람 오디오 스트림 미디어 기본 음량 미리듣기"
                     )
                 )
                 add(
                     SettingSearchResult(
-                        title = "시작 예약 (타종 설정)",
-                        description = "특정 시각(HH:mm:ss)에 타종 자동 시작 예약",
+                        title = "시험 진행 시간표 · 시작 예약 (시험 운영)",
+                        description = "시간표 타종 기준 선택, 전체 시간표 보기 및 자동 시작 시각(HH:mm:ss) 예약",
                         category = "오디오",
                         tabIndex = 5,
                         action = "NAVIGATE",
-                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE,
-                        keywords = "시작 예약 자동 시작 타종 예약 시각 타종 설정 타종 관리"
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_EXAM_TIMETABLE,
+                        keywords = "시험 운영 시험 진행 시간표 시작 예약 자동 시작 타종 예약 시각"
                     )
                 )
                 add(
                     SettingSearchResult(
-                        title = "화면 켜짐 유지 (타종 설정)",
+                        title = "화면 켜짐 유지 (시험 운영)",
                         description = "타종 진행 중 화면이 자동으로 꺼지지 않도록 유지",
                         category = "오디오",
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON,
-                        keywords = "실행 중 동작 화면 켜짐 유지 슬립 방지 깨어있음 타종 설정 타종 관리"
+                        keywords = "시험 운영 타종 관리 실행 중 동작 화면 켜짐 유지 슬립 방지"
                     )
                 )
                 add(
@@ -477,7 +488,7 @@ private fun SearchOverlayContent(
                         tabIndex = 5,
                         action = "NAVIGATE",
                         scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON,
-                        keywords = "타종 설정 파일 타이머 설정 파일 json 저장 불러오기 백업 내보내기 가져오기 타종 구성"
+                        keywords = "시험 운영 타종 관리 설정 파일 json 저장 불러오기 백업 내보내기 가져오기"
                     )
                 )
                 // 진동
@@ -650,14 +661,15 @@ private fun SearchOverlayContent(
                 add(SettingSearchResult("Ambient Only Mode", "Hide navigation chrome and show ambient backdrop only", "디자인", 5, "OPEN_AMBIENT", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME, "ambient only mode fullscreen"))
                 add(SettingSearchResult("Bell Screen Theme (Display & Theme)", "Auto, Light, Dark, or Sepia bell screen theme", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BELL_THEME, "bell screen theme auto light dark sepia"))
                 add(SettingSearchResult("Bell Blur Animations", "Main/prep bell countdown blur animations and clock tip", "디자인", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DISPLAY_BLUR, "bell blur animation main prep clock hands"))
-                add(SettingSearchResult("Bell Configuration (Bell Management)", "Configure exam subjects, bells, and muted cues", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG, "bell sequence areas bells mute timer playback configuration"))
-                add(SettingSearchResult("Saved Bell Presets (Bell Management)", "Quickly apply, save, and manage bell preset folders", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS, "saved bell presets bookmarks folders"))
-                add(SettingSearchResult("English Listening Management (Bell Management)", "Select or clear Period 3 13:07 listening audio and volume", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO, "english listening audio period 3 13:07"))
-                add(SettingSearchResult("Bell & Listening Volume (Bell Management)", "Adjust independent volume for bells and listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME, "bell timer listening volume"))
-                add(SettingSearchResult("Bell Settings & Alarm Audio (Bell Management)", "Alarm/media stream selection and default volume preview", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO, "bell settings general alarm audio stream media volume"))
-                add(SettingSearchResult("Scheduled Start (Bell Settings)", "Auto-start bell at a scheduled time (HH:mm:ss)", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_SCHEDULE, "scheduled start auto start bell time"))
-                add(SettingSearchResult("Keep Screen On (Bell Settings)", "Prevent screen sleep while bell sequence is active", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON, "keep screen on awake running"))
-                add(SettingSearchResult("Bell Settings File (JSON Export/Import)", "Save or load bell configuration as JSON", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON, "bell timer settings file json export import"))
+                add(SettingSearchResult("Bell Management & Configuration (Exam Operation)", "Configure exam subjects, bells, and muted cues", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG, "exam operation bell management sequence areas bells mute timer playback configuration"))
+                add(SettingSearchResult("Exam Hall Mode (Exam Operation)", "Exam hall seating, ambient sound, and synchronized playback", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_EXAM_HALL, "exam operation exam hall mode seat ambient noise preview"))
+                add(SettingSearchResult("Saved Bell Presets (Exam Operation)", "Quickly apply, save, and manage bell preset folders", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS, "exam operation bell management saved bell presets bookmarks folders"))
+                add(SettingSearchResult("Bell Sound Management & Listening Audio (Exam Operation)", "Select or clear Period 3 13:07 listening audio and volume", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO, "exam operation bell sound management english listening audio period 3 13:07"))
+                add(SettingSearchResult("Bell & Listening Volume (Exam Operation)", "Adjust independent volume for bells and listening audio", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME, "exam operation bell sound timer listening volume"))
+                add(SettingSearchResult("Audio Stream & Alarm Audio (Exam Operation)", "Alarm/media stream selection and default volume preview", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_GENERAL_AUDIO, "exam operation bell sound general alarm audio stream media volume"))
+                add(SettingSearchResult("Exam Timetable & Scheduled Start (Exam Operation)", "Timetable scope, schedule preview, and auto-start time (HH:mm:ss)", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_EXAM_TIMETABLE, "exam operation exam timetable scheduled start auto start bell time"))
+                add(SettingSearchResult("Keep Screen On (Exam Operation)", "Prevent screen sleep while bell sequence is active", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_KEEP_SCREEN_ON, "exam operation bell management keep screen on awake running"))
+                add(SettingSearchResult("Bell Settings File (JSON Export/Import)", "Save or load bell configuration as JSON", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_BELL_JSON, "exam operation bell timer settings file json export import"))
                 add(SettingSearchResult("Vibration & Haptics", "Configure schedule vibration and touch haptics", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION, "vibration haptics touch feedback"))
                 add(SettingSearchResult("Global & Gesture Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH, "global gesture search pull convenience"))
                 add(SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER, "remember last settings duration"))

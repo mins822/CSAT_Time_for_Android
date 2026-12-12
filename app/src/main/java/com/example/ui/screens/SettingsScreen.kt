@@ -6,12 +6,11 @@ import android.net.Uri
 import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -28,7 +27,6 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
-import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
@@ -166,6 +164,7 @@ fun SettingsScreen(
     onSelectCategoryId: ((String?) -> Unit)? = null,
     mobileDetailCategoryId: String? = null,
     onMobileDetailCategoryChange: ((String?) -> Unit)? = null,
+    hideInlineBackButtons: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val localContext = LocalContext.current
@@ -194,9 +193,9 @@ fun SettingsScreen(
         }
     }
 
-    // NavigationViewModel(프로세스 재생성 복원) 연동 또는 단독 호출 시 rememberSaveable 폴백 (초기 진입 시 미선택 null 유지)
-    var fallbackSelectedCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
-    var fallbackMobileDetailCategoryId by rememberSaveable { mutableStateOf<String?>(null) }
+    // NavigationViewModel 연동 또는 단독 호출 시 메모리 전용 폴백 (앱 종료 후 재실행 시 미선택 null 유지)
+    var fallbackSelectedCategoryId by remember { mutableStateOf<String?>(null) }
+    var fallbackMobileDetailCategoryId by remember { mutableStateOf<String?>(null) }
 
     val resolvedWideCategory = SettingsCategoryId.fromNullableId(
         id = if (onSelectCategoryId != null) selectedCategoryId else fallbackSelectedCategoryId,
@@ -229,7 +228,7 @@ fun SettingsScreen(
     // 검색 결과에서 특정 설정 항목을 탭했을 때 해당 대분류의 세부정보를 즉시 오픈
     LaunchedEffect(pendingScrollIndex, developerModeEnabled) {
         pendingScrollIndex?.let { index ->
-            if (!SettingsCategoryId.isBellManagementSearchIndex(index)) {
+            if (!SettingsCategoryId.isExamOperationSearchIndex(index)) {
                 val targetCategory = SettingsCategoryId.fromSearchScrollIndex(index, developerModeEnabled)
                 updateSelectedCategory(targetCategory)
                 updateMobileDetailCategory(targetCategory)
@@ -522,7 +521,7 @@ fun SettingsScreen(
                     TopSafeZoneSpacer()
                     SettingsRootHeader(
                         isWideScreen = true,
-                        onBackToAllServices = onBackToAllServices,
+                        onBackToAllServices = if (hideInlineBackButtons) null else onBackToAllServices,
                         modifier = Modifier.padding(horizontal = 8.dp)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
@@ -541,9 +540,9 @@ fun SettingsScreen(
                             enableHaptic = enableHapticOnToggle,
                             statusSummaryProvider = categoryStatusSummary,
                             onSelectCategory = { cat -> updateSelectedCategory(cat) },
-                            onBackToAllServices = onBackToAllServices,
+                            onBackToAllServices = if (hideInlineBackButtons) null else onBackToAllServices,
                             cardShape = cardShape,
-                            topContentPadding = 18.dp,
+                            topContentPadding = 24.dp,
                             bottomContentPadding = 44.dp,
                             modifier = Modifier
                                 .weight(0.40f)
@@ -561,7 +560,8 @@ fun SettingsScreen(
                             AnimatedContent(
                                 targetState = resolvedWideCategory,
                                 transitionSpec = {
-                                    fadeIn(tween(180)) togetherWith fadeOut(tween(140))
+                                    (fadeIn(tween(180)) togetherWith fadeOut(tween(140)))
+                                        .using(SizeTransform(clip = false))
                                 },
                                 label = "tabletSettingsDetailTransition",
                                 modifier = Modifier.fillMaxSize()
@@ -575,7 +575,7 @@ fun SettingsScreen(
                                         modifier = Modifier
                                             .fillMaxSize()
                                             .verticalScroll(detailScrollState)
-                                            .padding(start = 12.dp, end = 12.dp, top = 18.dp, bottom = 52.dp)
+                                            .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
                                     ) {
                                         SettingsDetailBannerHeader(
                                             category = activeCategory,
@@ -598,15 +598,8 @@ fun SettingsScreen(
                 AnimatedContent(
                     targetState = resolvedMobileDetailCategory,
                     transitionSpec = {
-                        if (targetState != null && initialState == null) {
-                            (slideInHorizontally(tween(230)) { fullW -> fullW / 4 } + fadeIn(tween(200))) togetherWith
-                                (slideOutHorizontally(tween(200)) { fullW -> -fullW / 6 } + fadeOut(tween(150)))
-                        } else if (targetState == null && initialState != null) {
-                            (slideInHorizontally(tween(220)) { fullW -> -fullW / 5 } + fadeIn(tween(200))) togetherWith
-                                (slideOutHorizontally(tween(200)) { fullW -> fullW / 4 } + fadeOut(tween(150)))
-                        } else {
-                            fadeIn(tween(180)) togetherWith fadeOut(tween(140))
-                        }
+                        (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
+                            .using(SizeTransform(clip = false))
                     },
                     label = "mobileSettingsListDetailTransition",
                     modifier = Modifier
@@ -621,7 +614,7 @@ fun SettingsScreen(
                             enableHaptic = enableHapticOnToggle,
                             statusSummaryProvider = categoryStatusSummary,
                             onSelectCategory = { cat -> updateMobileDetailCategory(cat) },
-                            onBackToAllServices = onBackToAllServices,
+                            onBackToAllServices = if (hideInlineBackButtons) null else onBackToAllServices,
                             cardShape = cardShape,
                             topContentPadding = 0.dp,
                             bottomContentPadding = AppDesignDimensions.BottomNavContentPadding,
@@ -634,12 +627,13 @@ fun SettingsScreen(
                             modifier = Modifier
                                 .fillMaxSize()
                                 .verticalScroll(mobileDetailScroll)
-                                .padding(start = 12.dp, end = 12.dp, bottom = AppDesignDimensions.BottomNavContentPadding)
+                                .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
                         ) {
                             TopSafeZoneSpacer()
                             Spacer(modifier = Modifier.height(6.dp))
                             SettingsMobileDetailHeader(
                                 category = mobileDetailCat,
+                                showBackButton = !hideInlineBackButtons,
                                 onBack = { updateMobileDetailCategory(null) }
                             )
                             Spacer(modifier = Modifier.height(18.dp))
@@ -971,6 +965,7 @@ private fun SettingsDetailBannerHeader(
 @Composable
 private fun SettingsMobileDetailHeader(
     category: SettingsCategoryId,
+    showBackButton: Boolean = true,
     onBack: () -> Unit
 ) {
     SettingsClothCard(
@@ -983,32 +978,59 @@ private fun SettingsMobileDetailHeader(
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 12.dp, vertical = 10.dp),
+                .padding(
+                    horizontal = if (showBackButton) 12.dp else 20.dp,
+                    vertical = if (showBackButton) 10.dp else 14.dp
+                ),
             verticalAlignment = Alignment.CenterVertically
         ) {
             val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-            FilledTonalIconButton(
-                onClick = onBack,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF),
-                    contentColor = MaterialTheme.colorScheme.onSurface
-                ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .minimumInteractiveComponentSize()
-                    .settingsClothPill(
-                        id = "settings_mobile_back_btn",
-                        lift = 0.58f,
-                        shape = ClothLiftShape.Circle
+            val circleBg = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)
+            if (showBackButton) {
+                FilledTonalIconButton(
+                    onClick = onBack,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = circleBg,
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .settingsClothPill(
+                            id = "settings_mobile_back_btn",
+                            lift = 0.58f,
+                            shape = ClothLiftShape.Circle
+                        )
+                        .testTag("settings_detail_back_button")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("설정 목록으로 돌아가기", "Back to settings list")
                     )
-                    .testTag("settings_detail_back_button")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("설정 목록으로 돌아가기", "Back to settings list")
-                )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .settingsClothPill(
+                            id = "settings_mobile_header_icon_${category.name}",
+                            lift = 0.52f,
+                            shape = ClothLiftShape.Circle
+                        )
+                        .clip(CircleShape)
+                        .background(circleBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = category.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
             }
-            Spacer(modifier = Modifier.width(12.dp))
             Column(
                 modifier = Modifier
                     .weight(1f)

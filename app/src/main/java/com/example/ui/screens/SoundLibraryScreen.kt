@@ -40,6 +40,8 @@ import com.example.ui.components.TopSafeZoneSpacer
 import com.example.ui.components.clothLiftElement
 import androidx.compose.foundation.clickable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import com.example.utils.tr
 
 @Composable
@@ -183,11 +185,16 @@ fun SoundLibraryScreen(
                 Box(
                     modifier = Modifier
                         .size(58.dp)
+                        .graphicsLayer {
+                            clip = false
+                            compositingStrategy = CompositingStrategy.Auto
+                        }
                         .clothLiftElement(
                             id = "sound_lib_main_fab",
                             shape = ClothLiftShape.Circle,
                             lift = if (showFabMenu) 1.20f else 1.08f,
-                            isExpandedDrag = showFabMenu
+                            isExpandedDrag = showFabMenu,
+                            clipOutInterior = true
                         )
                         .clip(CircleShape)
                         .background(if (showFabMenu) fabActiveBg else fabBg)

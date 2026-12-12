@@ -1,6 +1,5 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.indication
@@ -53,18 +52,18 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.utils.ViscoelasticAnimatedVisibility
+import com.example.ui.utils.ViscoelasticRippleIndication
 import com.example.utils.tr
 
 /**
  * 전체 서비스 상단 헤더:
- * - 좌측: 뒤로가기(←) + 제목('전체 서비스')
- * - 우측: 설정(⚙) + 예약(📅) 바로가기 (점 세 개 메뉴 제거)
+ * - 좌측: 제목('전체 서비스') 및 설명
+ * - 우측: 설정(⚙) + 예약(📅) 바로가기
  */
 @Composable
 internal fun AllServicesHeader(
     title: String,
     subtitle: String?,
-    onBack: () -> Unit,
     onOpenSettings: () -> Unit,
     onOpenReservation: () -> Unit,
     modifier: Modifier = Modifier
@@ -82,43 +81,19 @@ internal fun AllServicesHeader(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(
-                verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.weight(1f)
-            ) {
-                FilledTonalIconButton(
-                    onClick = onBack,
-                    colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = buttonBg,
-                        contentColor = MaterialTheme.colorScheme.onSurface
-                    ),
-                    modifier = Modifier
-                        .size(48.dp)
-                        .minimumInteractiveComponentSize()
-                        .settingsClothPill(
-                            id = "all_services_header_back_btn",
-                            lift = 0.58f,
-                            shape = ClothLiftShape.Circle
-                        )
-                        .testTag("all_services_header_back_btn")
-                ) {
-                    Icon(
-                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                        contentDescription = tr("이전 화면으로 돌아가기", "Back")
-                    )
-                }
-                Spacer(modifier = Modifier.width(12.dp))
-                Text(
-                    text = title,
-                    style = MaterialTheme.typography.headlineLarge.copy(
-                        fontWeight = FontWeight.ExtraBold,
-                        fontSize = 26.sp
-                    ),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
-            }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 28.sp
+                ),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 8.dp)
+            )
 
             Row(
                 verticalAlignment = Alignment.CenterVertically,
@@ -147,12 +122,11 @@ internal fun AllServicesHeader(
         }
 
         if (!subtitle.isNullOrBlank()) {
-            Spacer(modifier = Modifier.height(6.dp))
+            Spacer(modifier = Modifier.height(4.dp))
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.padding(start = 60.dp)
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }
@@ -199,7 +173,7 @@ private fun AllServicesCompactShortcutButton(
                 modifier = Modifier
                     .fillMaxSize()
                     .clip(CircleShape)
-                    .indication(interactionSource, LocalIndication.current),
+                    .indication(interactionSource, ViscoelasticRippleIndication),
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
@@ -315,7 +289,7 @@ internal fun AllServicesSubDetailHeader(
 }
 
 /**
- * 전체 서비스의 상위 서비스 영역 카드 (타종 관리 / 학습 관리).
+ * 전체 서비스의 최상위 범주 카드 (시험 운영 / 학습 관리 / 일정 관리).
  */
 @Composable
 internal fun AllServicesSectionCard(
@@ -525,11 +499,69 @@ internal fun LearningManagementPlaceholderPane(
     item: LearningManagementItemId,
     cardShape: Shape
 ) {
-    SettingsClothCard(
+    StructuredServicePlaceholderPane(
         id = "learning_placeholder_${item.name}",
+        title = item.localizedTitle(),
+        subtitle = item.localizedShortDescription(),
+        icon = item.icon,
+        descriptionText = tr(
+            "현재 단계에서는 학습 관리 서비스 진입 구조만 제공됩니다. 세부 기능은 이후 작업에서 연결됩니다.",
+            "This area currently defines the navigation entry structure for Learning Management. Detailed features will be added in a separate task."
+        ),
+        cardShape = cardShape,
+        actionLabel = null,
+        onActionClick = null
+    )
+}
+
+/**
+ * 일정 관리 하위 구조 진입 시 표시되는 구조 안내 패널.
+ */
+@Composable
+internal fun ScheduleManagementPlaceholderPane(
+    item: ScheduleManagementItemId,
+    cardShape: Shape,
+    onOpenReservation: () -> Unit
+) {
+    val showReservationShortcut = item == ScheduleManagementItemId.SCHEDULE_ALERTS
+    StructuredServicePlaceholderPane(
+        id = "schedule_placeholder_${item.name}",
+        title = item.localizedTitle(),
+        subtitle = item.localizedShortDescription(),
+        icon = item.icon,
+        descriptionText = if (showReservationShortcut) {
+            tr(
+                "일정별 알림 및 사전 알림 구조 영역입니다. 아래 버튼으로 기존 시간별 사운드·타종 예약 화면을 바로 열 수 있습니다.",
+                "This area manages schedule alerts and reminders. You can also jump directly to the existing sound & bell schedule manager below."
+            )
+        } else {
+            tr(
+                "현재 단계에서는 일정 관리 서비스 진입 구조만 제공됩니다. 세부 일정 기능은 이후 작업에서 연결됩니다.",
+                "This area currently defines the navigation entry structure for Schedule Management. Detailed features will be added in a separate task."
+            )
+        },
+        cardShape = cardShape,
+        actionLabel = if (showReservationShortcut) tr("예약 관리 화면 열기", "Open Schedule Manager") else null,
+        onActionClick = if (showReservationShortcut) onOpenReservation else null
+    )
+}
+
+@Composable
+private fun StructuredServicePlaceholderPane(
+    id: String,
+    title: String,
+    subtitle: String,
+    icon: ImageVector,
+    descriptionText: String,
+    cardShape: Shape,
+    actionLabel: String?,
+    onActionClick: (() -> Unit)?
+) {
+    SettingsClothCard(
+        id = id,
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("learning_placeholder_${item.name}"),
+            .testTag(id),
         shape = cardShape,
         clothShape = ClothLiftShape.RoundedRect(40.dp),
         lift = 0.98f,
@@ -546,7 +578,7 @@ internal fun LearningManagementPlaceholderPane(
                     modifier = Modifier
                         .size(44.dp)
                         .settingsClothPill(
-                            id = "learning_placeholder_icon_${item.name}",
+                            id = "${id}_icon",
                             lift = 0.50f,
                             shape = ClothLiftShape.Circle
                         )
@@ -555,7 +587,7 @@ internal fun LearningManagementPlaceholderPane(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = item.icon,
+                        imageVector = icon,
                         contentDescription = null,
                         tint = MaterialTheme.colorScheme.primary,
                         modifier = Modifier.size(22.dp)
@@ -564,12 +596,12 @@ internal fun LearningManagementPlaceholderPane(
                 Spacer(modifier = Modifier.width(12.dp))
                 Column {
                     Text(
-                        text = item.localizedTitle(),
+                        text = title,
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = item.localizedShortDescription(),
+                        text = subtitle,
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -582,14 +614,47 @@ internal fun LearningManagementPlaceholderPane(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(
-                    text = tr(
-                        "현재 단계에서는 학습 관리 서비스 진입 구조만 제공됩니다. 세부 기능은 이후 작업에서 연결됩니다.",
-                        "This area currently defines the navigation entry structure for Learning Management. Detailed features will be added in a separate task."
-                    ),
+                    text = descriptionText,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp)
                 )
+            }
+
+            if (actionLabel != null && onActionClick != null) {
+                SettingsClothSubTile(
+                    id = "${id}_action_btn",
+                    onClick = onActionClick,
+                    shape = CircleShape,
+                    clothShape = ClothLiftShape.Pill,
+                    lift = 0.58f,
+                    isSelected = true,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("${id}_action_btn")
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 12.dp),
+                        horizontalArrangement = Arrangement.Center,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(8.dp))
+                        Text(
+                            text = actionLabel,
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                    }
+                }
             }
         }
     }

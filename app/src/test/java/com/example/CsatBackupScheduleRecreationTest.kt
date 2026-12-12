@@ -15,8 +15,9 @@ import com.example.ui.components.normalizeSearchToken
 import com.example.ui.components.scoreSettingMatch
 import com.example.ui.components.splitSearchTokens
 import com.example.ui.screens.AllServicesDestination
-import com.example.ui.screens.BellManagementItemId
+import com.example.ui.screens.ExamOperationItemId
 import com.example.ui.screens.LearningManagementItemId
+import com.example.ui.screens.ScheduleManagementItemId
 import com.example.ui.screens.ServiceCategoryId
 import com.example.ui.screens.SettingsCategoryId
 import com.example.ui.screens.timer.CsatSequenceConfig
@@ -267,10 +268,11 @@ class CsatBackupScheduleRecreationTest {
         assertEquals(NavigationViewModel.BELL_TAB_INDEX, targetAfterExit1)
         assertEquals(NavigationViewModel.BELL_TAB_INDEX, recreatedNavVm1.activeTabIndex.value)
 
-        // 2. 전체 서비스(5) 내 종속 설정 화면에서 예약 창(0) 진입 -> 프로세스 재생성 -> 복귀 시 전체 서비스(5) 및 하위 상태 복원
+        // 2. 전체 서비스(5) 내 종속 설정 화면에서 예약 창(0) 진입 -> 프로세스 재생성 -> 복귀 시 전체 서비스(5) 허브로 복귀(하위 옵션 비복원, 펼침 상태만 복원)
         val handle2 = SavedStateHandle()
         val navVm2 = NavigationViewModel(handle2)
         navVm2.selectTab(NavigationViewModel.ALL_SERVICES_TAB_INDEX)
+        navVm2.toggleServiceCategoryExpanded(ServiceCategoryId.LEARNING_MANAGEMENT.name)
         navVm2.openSubordinateSettings(categoryId = "DISPLAY", openMobileDetail = true)
         navVm2.openReservationFromBell(NavigationViewModel.ALL_SERVICES_TAB_INDEX)
 
@@ -278,17 +280,18 @@ class CsatBackupScheduleRecreationTest {
             mapOf(
                 "nav_active_tab_index" to navVm2.activeTabIndex.value,
                 "nav_parent_bell_tab_index" to navVm2.parentBellTabIndex.value,
-                "nav_settings_category_id" to navVm2.selectedSettingsCategoryId.value,
-                "nav_mobile_settings_detail_id" to navVm2.mobileSettingsDetailCategoryId.value,
-                "nav_all_services_destination" to navVm2.allServicesDestinationKey.value,
+                "nav_settings_category_id" to "DISPLAY",
+                "nav_mobile_settings_detail_id" to "DISPLAY",
+                "nav_all_services_destination" to "SETTINGS",
                 "nav_expanded_service_categories" to navVm2.expandedServiceCategoriesEncoded.value
             )
         )
         val recreatedNavVm2 = NavigationViewModel(restoredHandle2)
         assertEquals(NavigationViewModel.RESERVATION_TAB_INDEX, recreatedNavVm2.activeTabIndex.value)
-        assertEquals("DISPLAY", recreatedNavVm2.selectedSettingsCategoryId.value)
-        assertEquals("DISPLAY", recreatedNavVm2.mobileSettingsDetailCategoryId.value)
-        assertEquals("SETTINGS", recreatedNavVm2.allServicesDestinationKey.value)
+        assertNull(recreatedNavVm2.selectedSettingsCategoryId.value)
+        assertNull(recreatedNavVm2.mobileSettingsDetailCategoryId.value)
+        assertNull(recreatedNavVm2.allServicesDestinationKey.value)
+        assertEquals("EXAM_OPERATION,SCHEDULE_MANAGEMENT", recreatedNavVm2.expandedServiceCategoriesEncoded.value)
 
         val targetAfterExit2 = recreatedNavVm2.exitReservationToBell()
         assertEquals(NavigationViewModel.ALL_SERVICES_TAB_INDEX, targetAfterExit2)
@@ -304,8 +307,9 @@ class CsatBackupScheduleRecreationTest {
         val initialExpanded = ServiceCategoryId.decodeExpandedSet(navVm.expandedServiceCategoriesEncoded.value)
         assertEquals(
             setOf(
-                ServiceCategoryId.BELL_MANAGEMENT.name,
-                ServiceCategoryId.LEARNING_MANAGEMENT.name
+                ServiceCategoryId.EXAM_OPERATION.name,
+                ServiceCategoryId.LEARNING_MANAGEMENT.name,
+                ServiceCategoryId.SCHEDULE_MANAGEMENT.name
             ),
             initialExpanded
         )
@@ -314,7 +318,10 @@ class CsatBackupScheduleRecreationTest {
         navVm.toggleServiceCategoryExpanded(ServiceCategoryId.LEARNING_MANAGEMENT.name)
         val afterCollapse = ServiceCategoryId.decodeExpandedSet(navVm.expandedServiceCategoriesEncoded.value)
         assertEquals(
-            setOf(ServiceCategoryId.BELL_MANAGEMENT.name),
+            setOf(
+                ServiceCategoryId.EXAM_OPERATION.name,
+                ServiceCategoryId.SCHEDULE_MANAGEMENT.name
+            ),
             afterCollapse
         )
         navVm.toggleServiceCategoryExpanded(ServiceCategoryId.LEARNING_MANAGEMENT.name)
@@ -323,21 +330,20 @@ class CsatBackupScheduleRecreationTest {
         // Destination 직렬화/역직렬화 라운드트립 검증
         assertEquals(AllServicesDestination.Hub, AllServicesDestination.deserialize(AllServicesDestination.Hub.serialize()))
         assertEquals(
-            AllServicesDestination.Bell(BellManagementItemId.ENGLISH_LISTENING),
-            AllServicesDestination.deserialize(AllServicesDestination.Bell(BellManagementItemId.ENGLISH_LISTENING).serialize())
+            AllServicesDestination.ExamOperation(ExamOperationItemId.BELL_SOUND_MANAGEMENT),
+            AllServicesDestination.deserialize(AllServicesDestination.ExamOperation(ExamOperationItemId.BELL_SOUND_MANAGEMENT).serialize())
         )
         assertEquals(
-            AllServicesDestination.Learning(LearningManagementItemId.COURSE_MANAGEMENT),
-            AllServicesDestination.deserialize(AllServicesDestination.Learning(LearningManagementItemId.COURSE_MANAGEMENT).serialize())
+            AllServicesDestination.Learning(LearningManagementItemId.STUDY_PLAN),
+            AllServicesDestination.deserialize(AllServicesDestination.Learning(LearningManagementItemId.STUDY_PLAN).serialize())
+        )
+        assertEquals(
+            AllServicesDestination.Schedule(ScheduleManagementItemId.D_DAY),
+            AllServicesDestination.deserialize(AllServicesDestination.Schedule(ScheduleManagementItemId.D_DAY).serialize())
         )
         assertEquals(
             AllServicesDestination.Settings,
             AllServicesDestination.deserialize(AllServicesDestination.Settings.serialize())
-        )
-        // 외부 화면(예약)은 허브로 안전 폴백
-        assertEquals(
-            AllServicesDestination.Hub,
-            AllServicesDestination.deserialize(AllServicesDestination.Learning(LearningManagementItemId.RESERVATION).serialize())
         )
     }
 
@@ -359,36 +365,45 @@ class CsatBackupScheduleRecreationTest {
         )
         assertEquals(6, SettingsCategoryId.visibleCategories(developerModeEnabled = false).size)
 
-        // 기존 AUDIO / BELL_PLAYBACK은 설정 카테고리에서 제외되고 타종 관리 호환 매핑으로 변환
+        // 기존 AUDIO / BELL_PLAYBACK은 설정 카테고리에서 제외되고 시험 운영 호환 매핑으로 변환
         assertNull(SettingsCategoryId.fromNullableId("BELL_PLAYBACK", developerModeEnabled = true))
         assertNull(SettingsCategoryId.fromNullableId("AUDIO", developerModeEnabled = true))
-        assertEquals(BellManagementItemId.BELL_SETTINGS, SettingsCategoryId.legacyBellItemForCategoryId("BELL_PLAYBACK"))
-        assertEquals(BellManagementItemId.BELL_SETTINGS, SettingsCategoryId.legacyBellItemForCategoryId("AUDIO"))
+        assertEquals(ExamOperationItemId.BELL_MANAGEMENT, SettingsCategoryId.legacyExamOperationItemForCategoryId("BELL_PLAYBACK"))
+        assertEquals(ExamOperationItemId.BELL_MANAGEMENT, SettingsCategoryId.legacyExamOperationItemForCategoryId("AUDIO"))
 
-        // 타종 관리 검색 인덱스 라우팅 검증
-        assertTrue(SettingsCategoryId.isBellManagementSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG))
-        assertTrue(SettingsCategoryId.isBellManagementSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO))
-        assertFalse(SettingsCategoryId.isBellManagementSearchIndex(SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME))
+        // 시험 운영 검색 인덱스 라우팅 검증
+        assertTrue(SettingsCategoryId.isExamOperationSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG))
+        assertTrue(SettingsCategoryId.isExamOperationSearchIndex(SettingsCategoryId.SEARCH_INDEX_EXAM_HALL))
+        assertTrue(SettingsCategoryId.isExamOperationSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO))
+        assertFalse(SettingsCategoryId.isExamOperationSearchIndex(SettingsCategoryId.SEARCH_INDEX_DISPLAY_APP_THEME))
 
         assertEquals(
-            BellManagementItemId.BELL_CONFIGURATION,
-            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG)
+            ExamOperationItemId.BELL_MANAGEMENT,
+            SettingsCategoryId.examOperationItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_CONFIG)
         )
         assertEquals(
-            BellManagementItemId.BELL_CONFIGURATION,
-            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
+            ExamOperationItemId.BELL_MANAGEMENT,
+            SettingsCategoryId.examOperationItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
         )
         assertEquals(
-            BellManagementItemId.SAVED_BELL_CONFIGURATIONS,
-            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
+            ExamOperationItemId.BELL_MANAGEMENT,
+            SettingsCategoryId.examOperationItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
         )
         assertEquals(
-            BellManagementItemId.ENGLISH_LISTENING,
-            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO)
+            ExamOperationItemId.EXAM_HALL_MODE,
+            SettingsCategoryId.examOperationItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_EXAM_HALL)
         )
         assertEquals(
-            BellManagementItemId.BELL_SETTINGS,
-            SettingsCategoryId.bellManagementItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME)
+            ExamOperationItemId.BELL_SOUND_MANAGEMENT,
+            SettingsCategoryId.examOperationItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_ENGLISH_AUDIO)
+        )
+        assertEquals(
+            ExamOperationItemId.BELL_SOUND_MANAGEMENT,
+            SettingsCategoryId.examOperationItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_BELL_VOLUME)
+        )
+        assertEquals(
+            ExamOperationItemId.EXAM_TIMETABLE,
+            SettingsCategoryId.examOperationItemForSearchIndex(SettingsCategoryId.SEARCH_INDEX_EXAM_TIMETABLE)
         )
     }
 
