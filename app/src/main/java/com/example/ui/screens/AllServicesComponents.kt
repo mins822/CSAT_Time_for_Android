@@ -492,26 +492,32 @@ internal fun AllServicesChildTile(
 }
 
 /**
- * 학습 관리 하위 구조 진입 시 표시되는 구조 안내 패널 (실제 기능은 별도 작업 범위).
+ * 학습 관리 하위 구조 진입 시 표시되는 패널.
+ * - 진도 관리(PROGRESS_MANAGEMENT): 독립적 5대 범주 및 9개 데이터 그룹 학습 항목 진도 관리 패널
+ * - 그 외 항목: 구조 안내 패널
  */
 @Composable
 internal fun LearningManagementPlaceholderPane(
     item: LearningManagementItemId,
     cardShape: Shape
 ) {
-    StructuredServicePlaceholderPane(
-        id = "learning_placeholder_${item.name}",
-        title = item.localizedTitle(),
-        subtitle = item.localizedShortDescription(),
-        icon = item.icon,
-        descriptionText = tr(
-            "현재 단계에서는 학습 관리 서비스 진입 구조만 제공됩니다. 세부 기능은 이후 작업에서 연결됩니다.",
-            "This area currently defines the navigation entry structure for Learning Management. Detailed features will be added in a separate task."
-        ),
-        cardShape = cardShape,
-        actionLabel = null,
-        onActionClick = null
-    )
+    if (item == LearningManagementItemId.PROGRESS_MANAGEMENT) {
+        ProgressManagementPane(cardShape = cardShape)
+    } else {
+        StructuredServicePlaceholderPane(
+            id = "learning_placeholder_${item.name}",
+            title = item.localizedTitle(),
+            subtitle = item.localizedShortDescription(),
+            icon = item.icon,
+            descriptionText = tr(
+                "현재 단계에서는 학습 관리 서비스 진입 구조만 제공됩니다. 세부 기능은 이후 작업에서 연결됩니다.",
+                "This area currently defines the navigation entry structure for Learning Management. Detailed features will be added in a separate task."
+            ),
+            cardShape = cardShape,
+            actionLabel = null,
+            onActionClick = null
+        )
+    }
 }
 
 /**
