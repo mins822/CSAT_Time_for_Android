@@ -1,300 +1,700 @@
 package com.example.data.model.progress
 
 /**
- * 진도 관리 5대 최상위 범주 (독립적인 분류 및 재사용 체계)
+ * Ⅰ. 자료 유형 선택 (강좌 / 교재 단일 선택)
  */
-enum class RootProgressCategory(
+enum class MaterialType(
     val titleKo: String,
     val titleEn: String,
-    val numberRoman: String,
-    val descriptionKo: String,
-    val descriptionEn: String
+    val unitKo: String,
+    val unitEn: String
 ) {
-    EDUCATION_INFO(
-        titleKo = "교육 정보",
-        titleEn = "Education Info",
-        numberRoman = "Ⅰ",
-        descriptionKo = "학습 자료의 출처 및 관계자 관리 (플랫폼, 교육 기관, 강사, 저자)",
-        descriptionEn = "Manage sources and educators (platforms, institutions, instructors, authors)"
+    COURSE(
+        titleKo = "강좌",
+        titleEn = "Course",
+        unitKo = "강",
+        unitEn = "Lectures"
     ),
-    LEARNING_RESOURCE(
-        titleKo = "학습 자료",
-        titleEn = "Learning Resource",
-        numberRoman = "Ⅱ",
-        descriptionKo = "실제 학습 대상 관리 (강좌, 교재, 문제집, 모의고사, 기타 자료)",
-        descriptionEn = "Manage actual materials (courses, books, workbooks, exams, files)"
-    ),
-    LEARNING_TAXONOMY(
-        titleKo = "학습 분류",
-        titleEn = "Learning Taxonomy",
-        numberRoman = "Ⅲ",
-        descriptionKo = "학습 내용의 체계적 분류 (과목, 학습 영역, 다단계 학습 단원)",
-        descriptionEn = "Systematic syllabus classification (subjects, domains, multi-level chapters)"
-    ),
-    LEARNING_METHOD(
-        titleKo = "학습 방식",
-        titleEn = "Learning Method",
-        numberRoman = "Ⅳ",
-        descriptionKo = "학습 방법과 목적 분류 (학습 유형, 학습 단계, 학습 목적)",
-        descriptionEn = "Classification of methods and goals (types, stages, purposes)"
-    ),
-    ASSESSMENT(
-        titleKo = "평가 관리",
-        titleEn = "Assessment",
-        numberRoman = "Ⅴ",
-        descriptionKo = "시험 및 학습 결과 관리 (시험 종류, 시행 정보, 평가 결과)",
-        descriptionEn = "Exam and outcome management (exam types, administration, results)"
-    )
+    BOOK(
+        titleKo = "교재",
+        titleEn = "Textbook",
+        unitKo = "쪽",
+        unitEn = "Pages"
+    );
+
+    val opposite: MaterialType
+        get() = when (this) {
+            COURSE -> BOOK
+            BOOK -> COURSE
+        }
 }
 
 /**
- * 5대 최상위 범주 산하의 세부 기능 그룹
+ * 진도 현황 '전체' 필터 선택 시 강좌·교재 표시 레이아웃 방식
  */
-enum class ProgressCategoryGroup(
-    val root: RootProgressCategory,
-    val groupNumber: Int,
+enum class ProgressAllDisplayMode(
     val titleKo: String,
     val titleEn: String
 ) {
-    // Ⅰ. 교육 정보
-    EDUCATION_SOURCE(RootProgressCategory.EDUCATION_INFO, 1, "교육 출처", "Education Source"),
-    EDUCATION_PERSON(RootProgressCategory.EDUCATION_INFO, 2, "교육 인력", "Education Personnel"),
+    COMBINED("같이 보기", "Combined"),
+    VERTICAL_SPLIT("상하 분리", "Stacked"),
+    SIDE_BY_SIDE("좌우 병렬", "Side by Side");
 
-    // Ⅱ. 학습 자료
-    COURSE_RESOURCE(RootProgressCategory.LEARNING_RESOURCE, 1, "강좌", "Courses"),
-    BOOK_RESOURCE(RootProgressCategory.LEARNING_RESOURCE, 2, "교재", "Textbooks"),
-    PROBLEM_RESOURCE(RootProgressCategory.LEARNING_RESOURCE, 3, "문제 자료", "Problem Materials"),
-    OTHER_RESOURCE(RootProgressCategory.LEARNING_RESOURCE, 4, "기타 자료", "Other Materials"),
-
-    // Ⅲ. 학습 분류
-    SUBJECT(RootProgressCategory.LEARNING_TAXONOMY, 1, "과목", "Subjects"),
-    LEARNING_DOMAIN(RootProgressCategory.LEARNING_TAXONOMY, 2, "학습 영역", "Learning Domains"),
-    LEARNING_CHAPTER(RootProgressCategory.LEARNING_TAXONOMY, 3, "학습 단원", "Syllabus Chapters"),
-
-    // Ⅳ. 학습 방식
-    LEARNING_TYPE(RootProgressCategory.LEARNING_METHOD, 1, "학습 유형", "Learning Types"),
-    LEARNING_STAGE(RootProgressCategory.LEARNING_METHOD, 2, "학습 단계", "Learning Stages"),
-    LEARNING_PURPOSE(RootProgressCategory.LEARNING_METHOD, 3, "학습 목적", "Learning Purposes"),
-
-    // Ⅴ. 평가 관리
-    EXAM_KIND(RootProgressCategory.ASSESSMENT, 1, "시험 종류", "Exam Kinds"),
-    EXAM_ADMINISTRATION(RootProgressCategory.ASSESSMENT, 2, "시행 정보", "Exam Administration"),
-    EVALUATION_METRIC(RootProgressCategory.ASSESSMENT, 3, "평가 결과/지표", "Evaluation Metrics")
+    companion object {
+        fun fromKey(key: String?): ProgressAllDisplayMode =
+            entries.firstOrNull { it.name == key } ?: COMBINED
+    }
 }
 
 /**
- * 다단계 계층형 범주 노드 (Tree Node)
- * - depth 제한 없는 무한 계층 지원 (과목 -> 영역 -> 대단원 -> 중단원 -> 소단원 등)
- * - 독립적으로 관리되어 여러 학습 항목에서 공통 참조 및 롤업 연결
+ * Ⅲ. 자료 종류 기본 제공 선택지 (다중 선택)
  */
-data class ProgressCategoryNode(
-    val id: String,
-    val name: String,
-    val parentId: String? = null,
-    val rootCategory: RootProgressCategory,
-    val group: ProgressCategoryGroup,
-    val sortOrder: Int = 0,
-    val isUserDefined: Boolean = false,
-    val isActive: Boolean = true,
-    val description: String = "",
-    val depth: Int = 0,
-    val iconKey: String? = null
-)
-
-/**
- * 학습 항목 유형 (Type of Learning Item)
- */
-enum class ProgressItemType(
-    val titleKo: String,
-    val titleEn: String,
-    val defaultUnitKo: String,
-    val defaultUnitEn: String
-) {
-    COURSE("강좌", "Course", "강", "Lectures"),
-    BOOK("교재", "Textbook", "쪽", "Pages"),
-    WORKBOOK("문제집", "Workbook", "문항", "Problems"),
-    MOCK_EXAM("모의고사", "Mock Exam", "회", "Rounds"),
-    SELF_STUDY("자율 학습", "Self Study", "단원", "Units"),
-    OTHER("기타 자료", "Other Resource", "항목", "Items")
-}
-
-/**
- * 진도 측정 방식 (Progress Measurement Mode)
- */
-enum class ProgressMetricMode(
-    val titleKo: String,
-    val titleEn: String,
-    val descriptionKo: String
-) {
-    QUANTITY("수량 기반", "Quantity Based", "완료 수량 / 전체 수량으로 진도율 자동 계산"),
-    SECTION("구간 기반", "Section Based", "완료된 단원·구간 수로 진도율 자동 계산"),
-    MANUAL("수동 입력", "Manual Input", "사용자가 직접 진도율(%) 입력")
-}
-
-/**
- * 학습 항목 우선순위
- */
-enum class LearningPriority(val titleKo: String, val titleEn: String) {
-    HIGH("높음", "High"),
-    NORMAL("보통", "Normal"),
-    LOW("낮음", "Low")
-}
-
-/**
- * 학습 상태 (Learning Status)
- */
-enum class LearningItemStatus(val titleKo: String, val titleEn: String) {
-    PLANNED("예정", "Planned"),
-    IN_PROGRESS("진행 중", "In Progress"),
-    COMPLETED("완료", "Completed"),
-    ON_HOLD("보류", "On Hold")
-}
-
-/**
- * 숙련도 수준 (Proficiency Level - 진도율과 별개로 관리)
- */
-enum class ProficiencyLevel(
-    val stars: Int,
+enum class MaterialKindPreset(
     val titleKo: String,
     val titleEn: String
 ) {
-    NOT_SET(0, "미설정", "Not Set"),
-    BEGINNER(1, "입문", "Beginner"),
-    GROWING(2, "성장", "Growing"),
-    PROFICIENT(3, "숙련", "Proficient"),
-    MASTERED(4, "완성", "Mastered")
+    CONCEPT_COURSE("개념 강좌", "Concept Lecture"),
+    PAST_QUESTIONS("기출문제", "Past Exam Questions"),
+    N_JE("N제", "N-Problem Sets"),
+    MOCK_EXAM("실전 모의고사", "Mock Exam"),
+    EBS_LINKED("EBS 수능 연계", "EBS Linked")
 }
 
 /**
- * 강좌 차시 상세 (강의별 완료 여부 등)
+ * Ⅳ. 학습 범위 - 수능 7대 영역
  */
-data class CourseEpisodeDetail(
-    val episodeNumber: Int,
-    val title: String,
-    val durationMinutes: Int = 0,
-    val isCompleted: Boolean = false,
-    val completedDate: String? = null
-)
+enum class ExamAreaId(
+    val titleKo: String,
+    val shortTitleKo: String,
+    val titleEn: String
+) {
+    KOREAN("국어 영역", "국어", "Korean"),
+    MATH("수학 영역", "수학", "Mathematics"),
+    ENGLISH("영어 영역", "영어", "English"),
+    KOREAN_HISTORY("한국사 영역", "한국사", "Korean History"),
+    SOCIAL_INQUIRY("사회탐구 영역", "사탐", "Social Studies"),
+    SCIENCE_INQUIRY("과학탐구 영역", "과탐", "Science"),
+    VOCATIONAL_INQUIRY("직업탐구 영역", "직탐", "Vocational Studies")
+}
 
 /**
- * 교재 목차 상세
+ * 과목별 대표 대단원 정보
  */
-data class BookChapterDetail(
-    val chapterNumber: String,
-    val title: String,
-    val pageRange: String = "",
-    val isCompleted: Boolean = false
-)
-
-/**
- * 누적 학습 기록 (하나의 학습 항목에 여러 날짜별로 누적 보존)
- */
-data class ProgressLogEntry(
+data class CurriculumChapterSpec(
     val id: String,
-    val date: String, // YYYY-MM-DD
-    val amountStudied: Double = 0.0,
+    val titleKo: String,
+    val titleEn: String
+)
+
+/**
+ * 영역별 세부 과목 정보
+ */
+data class CurriculumSubjectSpec(
+    val id: String,
+    val area: ExamAreaId,
+    val titleKo: String,
+    val titleEn: String,
+    val chapters: List<CurriculumChapterSpec>
+)
+
+/**
+ * 누적 학습 기록 항목
+ */
+data class StudyLogEntry(
+    val id: String,
+    val date: String,
+    val amountStudied: Int = 0,
     val studyDurationMinutes: Int = 0,
     val studyContent: String = "",
-    val resultSummary: String = "",
     val memo: String = "",
     val createdAt: Long = System.currentTimeMillis()
 )
 
 /**
- * 개별 학습 항목 (9개 데이터 그룹 완벽 보유)
+ * 독립적인 강좌 / 교재 학습 자료 엔티티
+ * - 강좌와 교재는 각각 독립 데이터로 저장되며, 연계 시 양방향 ID 참조로만 연결
+ * - 제목 연동 시 titleLinkedSourceId를 통해 원본 제목 변경 사항을 자동 동기화
  */
-data class LearningProgressItem(
-    // 1. 기본 정보
+data class LearningMaterialItem(
     val id: String,
+    val materialType: MaterialType,
     val title: String,
-    val itemType: ProgressItemType = ProgressItemType.COURSE,
-    val description: String = "",
-    val customIdentifier: String = "",
-
-    // 2. 교육 정보 (다중 연결 지원)
-    val educationSourceIds: List<String> = emptyList(), // 교육 출처(플랫폼, 기관, 지점) ID 목록
-    val educationPersonIds: List<String> = emptyList(), // 교육 인력(강사, 저자 등) ID 목록
-
-    // 3. 학습 분류 (계층 연결)
-    val subjectId: String? = null,
-    val domainId: String? = null,
-    val chapterIds: List<String> = emptyList(), // 대단원, 중단원, 소단원 ID 목록
-
-    // 4. 학습 설정
-    val learningTypeId: String? = null,
-    val learningStageId: String? = null,
-    val learningPurposeId: String? = null,
-    val priority: LearningPriority = LearningPriority.NORMAL,
-    val customCategory: String = "",
-
-    // 5. 진도 정보
-    val progressMode: ProgressMetricMode = ProgressMetricMode.QUANTITY,
-    val progressUnit: String = "강",
-    val totalAmount: Double = 40.0,
-    val completedAmount: Double = 0.0,
-    val manualProgressPercent: Int = 0,
-    val completionCondition: String = "",
-
-    // 6. 일정 정보
-    val targetStartDate: String? = null,
-    val actualStartDate: String? = null,
-    val targetEndDate: String? = null,
-    val actualEndDate: String? = null,
-    val reviewDate: String? = null,
-
-    // 7. 누적 학습 기록
-    val studyLogs: List<ProgressLogEntry> = emptyList(),
-
-    // 8. 평가 정보 (진도율과 별개인 숙련도 및 시험 결과)
-    val relatedExamId: String? = null,
-    val score: Double? = null,
-    val correctRatePercent: Int? = null,
-    val proficiencyLevel: ProficiencyLevel = ProficiencyLevel.NOT_SET,
-    val weakPoints: String = "",
-
-    // 9. 관리 정보
-    val status: LearningItemStatus = LearningItemStatus.IN_PROGRESS,
+    val titleLinkedSourceId: String? = null,
+    val institution: String = "",
+    val instructor: String = "",
+    val totalCount: Int = 0,
+    val completedCount: Int = 0,
+    val problemTotalCount: Int = 0,
+    val problemCompletedCount: Int = 0,
+    val presetKinds: Set<MaterialKindPreset> = emptySet(),
+    val customKind: String = "",
+    val selectedAreas: Set<ExamAreaId> = emptySet(),
+    val selectedSubjectIds: Set<String> = emptySet(),
+    val selectedChapterIdsBySubject: Map<String, List<String>> = emptyMap(),
+    val linkedMaterialIds: List<String> = emptyList(),
+    val studyLogs: List<StudyLogEntry> = emptyList(),
     val createdAt: Long = System.currentTimeMillis(),
-    val updatedAt: Long = System.currentTimeMillis(),
-    val isArchived: Boolean = false,
-    val memo: String = "",
-
-    // 유형별 확장 데이터
-    val episodes: List<CourseEpisodeDetail> = emptyList(),
-    val chapters: List<BookChapterDetail> = emptyList(),
-    val relatedItemIds: List<String> = emptyList() // Notion 관계형 링크 (다른 학습 항목과 양방향 연결)
+    val updatedAt: Long = System.currentTimeMillis()
 ) {
-    /**
-     * 최종 진도율 계산 (0 ~ 100%)
-     */
-    val progressRatePercent: Int
-        get() = when (progressMode) {
-            ProgressMetricMode.MANUAL -> manualProgressPercent.coerceIn(0, 100)
-            ProgressMetricMode.SECTION -> {
-                if (chapters.isNotEmpty()) {
-                    val completed = chapters.count { it.isCompleted }
-                    ((completed.toDouble() / chapters.size.toDouble()) * 100.0).toInt().coerceIn(0, 100)
-                } else if (totalAmount > 0.0) {
-                    ((completedAmount / totalAmount) * 100.0).toInt().coerceIn(0, 100)
-                } else {
-                    0
+    val safeTotalCount: Int
+        get() = totalCount.coerceAtLeast(0)
+
+    val safeCompletedCount: Int
+        get() = completedCount.coerceIn(0, safeTotalCount.coerceAtLeast(0))
+
+    val remainingCount: Int
+        get() = (safeTotalCount - safeCompletedCount).coerceAtLeast(0)
+
+    val progressPercent: Int
+        get() = if (safeTotalCount > 0) {
+            ((safeCompletedCount.toDouble() / safeTotalCount.toDouble()) * 100.0).toInt().coerceIn(0, 100)
+        } else {
+            0
+        }
+
+    val supportsProblemCount: Boolean
+        get() = materialType == MaterialType.BOOK && (
+            MaterialKindPreset.PAST_QUESTIONS in presetKinds ||
+                MaterialKindPreset.N_JE in presetKinds
+            )
+
+    val safeProblemTotalCount: Int
+        get() = problemTotalCount.coerceAtLeast(0)
+
+    val safeProblemCompletedCount: Int
+        get() = problemCompletedCount.coerceIn(0, safeProblemTotalCount.coerceAtLeast(0))
+
+    val hasProblemProgress: Boolean
+        get() = supportsProblemCount && safeProblemTotalCount > 0
+
+    val problemProgressPercent: Int
+        get() = if (safeProblemTotalCount > 0) {
+            ((safeProblemCompletedCount.toDouble() / safeProblemTotalCount.toDouble()) * 100.0)
+                .toInt()
+                .coerceIn(0, 100)
+        } else {
+            0
+        }
+
+    val isCompleted: Boolean
+        get() = safeTotalCount > 0 && safeCompletedCount >= safeTotalCount
+
+    companion object {
+        fun buildSyncedTitle(sourceTitle: String, targetType: MaterialType): String {
+            val cleaned = sourceTitle.trim()
+            if (cleaned.isEmpty()) return ""
+            return "$cleaned · ${targetType.titleKo}"
+        }
+    }
+}
+
+/**
+ * Ⅴ. 연계 자료 추가 시 기존 자료에서 전달되는 초기 초안 정보
+ */
+data class LinkedMaterialDraft(
+    val sourceItem: LearningMaterialItem,
+    val targetType: MaterialType = sourceItem.materialType.opposite,
+    val suggestedKinds: Set<MaterialKindPreset> = suggestKindsForLinkedMaterial(sourceItem, sourceItem.materialType.opposite)
+) {
+    companion object {
+        fun suggestKindsForLinkedMaterial(
+            source: LearningMaterialItem,
+            targetType: MaterialType
+        ): Set<MaterialKindPreset> {
+            val base = source.presetKinds
+            if (base.isEmpty()) return emptySet()
+            return when (targetType) {
+                MaterialType.BOOK -> base.filterTo(linkedSetOf()) {
+                    it == MaterialKindPreset.CONCEPT_COURSE ||
+                        it == MaterialKindPreset.PAST_QUESTIONS ||
+                        it == MaterialKindPreset.N_JE ||
+                        it == MaterialKindPreset.MOCK_EXAM ||
+                        it == MaterialKindPreset.EBS_LINKED
                 }
-            }
-            ProgressMetricMode.QUANTITY -> {
-                if (episodes.isNotEmpty() && itemType == ProgressItemType.COURSE) {
-                    val completed = episodes.count { it.isCompleted }
-                    ((completed.toDouble() / episodes.size.toDouble()) * 100.0).toInt().coerceIn(0, 100)
-                } else if (totalAmount > 0.0) {
-                    ((completedAmount / totalAmount) * 100.0).toInt().coerceIn(0, 100)
-                } else {
-                    0
+                MaterialType.COURSE -> base.filterTo(linkedSetOf()) {
+                    it == MaterialKindPreset.CONCEPT_COURSE ||
+                        it == MaterialKindPreset.PAST_QUESTIONS ||
+                        it == MaterialKindPreset.N_JE ||
+                        it == MaterialKindPreset.MOCK_EXAM ||
+                        it == MaterialKindPreset.EBS_LINKED
                 }
             }
         }
+    }
+}
 
-    val remainingAmount: Double
-        get() = (totalAmount - completedAmount).coerceAtLeast(0.0)
+/**
+ * 수능 표준 교과 · 세부 과목 · 대표 대단원 마스터 카탈로그
+ */
+object CurriculumCatalog {
 
-    val isEffectivelyCompleted: Boolean
-        get() = status == LearningItemStatus.COMPLETED || progressRatePercent >= 100
+    private fun ch(subjectId: String, index: Int, ko: String, en: String = ko): CurriculumChapterSpec =
+        CurriculumChapterSpec(id = "${subjectId}_ch_$index", titleKo = ko, titleEn = en)
+
+    val allSubjects: List<CurriculumSubjectSpec> = listOf(
+        // 1. 국어 영역 (4과목)
+        CurriculumSubjectSpec(
+            id = "kor_reading",
+            area = ExamAreaId.KOREAN,
+            titleKo = "독서",
+            titleEn = "Reading",
+            chapters = listOf(
+                ch("kor_reading", 1, "독서의 본질과 독서 방법"),
+                ch("kor_reading", 2, "인문·예술 영역의 글 읽기"),
+                ch("kor_reading", 3, "사회·문화 영역의 글 읽기"),
+                ch("kor_reading", 4, "과학·기술 영역의 글 읽기"),
+                ch("kor_reading", 5, "주제 통합적 독서")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "kor_literature",
+            area = ExamAreaId.KOREAN,
+            titleKo = "문학",
+            titleEn = "Literature",
+            chapters = listOf(
+                ch("kor_literature", 1, "현대시"),
+                ch("kor_literature", 2, "고전시가"),
+                ch("kor_literature", 3, "현대소설"),
+                ch("kor_literature", 4, "고전산문"),
+                ch("kor_literature", 5, "극·수필 및 갈래 복합")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "kor_speech_writing",
+            area = ExamAreaId.KOREAN,
+            titleKo = "화법과 작문",
+            titleEn = "Speech & Writing",
+            chapters = listOf(
+                ch("kor_speech_writing", 1, "화법의 본질과 원리"),
+                ch("kor_speech_writing", 2, "화법·작문 통합 담화"),
+                ch("kor_speech_writing", 3, "작문의 맥락과 표현 전략")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "kor_language_media",
+            area = ExamAreaId.KOREAN,
+            titleKo = "언어와 매체",
+            titleEn = "Language & Media",
+            chapters = listOf(
+                ch("kor_language_media", 1, "음운과 단어"),
+                ch("kor_language_media", 2, "문장과 담화"),
+                ch("kor_language_media", 3, "국어의 역사와 규범"),
+                ch("kor_language_media", 4, "매체 언어의 탐구와 활용")
+            )
+        ),
+
+        // 2. 수학 영역 (5과목 - 수학 I, 수학 II, 확률과 통계, 미적분, 기하)
+        CurriculumSubjectSpec(
+            id = "math_1",
+            area = ExamAreaId.MATH,
+            titleKo = "수학 I",
+            titleEn = "Mathematics I",
+            chapters = listOf(
+                ch("math_1", 1, "지수함수와 로그함수"),
+                ch("math_1", 2, "삼각함수"),
+                ch("math_1", 3, "수열")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "math_2",
+            area = ExamAreaId.MATH,
+            titleKo = "수학 II",
+            titleEn = "Mathematics II",
+            chapters = listOf(
+                ch("math_2", 1, "함수의 극한과 연속"),
+                ch("math_2", 2, "다항함수의 미분법"),
+                ch("math_2", 3, "다항함수의 적분법")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "math_prob_stat",
+            area = ExamAreaId.MATH,
+            titleKo = "확률과 통계",
+            titleEn = "Probability & Statistics",
+            chapters = listOf(
+                ch("math_prob_stat", 1, "경우의 수"),
+                ch("math_prob_stat", 2, "확률"),
+                ch("math_prob_stat", 3, "통계")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "math_calculus",
+            area = ExamAreaId.MATH,
+            titleKo = "미적분",
+            titleEn = "Calculus",
+            chapters = listOf(
+                ch("math_calculus", 1, "수열의 극한"),
+                ch("math_calculus", 2, "미분법"),
+                ch("math_calculus", 3, "적분법")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "math_geometry",
+            area = ExamAreaId.MATH,
+            titleKo = "기하",
+            titleEn = "Geometry",
+            chapters = listOf(
+                ch("math_geometry", 1, "이차곡선"),
+                ch("math_geometry", 2, "평면벡터"),
+                ch("math_geometry", 3, "공간도형과 공간좌표")
+            )
+        ),
+
+        // 3. 영어 영역 (1과목)
+        CurriculumSubjectSpec(
+            id = "eng_main",
+            area = ExamAreaId.ENGLISH,
+            titleKo = "영어",
+            titleEn = "English",
+            chapters = listOf(
+                ch("eng_main", 1, "영어 듣기 및 말하기"),
+                ch("eng_main", 2, "대의 파악 및 세부 내용"),
+                ch("eng_main", 3, "어법·어휘 및 함축 의미"),
+                ch("eng_main", 4, "빈칸 추론"),
+                ch("eng_main", 5, "간접 쓰기 (흐름·순서·삽입·요약)")
+            )
+        ),
+
+        // 4. 한국사 영역 (1과목)
+        CurriculumSubjectSpec(
+            id = "hist_korea",
+            area = ExamAreaId.KOREAN_HISTORY,
+            titleKo = "한국사",
+            titleEn = "Korean History",
+            chapters = listOf(
+                ch("hist_korea", 1, "전근대 한국사의 이해"),
+                ch("hist_korea", 2, "근대 국민 국가 수립 운동"),
+                ch("hist_korea", 3, "일제 식민지배와 민족 운동"),
+                ch("hist_korea", 4, "대한민국의 발전")
+            )
+        ),
+
+        // 5. 사회탐구 영역 (9과목)
+        CurriculumSubjectSpec(
+            id = "soc_life_ethics",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "생활과 윤리",
+            titleEn = "Life & Ethics",
+            chapters = listOf(
+                ch("soc_life_ethics", 1, "현대 생활과 실천 윤리"),
+                ch("soc_life_ethics", 2, "생명과 윤리"),
+                ch("soc_life_ethics", 3, "사회와 윤리"),
+                ch("soc_life_ethics", 4, "과학과 윤리"),
+                ch("soc_life_ethics", 5, "문화와 윤리"),
+                ch("soc_life_ethics", 6, "평화와 공존의 윤리")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_ethics_thought",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "윤리와 사상",
+            titleEn = "Ethics & Thought",
+            chapters = listOf(
+                ch("soc_ethics_thought", 1, "인간과 윤리 사상"),
+                ch("soc_ethics_thought", 2, "동양과 한국 윤리 사상"),
+                ch("soc_ethics_thought", 3, "서양 윤리 사상"),
+                ch("soc_ethics_thought", 4, "사회사상")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_kor_geo",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "한국지리",
+            titleEn = "Korean Geography",
+            chapters = listOf(
+                ch("soc_kor_geo", 1, "국토 인식과 지리 정보"),
+                ch("soc_kor_geo", 2, "지형 환경과 인간 생활"),
+                ch("soc_kor_geo", 3, "기후 환경과 인간 생활"),
+                ch("soc_kor_geo", 4, "거주 공간의 변화와 지역 개발"),
+                ch("soc_kor_geo", 5, "생산과 소비의 공간"),
+                ch("soc_kor_geo", 6, "인구 변화와 다문화 공간"),
+                ch("soc_kor_geo", 7, "우리나라의 지역 이해")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_world_geo",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "세계지리",
+            titleEn = "World Geography",
+            chapters = listOf(
+                ch("soc_world_geo", 1, "세계화와 지역 이해"),
+                ch("soc_world_geo", 2, "세계의 자연환경과 인간 생활"),
+                ch("soc_world_geo", 3, "세계의 인문환경과 인문경관"),
+                ch("soc_world_geo", 4, "몬순 아시아와 오세아니아"),
+                ch("soc_world_geo", 5, "건조 아시아와 북부 아프리카"),
+                ch("soc_world_geo", 6, "유럽과 북부 아메리카"),
+                ch("soc_world_geo", 7, "사하라 이남 아프리카와 중·남부 아메리카")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_east_asia_hist",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "동아시아사",
+            titleEn = "East Asian History",
+            chapters = listOf(
+                ch("soc_east_asia_hist", 1, "동아시아 역사의 시작"),
+                ch("soc_east_asia_hist", 2, "동아시아 세계의 성립과 변화"),
+                ch("soc_east_asia_hist", 3, "동아시아의 사회 변동과 문화 교류"),
+                ch("soc_east_asia_hist", 4, "동아시아의 근대화 운동과 반제국주의 민족 운동"),
+                ch("soc_east_asia_hist", 5, "오늘날의 동아시아")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_world_hist",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "세계사",
+            titleEn = "World History",
+            chapters = listOf(
+                ch("soc_world_hist", 1, "인류의 출현과 문명의 발생"),
+                ch("soc_world_hist", 2, "동아시아 지역의 역사"),
+                ch("soc_world_hist", 3, "서아시아·인도 지역의 역사"),
+                ch("soc_world_hist", 4, "유럽·아메리카 지역의 역사"),
+                ch("soc_world_hist", 5, "제국주의와 두 차례 세계 대전"),
+                ch("soc_world_hist", 6, "현대 세계의 변화")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_economy",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "경제",
+            titleEn = "Economics",
+            chapters = listOf(
+                ch("soc_economy", 1, "경제생활과 경제 문제"),
+                ch("soc_economy", 2, "시장과 경제 활동"),
+                ch("soc_economy", 3, "국가와 경제 활동"),
+                ch("soc_economy", 4, "세계 시장과 교역"),
+                ch("soc_economy", 5, "경제생활과 금융")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_politics_law",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "정치와 법",
+            titleEn = "Politics & Law",
+            chapters = listOf(
+                ch("soc_politics_law", 1, "민주주의와 헌법"),
+                ch("soc_politics_law", 2, "민주 국가와 정부"),
+                ch("soc_politics_law", 3, "정치 과정과 참여"),
+                ch("soc_politics_law", 4, "개인 생활과 법"),
+                ch("soc_politics_law", 5, "사회생활과 법"),
+                ch("soc_politics_law", 6, "국제 관계와 한반도")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "soc_culture",
+            area = ExamAreaId.SOCIAL_INQUIRY,
+            titleKo = "사회·문화",
+            titleEn = "Society & Culture",
+            chapters = listOf(
+                ch("soc_culture", 1, "사회·문화 현상의 탐구"),
+                ch("soc_culture", 2, "개인과 사회 구조"),
+                ch("soc_culture", 3, "문화와 일상생활"),
+                ch("soc_culture", 4, "사회 계층과 불평등"),
+                ch("soc_culture", 5, "현대의 사회 변동")
+            )
+        ),
+
+        // 6. 과학탐구 영역 (8과목)
+        CurriculumSubjectSpec(
+            id = "sci_phys_1",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "물리학 I",
+            titleEn = "Physics I",
+            chapters = listOf(
+                ch("sci_phys_1", 1, "역학과 에너지"),
+                ch("sci_phys_1", 2, "물질과 전자기장"),
+                ch("sci_phys_1", 3, "파동과 정보 통신")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "sci_phys_2",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "물리학 II",
+            titleEn = "Physics II",
+            chapters = listOf(
+                ch("sci_phys_2", 1, "역학적 상호작용"),
+                ch("sci_phys_2", 2, "전자기장"),
+                ch("sci_phys_2", 3, "파동과 물질의 성질")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "sci_chem_1",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "화학 I",
+            titleEn = "Chemistry I",
+            chapters = listOf(
+                ch("sci_chem_1", 1, "화학의 첫걸음"),
+                ch("sci_chem_1", 2, "원자의 세계"),
+                ch("sci_chem_1", 3, "화학 결합과 분자의 세계"),
+                ch("sci_chem_1", 4, "역동적인 화학 반응")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "sci_chem_2",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "화학 II",
+            titleEn = "Chemistry II",
+            chapters = listOf(
+                ch("sci_chem_2", 1, "물질의 세 가지 상태와 용액"),
+                ch("sci_chem_2", 2, "반응 엔탈피와 화학 평형"),
+                ch("sci_chem_2", 3, "반응 속도와 촉매"),
+                ch("sci_chem_2", 4, "전기 화학과 이용")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "sci_bio_1",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "생명과학 I",
+            titleEn = "Biology I",
+            chapters = listOf(
+                ch("sci_bio_1", 1, "생명 과학의 이해"),
+                ch("sci_bio_1", 2, "사람의 물질대사"),
+                ch("sci_bio_1", 3, "항상성과 몸의 조절"),
+                ch("sci_bio_1", 4, "유전"),
+                ch("sci_bio_1", 5, "생태계와 상호작용")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "sci_bio_2",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "생명과학 II",
+            titleEn = "Biology II",
+            chapters = listOf(
+                ch("sci_bio_2", 1, "생명 과학의 역사"),
+                ch("sci_bio_2", 2, "세포의 특성"),
+                ch("sci_bio_2", 3, "세포 호흡과 광합성"),
+                ch("sci_bio_2", 4, "유전자의 발현과 조절"),
+                ch("sci_bio_2", 5, "생물의 진화와 다양성"),
+                ch("sci_bio_2", 6, "생명 공학 기술과 인간 생활")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "sci_earth_1",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "지구과학 I",
+            titleEn = "Earth Science I",
+            chapters = listOf(
+                ch("sci_earth_1", 1, "고체 지구"),
+                ch("sci_earth_1", 2, "대기와 해양"),
+                ch("sci_earth_1", 3, "우주")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "sci_earth_2",
+            area = ExamAreaId.SCIENCE_INQUIRY,
+            titleKo = "지구과학 II",
+            titleEn = "Earth Science II",
+            chapters = listOf(
+                ch("sci_earth_2", 1, "지구의 형성과 역장"),
+                ch("sci_earth_2", 2, "지구 구성 물질과 자원"),
+                ch("sci_earth_2", 3, "한반도의 지질"),
+                ch("sci_earth_2", 4, "해수의 운동과 순환"),
+                ch("sci_earth_2", 5, "대기의 운동과 순환"),
+                ch("sci_earth_2", 6, "행성의 운동"),
+                ch("sci_earth_2", 7, "우리 은하와 우주의 구조")
+            )
+        ),
+
+        // 7. 직업탐구 영역 (공통 + 선택 5과목 = 6과목)
+        CurriculumSubjectSpec(
+            id = "voc_career",
+            area = ExamAreaId.VOCATIONAL_INQUIRY,
+            titleKo = "성공적인 직업생활",
+            titleEn = "Successful Career Life",
+            chapters = listOf(
+                ch("voc_career", 1, "일과 직업 세계의 이해"),
+                ch("voc_career", 2, "진로 설계와 취업 준비"),
+                ch("voc_career", 3, "근로 관계와 산업 안전")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "voc_agri",
+            area = ExamAreaId.VOCATIONAL_INQUIRY,
+            titleKo = "농업 기초 기술",
+            titleEn = "Basic Agricultural Technology",
+            chapters = listOf(
+                ch("voc_agri", 1, "농업의 이해와 재배 기초"),
+                ch("voc_agri", 2, "생물 자원의 생산과 활용"),
+                ch("voc_agri", 3, "농업 기술과 환경")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "voc_industry",
+            area = ExamAreaId.VOCATIONAL_INQUIRY,
+            titleKo = "공업 일반",
+            titleEn = "General Industry",
+            chapters = listOf(
+                ch("voc_industry", 1, "산업 구조와 기술 발달"),
+                ch("voc_industry", 2, "제품 설계와 생산 공정"),
+                ch("voc_industry", 3, "품질·안전 및 환경 관리")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "voc_commerce",
+            area = ExamAreaId.VOCATIONAL_INQUIRY,
+            titleKo = "상업 경제",
+            titleEn = "Commercial Economy",
+            chapters = listOf(
+                ch("voc_commerce", 1, "경제 활동과 상업"),
+                ch("voc_commerce", 2, "기업 경영과 유통·마케팅"),
+                ch("voc_commerce", 3, "금융·무역과 글로벌 경제")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "voc_marine",
+            area = ExamAreaId.VOCATIONAL_INQUIRY,
+            titleKo = "수산·해운 산업 기초",
+            titleEn = "Fisheries & Shipping Basics",
+            chapters = listOf(
+                ch("voc_marine", 1, "수산·해운 산업의 이해"),
+                ch("voc_marine", 2, "해양 자원과 어업 기술"),
+                ch("voc_marine", 3, "해상 운송과 안전 관리")
+            )
+        ),
+        CurriculumSubjectSpec(
+            id = "voc_human_dev",
+            area = ExamAreaId.VOCATIONAL_INQUIRY,
+            titleKo = "인간 발달",
+            titleEn = "Human Development",
+            chapters = listOf(
+                ch("voc_human_dev", 1, "인간 발달의 이해와 태내기·영아기"),
+                ch("voc_human_dev", 2, "유아기·아동기·청년기 발달"),
+                ch("voc_human_dev", 3, "성인기·노년기와 가족 돌봄")
+            )
+        )
+    )
+
+    private val subjectMap: Map<String, CurriculumSubjectSpec> = allSubjects.associateBy { it.id }
+
+    fun subjectsForAreas(areas: Set<ExamAreaId>): List<CurriculumSubjectSpec> =
+        if (areas.isEmpty()) emptyList() else allSubjects.filter { it.area in areas }
+
+    fun findSubject(subjectId: String): CurriculumSubjectSpec? = subjectMap[subjectId]
+
+    fun findChapter(subjectId: String, chapterId: String): CurriculumChapterSpec? =
+        subjectMap[subjectId]?.chapters?.firstOrNull { it.id == chapterId }
+
+    /**
+     * 사용자가 단원을 선택하지 않은 과목에 대해서는 해당 과목의 전체 단원을 자동으로 선택하여 반환합니다.
+     */
+    fun resolveChaptersToSave(
+        selectedSubjectIds: Set<String>,
+        rawSelectedChapterIdsBySubject: Map<String, List<String>>
+    ): Map<String, List<String>> {
+        val resolved = linkedMapOf<String, List<String>>()
+        for (subjectId in selectedSubjectIds) {
+            val spec = subjectMap[subjectId] ?: continue
+            val validChapterIds = spec.chapters.map { it.id }.toSet()
+            val explicitSelected = rawSelectedChapterIdsBySubject[subjectId]
+                .orEmpty()
+                .filter { it in validChapterIds }
+                .distinct()
+            resolved[subjectId] = if (explicitSelected.isEmpty()) {
+                spec.chapters.map { it.id }
+            } else {
+                explicitSelected
+            }
+        }
+        return resolved
+    }
 }

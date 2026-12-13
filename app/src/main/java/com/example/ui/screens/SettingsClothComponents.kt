@@ -6,9 +6,11 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectHorizontalDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.indication
@@ -51,7 +53,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.ProgressBarRangeInfo
 import androidx.compose.ui.semantics.progressBarRangeInfo
 import androidx.compose.ui.semantics.semantics
@@ -106,6 +110,7 @@ internal fun Shape.toClothLiftShape(defaultCorner: Dp = 40.dp): ClothLiftShape {
  * - `.clothLiftElement(..., clipOutInterior = true)`를 반드시 `.clip(shape)` 이전에 배치하여
  *   바깥 그림자 에이프런(Apron)이 잘리지 않고, 반투명 바탕 너머로 앰비언트 배경이 은은히 투과됩니다.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun SettingsClothCard(
     id: String,
@@ -119,6 +124,7 @@ internal fun SettingsClothCard(
     verticalArrangement: Arrangement.Vertical = Arrangement.Center,
     verticalSplitStretch: Boolean = false,
     onClick: (() -> Unit)? = null,
+    onLongClick: (() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -129,11 +135,13 @@ internal fun SettingsClothCard(
         if (isSelected) Color(0xFFFFFFFF) else Color(0xF5FFFFFF)
     }
 
-    val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
+    val isInteractive = onClick != null || onLongClick != null
+    val interactionSource = if (isInteractive) remember { MutableInteractionSource() } else null
+    val haptic = LocalHapticFeedback.current
 
     Box(
         modifier = modifier
-            .then(if (onClick != null) Modifier.minimumInteractiveComponentSize() else Modifier)
+            .then(if (isInteractive) Modifier.minimumInteractiveComponentSize() else Modifier)
             .graphicsLayer {
                 clip = false
                 compositingStrategy = CompositingStrategy.Auto
@@ -146,11 +154,17 @@ internal fun SettingsClothCard(
                 verticalSplitStretch = verticalSplitStretch
             )
             .then(
-                if (onClick != null && interactionSource != null) {
-                    Modifier.clickable(
+                if (isInteractive && interactionSource != null) {
+                    Modifier.combinedClickable(
                         interactionSource = interactionSource,
                         indication = null,
-                        onClick = onClick
+                        onClick = { onClick?.invoke() },
+                        onLongClick = if (onLongClick != null) {
+                            {
+                                haptic.performHapticFeedback(HapticFeedbackType.LongPress)
+                                onLongClick.invoke()
+                            }
+                        } else null
                     )
                 } else {
                     Modifier
@@ -165,7 +179,7 @@ internal fun SettingsClothCard(
                 .background(resolvedContainerColor)
                 .then(if (border != null) Modifier.border(border, shape) else Modifier)
                 .then(
-                    if (onClick != null && interactionSource != null) {
+                    if (isInteractive && interactionSource != null) {
                         Modifier.indication(interactionSource, ViscoelasticRippleIndication)
                     } else {
                         Modifier

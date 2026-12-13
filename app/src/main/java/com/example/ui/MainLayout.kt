@@ -1839,6 +1839,8 @@ private fun MainContentScreen(
             val testGroupPositionMode by viewModel.testGroupPositionMode.collectAsState()
             val globalSearchEnabled by viewModel.globalSearchEnabled.collectAsState()
             val gestureSearchEnabled by viewModel.gestureSearchEnabled.collectAsState()
+            val progressAllDisplayMode by viewModel.progressAllDisplayMode.collectAsState()
+            val progressPrimaryFirstType by viewModel.progressPrimaryFirstType.collectAsState()
             val pendingScrollIndex by viewModel.pendingSettingsScrollIndex.collectAsState()
             val ambientEnabled by viewModel.ambientEnabled.collectAsState()
             val ambientIntensity by viewModel.ambientIntensity.collectAsState()
@@ -1947,6 +1949,10 @@ private fun MainContentScreen(
                 onGlobalSearchToggle = { viewModel.setGlobalSearchEnabled(it) },
                 gestureSearchEnabled = gestureSearchEnabled,
                 onGestureSearchToggle = { viewModel.setGestureSearchEnabled(it) },
+                progressAllDisplayMode = progressAllDisplayMode,
+                onProgressAllDisplayModeChange = { viewModel.setProgressAllDisplayMode(it) },
+                progressPrimaryFirstType = progressPrimaryFirstType,
+                onProgressPrimaryFirstTypeChange = { viewModel.setProgressPrimaryFirstType(it) },
                 blockNotificationSettingsRedirect = blockNotificationSettingsRedirect,
                 onBlockNotificationSettingsRedirectToggle = { viewModel.setBlockNotificationSettingsRedirect(it) },
                 liveNotificationsEnabled = liveNotificationsEnabled,

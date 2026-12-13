@@ -292,6 +292,25 @@ class SoundViewModel(
     private val _gestureSearchEnabled = MutableStateFlow(prefs.getBoolean("gestureSearchEnabled", true))
     val gestureSearchEnabled: StateFlow<Boolean> = _gestureSearchEnabled.asStateFlow()
 
+    private val _progressAllDisplayMode = MutableStateFlow(
+        com.example.data.model.progress.ProgressAllDisplayMode.fromKey(
+            prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.COMBINED.name)
+        )
+    )
+    val progressAllDisplayMode: StateFlow<com.example.data.model.progress.ProgressAllDisplayMode> =
+        _progressAllDisplayMode.asStateFlow()
+
+    private val _progressPrimaryFirstType = MutableStateFlow(
+        runCatching {
+            com.example.data.model.progress.MaterialType.valueOf(
+                prefs.getString("progressPrimaryFirstType", com.example.data.model.progress.MaterialType.COURSE.name)
+                    ?: com.example.data.model.progress.MaterialType.COURSE.name
+            )
+        }.getOrDefault(com.example.data.model.progress.MaterialType.COURSE)
+    )
+    val progressPrimaryFirstType: StateFlow<com.example.data.model.progress.MaterialType> =
+        _progressPrimaryFirstType.asStateFlow()
+
     private val _ambientEnabled = MutableStateFlow(prefs.getBoolean("ambientEnabled", true))
     val ambientEnabled: StateFlow<Boolean> = _ambientEnabled.asStateFlow()
 
@@ -1405,6 +1424,16 @@ class SoundViewModel(
         prefs.edit().putBoolean("gestureSearchEnabled", enabled).apply()
     }
 
+    fun setProgressAllDisplayMode(mode: com.example.data.model.progress.ProgressAllDisplayMode) {
+        _progressAllDisplayMode.value = mode
+        prefs.edit().putString("progressAllDisplayMode", mode.name).apply()
+    }
+
+    fun setProgressPrimaryFirstType(type: com.example.data.model.progress.MaterialType) {
+        _progressPrimaryFirstType.value = type
+        prefs.edit().putString("progressPrimaryFirstType", type.name).apply()
+    }
+
     fun setPendingSettingsScrollIndex(index: Int?) {
         _pendingSettingsScrollIndex.value = index
     }
@@ -1511,6 +1540,15 @@ class SoundViewModel(
             _enableHapticOnToggle.value = runCatching { prefs.getBoolean("enableHapticOnToggle", true) }.getOrDefault(true)
             _globalSearchEnabled.value = runCatching { prefs.getBoolean("globalSearchEnabled", false) }.getOrDefault(false)
             _gestureSearchEnabled.value = runCatching { prefs.getBoolean("gestureSearchEnabled", true) }.getOrDefault(true)
+            _progressAllDisplayMode.value = com.example.data.model.progress.ProgressAllDisplayMode.fromKey(
+                runCatching { prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.COMBINED.name) }.getOrNull()
+            )
+            _progressPrimaryFirstType.value = runCatching {
+                com.example.data.model.progress.MaterialType.valueOf(
+                    prefs.getString("progressPrimaryFirstType", com.example.data.model.progress.MaterialType.COURSE.name)
+                        ?: com.example.data.model.progress.MaterialType.COURSE.name
+                )
+            }.getOrDefault(com.example.data.model.progress.MaterialType.COURSE)
             _ambientEnabled.value = runCatching { prefs.getBoolean("ambientEnabled", true) }.getOrDefault(true)
             _ambientIntensity.value = runCatching { prefs.getFloat("ambientIntensity", 1.0f) }.getOrDefault(1.0f).coerceIn(0.1f, 2.0f)
             _ambientColorPalette.value = runCatching { prefs.getInt("ambientColorPalette", 0) }.getOrDefault(0).coerceAtLeast(0)

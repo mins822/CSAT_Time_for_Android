@@ -499,10 +499,16 @@ internal fun AllServicesChildTile(
 @Composable
 internal fun LearningManagementPlaceholderPane(
     item: LearningManagementItemId,
-    cardShape: Shape
+    cardShape: Shape,
+    progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.COMBINED,
+    progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE
 ) {
     if (item == LearningManagementItemId.PROGRESS_MANAGEMENT) {
-        ProgressManagementPane(cardShape = cardShape)
+        ProgressManagementPane(
+            cardShape = cardShape,
+            progressAllDisplayMode = progressAllDisplayMode,
+            progressPrimaryFirstType = progressPrimaryFirstType
+        )
     } else {
         StructuredServicePlaceholderPane(
             id = "learning_placeholder_${item.name}",

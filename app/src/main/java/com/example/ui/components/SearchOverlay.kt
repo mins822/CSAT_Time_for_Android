@@ -526,6 +526,17 @@ private fun SearchOverlayContent(
                         keywords = "최근 사용 설정 기억 자동 로드 유지 시간 편의 기능"
                     )
                 )
+                add(
+                    SettingSearchResult(
+                        title = "진도 관리 전체 보기 방식 · 편의 기능",
+                        description = "강좌와 교재를 같이 보기, 상하 분리 또는 좌우 병렬로 배치",
+                        category = "검색",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_PROGRESS_LAYOUT,
+                        keywords = "진도 관리 전체 보기 강좌 교재 분리 상하 분리 좌우 병렬 순서 편의 기능"
+                    )
+                )
                 // 데이터 관리
                 add(
                     SettingSearchResult(
@@ -673,6 +684,7 @@ private fun SearchOverlayContent(
                 add(SettingSearchResult("Vibration & Haptics", "Configure schedule vibration and touch haptics", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_VIBRATION, "vibration haptics touch feedback"))
                 add(SettingSearchResult("Global & Gesture Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH, "global gesture search pull convenience"))
                 add(SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER, "remember last settings duration"))
+                add(SettingSearchResult("Progress All View Layout", "Show courses and textbooks combined, stacked, or side by side", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_PROGRESS_LAYOUT, "progress layout combined stacked side by side order course textbook convenience"))
                 add(SettingSearchResult("Sound Library (Data Management)", "Manage device .mp3/.wav files and presets", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT, "sound library custom audio mp3 wav"))
                 add(SettingSearchResult("Backup & Restore (Data Management)", "Backup folder, selective export, restore, and storage cleanup", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT, "backup restore json export import cache"))
                 add(SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS, "exact alarm permission"))

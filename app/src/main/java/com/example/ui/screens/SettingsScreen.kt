@@ -126,6 +126,10 @@ fun SettingsScreen(
     onGlobalSearchToggle: (Boolean) -> Unit = {},
     gestureSearchEnabled: Boolean = true,
     onGestureSearchToggle: (Boolean) -> Unit = {},
+    progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.COMBINED,
+    onProgressAllDisplayModeChange: (com.example.data.model.progress.ProgressAllDisplayMode) -> Unit = {},
+    progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE,
+    onProgressPrimaryFirstTypeChange: (com.example.data.model.progress.MaterialType) -> Unit = {},
     blockNotificationSettingsRedirect: Boolean = false,
     onBlockNotificationSettingsRedirectToggle: (Boolean) -> Unit = {},
     liveNotificationsEnabled: Boolean = true,
@@ -311,7 +315,11 @@ fun SettingsScreen(
                 enableTempSaveSettings = enableTempSaveSettings,
                 onEnableTempSaveSettingsToggle = onEnableTempSaveSettingsToggle,
                 rememberGroupTimeoutMinutes = rememberGroupTimeoutMinutes,
-                onRememberGroupTimeoutChange = onRememberGroupTimeoutChange
+                onRememberGroupTimeoutChange = onRememberGroupTimeoutChange,
+                progressAllDisplayMode = progressAllDisplayMode,
+                onProgressAllDisplayModeChange = onProgressAllDisplayModeChange,
+                progressPrimaryFirstType = progressPrimaryFirstType,
+                onProgressPrimaryFirstTypeChange = onProgressPrimaryFirstTypeChange
             )
             SettingsCategoryId.DATA_MANAGEMENT -> DataManagementDetailPane(
                 cardShape = cardShape,
@@ -400,6 +408,7 @@ fun SettingsScreen(
         defaultVibrate,
         enableHapticOnToggle,
         globalSearchEnabled,
+        progressAllDisplayMode,
         enableTempSaveSettings,
         rememberGroupTimeoutMinutes,
         isExactAlarmAllowed,
@@ -447,7 +456,8 @@ fun SettingsScreen(
                     } else {
                         if (isKo) "기억 안 함" else "Don't remember"
                     }
-                    "$searchLabel · $memLabel"
+                    val layoutLabel = if (isKo) progressAllDisplayMode.titleKo else progressAllDisplayMode.titleEn
+                    "$searchLabel · $memLabel · $layoutLabel"
                 }
                 SettingsCategoryId.DATA_MANAGEMENT -> {
                     val pathSummary = if (backupExportPath.isNullOrEmpty()) {

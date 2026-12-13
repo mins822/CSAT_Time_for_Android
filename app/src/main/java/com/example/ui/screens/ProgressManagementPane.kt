@@ -1,33 +1,59 @@
 package com.example.ui.screens
 
 import android.widget.Toast
-import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.lazy.LazyRow
-import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.MenuBook
-import androidx.compose.material.icons.filled.*
-import androidx.compose.material3.*
-import androidx.compose.runtime.*
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.AddCircleOutline
+import androidx.compose.material.icons.filled.AddLink
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.School
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
@@ -37,56 +63,59 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
-import com.example.data.model.progress.*
+import com.example.data.model.progress.CurriculumCatalog
+import com.example.data.model.progress.LearningMaterialItem
+import com.example.data.model.progress.LinkedMaterialDraft
+import com.example.data.model.progress.MaterialType
+import com.example.data.model.progress.ProgressAllDisplayMode
 import com.example.data.repository.ProgressManagementRepository
 import com.example.ui.components.ClothLiftShape
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
-import java.util.UUID
-import kotlin.math.roundToInt
 
 /**
  * 학습 관리 > 진도 관리(PROGRESS_MANAGEMENT) 통합 화면:
- * - ① 상위 범주 및 다단계 분류 체계 (독립적 5대 범주 트리 관리)
- * - ② 개별 학습 항목의 9개 데이터 그룹 구조 및 누적 학습 기록 관리
+ * - 탭 0: 학습 진도 현황 (전체 보기 모드 연동, 카드 길게 눌러 빠른 상세 옵션, +1 체크, 학습 기록)
+ * - 탭 1: 강의 추가
  */
 @Composable
 internal fun ProgressManagementPane(
     cardShape: Shape,
+    progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.COMBINED,
+    progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val repository = remember { ProgressManagementRepository.getInstance(context) }
-
-    val categories by repository.categories.collectAsState()
-    val learningItems by repository.learningItems.collectAsState()
-
-    var activeTabMode by remember { mutableIntStateOf(0) } // 0: 학습 진도 현황, 1: 5대 범주 관리
-    var selectedTypeFilter by remember { mutableStateOf<ProgressItemType?>(null) }
-    var selectedStatusFilter by remember { mutableStateOf<LearningItemStatus?>(null) }
-
-    // 다이얼로그 상태
-    var showEditItemDialog by remember { mutableStateOf(false) }
-    var editingItem by remember { mutableStateOf<LearningProgressItem?>(null) }
-
-    var showQuickLogDialog by remember { mutableStateOf(false) }
-    var quickLogTargetItem by remember { mutableStateOf<LearningProgressItem?>(null) }
-
-    var showCategoryEditDialog by remember { mutableStateOf(false) }
-    var categoryDialogRoot by remember { mutableStateOf(RootProgressCategory.EDUCATION_INFO) }
-    var categoryDialogParentId by remember { mutableStateOf<String?>(null) }
-    var editingCategoryNode by remember { mutableStateOf<ProgressCategoryNode?>(null) }
-
     val isKo = isKoreanLocale()
+    val repository = remember { ProgressManagementRepository.getInstance(context) }
+    val materials by repository.materials.collectAsState()
+
+    var activeTabMode by remember { mutableIntStateOf(0) }
+    var typeFilter by remember { mutableStateOf<MaterialType?>(null) }
+    var linkedDraft by remember { mutableStateOf<LinkedMaterialDraft?>(null) }
+
+    var detailMaterialId by remember { mutableStateOf<String?>(null) }
+    var detailStartInEditMode by remember { mutableStateOf(false) }
+    var longPressActionTargetId by remember { mutableStateOf<String?>(null) }
+    var linkPickerSourceId by remember { mutableStateOf<String?>(null) }
+    var deleteConfirmTarget by remember { mutableStateOf<LearningMaterialItem?>(null) }
+    var postSaveLinkedPromptSource by remember { mutableStateOf<LearningMaterialItem?>(null) }
+    var logTargetMaterial by remember { mutableStateOf<LearningMaterialItem?>(null) }
+
+    val detailMaterial = remember(materials, detailMaterialId) {
+        detailMaterialId?.let { id -> materials.firstOrNull { it.id == id } }
+    }
+    val longPressTarget = remember(materials, longPressActionTargetId) {
+        longPressActionTargetId?.let { id -> materials.firstOrNull { it.id == id } }
+    }
+    val linkPickerSource = remember(materials, linkPickerSourceId) {
+        linkPickerSourceId?.let { id -> materials.firstOrNull { it.id == id } }
+    }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
-        // 1. 상단 2계층 뷰 전환 세그먼트 (진도 현황 ↔ 5대 범주 관리)
         SettingsClothCard(
             id = "progress_mgmt_tab_switcher_card",
             modifier = Modifier.fillMaxWidth(),
@@ -100,9 +129,6 @@ internal fun ProgressManagementPane(
                     .padding(6.dp),
                 horizontalArrangement = Arrangement.spacedBy(8.dp)
             ) {
-                val tab1Title = tr("학습 진도 현황", "Progress Status")
-                val tab2Title = tr("5대 범주 관리 (분류 체계)", "Category System")
-
                 SettingsClothSubTile(
                     id = "progress_tab_btn_0",
                     onClick = { activeTabMode = 0 },
@@ -121,19 +147,28 @@ internal fun ProgressManagementPane(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.CheckCircle,
+                            imageVector = Icons.Filled.School,
                             contentDescription = null,
-                            tint = if (activeTabMode == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (activeTabMode == 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = tab1Title,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = if (activeTabMode == 0) FontWeight.ExtraBold else FontWeight.Medium
+                            text = tr("학습 진도 현황", "Progress Status"),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (activeTabMode == 0) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
+                            color = if (activeTabMode == 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
@@ -148,7 +183,7 @@ internal fun ProgressManagementPane(
                     modifier = Modifier
                         .weight(1f)
                         .height(48.dp)
-                        .testTag("progress_tab_categories_btn")
+                        .testTag("progress_tab_add_btn")
                 ) {
                     Row(
                         modifier = Modifier.fillMaxSize(),
@@ -156,1034 +191,1091 @@ internal fun ProgressManagementPane(
                         horizontalArrangement = Arrangement.Center
                     ) {
                         Icon(
-                            imageVector = Icons.Default.AccountTree,
+                            imageVector = Icons.Filled.AddCircleOutline,
                             contentDescription = null,
-                            tint = if (activeTabMode == 1) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            tint = if (activeTabMode == 1) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
                             modifier = Modifier.size(18.dp)
                         )
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(
-                            text = tab2Title,
-                            style = MaterialTheme.typography.titleSmall.copy(
-                                fontWeight = if (activeTabMode == 1) FontWeight.ExtraBold else FontWeight.Medium
+                            text = tr("강의 추가", "Add Course"),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (activeTabMode == 1) FontWeight.Bold else FontWeight.Medium
                             ),
-                            color = MaterialTheme.colorScheme.onSurface,
-                            maxLines = 1
+                            color = if (activeTabMode == 1) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                     }
                 }
             }
         }
 
-        // 2. 탭별 메인 뷰 렌더링
         if (activeTabMode == 0) {
-            // [학습 진도 현황]
-            ProgressItemsSection(
-                items = learningItems,
-                categories = categories,
-                cardShape = cardShape,
-                selectedTypeFilter = selectedTypeFilter,
-                onSelectTypeFilter = { selectedTypeFilter = it },
-                selectedStatusFilter = selectedStatusFilter,
-                onSelectStatusFilter = { selectedStatusFilter = it },
-                onAddNewItem = {
-                    editingItem = null
-                    showEditItemDialog = true
+            ProgressStatusOverviewSection(
+                materials = materials,
+                typeFilter = typeFilter,
+                allDisplayMode = progressAllDisplayMode,
+                primaryFirstType = progressPrimaryFirstType,
+                onSelectTypeFilter = { typeFilter = it },
+                onGoToAddCourse = {
+                    linkedDraft = null
+                    activeTabMode = 1
                 },
-                onClickItem = { item ->
-                    editingItem = item
-                    showEditItemDialog = true
+                onOpenDetail = { item ->
+                    detailStartInEditMode = false
+                    detailMaterialId = item.id
                 },
-                onQuickIncrement = { itemId ->
-                    repository.quickIncrementProgress(itemId, 1.0)
-                    Toast.makeText(context, context.tr("진도가 1단위 증가했습니다.", "Progress incremented by 1 unit."), Toast.LENGTH_SHORT).show()
+                onLongPressItem = { item ->
+                    longPressActionTargetId = item.id
                 },
-                onOpenQuickLog = { item ->
-                    quickLogTargetItem = item
-                    showQuickLogDialog = true
-                }
+                onQuickIncrement = { item ->
+                    repository.incrementProgress(item.id, 1)
+                },
+                onOpenAddLog = { item -> logTargetMaterial = item },
+                isKo = isKo,
+                cardShape = cardShape
             )
         } else {
-            // [5대 범주 관리 (분류 체계)]
-            ProgressCategoriesSection(
-                categories = categories,
-                learningItems = learningItems,
-                cardShape = cardShape,
-                onAddSubCategory = { root, parentId ->
-                    categoryDialogRoot = root
-                    categoryDialogParentId = parentId
-                    editingCategoryNode = null
-                    showCategoryEditDialog = true
+            ProgressMaterialFormSection(
+                linkedDraft = linkedDraft,
+                allMaterials = materials,
+                onSelectExistingSource = { selectedSource ->
+                    linkedDraft = LinkedMaterialDraft(sourceItem = selectedSource)
                 },
-                onEditCategory = { node ->
-                    categoryDialogRoot = node.rootCategory
-                    categoryDialogParentId = node.parentId
-                    editingCategoryNode = node
-                    showCategoryEditDialog = true
+                onCancelLinkedDraft = { linkedDraft = null },
+                onSubmit = { draftItem, sourceId ->
+                    val saved = repository.registerMaterial(draftItem, linkToSourceId = sourceId)
+                    if (sourceId == null) {
+                        Toast.makeText(
+                            context,
+                            context.tr(
+                                "'${saved.title}'이 등록되었습니다.",
+                                "Registered '${saved.title}'."
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        postSaveLinkedPromptSource = saved
+                    } else {
+                        Toast.makeText(
+                            context,
+                            context.tr(
+                                "연계 ${saved.materialType.titleKo}가 연결되어 등록되었습니다.",
+                                "Linked ${saved.materialType.titleEn} registered."
+                            ),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                        linkedDraft = null
+                        activeTabMode = 0
+                    }
                 },
-                onDeleteCategory = { node ->
-                    repository.deleteCategory(node.id)
-                    Toast.makeText(context, context.tr("${node.name} 범주가 삭제되었습니다.", "Deleted category ${node.name}."), Toast.LENGTH_SHORT).show()
-                }
+                cardShape = cardShape
             )
         }
     }
 
-    // 학습 항목 생성 / 수정 다이얼로그 (9개 데이터 그룹)
-    if (showEditItemDialog) {
-        LearningItemEditDialog(
-            item = editingItem,
-            categories = categories,
-            onDismiss = { showEditItemDialog = false },
-            onSave = { savedItem ->
-                repository.saveLearningItem(savedItem)
-                showEditItemDialog = false
-                Toast.makeText(context, context.tr("학습 항목이 저장되었습니다.", "Learning item saved."), Toast.LENGTH_SHORT).show()
+    // 꾹 누르기(Long Press) 상세 옵션 다이얼로그
+    longPressTarget?.let { target ->
+        val oppositeLabel = if (isKo) target.materialType.opposite.titleKo else target.materialType.opposite.titleEn
+        val hasExistingUnlinked = materials.any {
+            it.id != target.id &&
+                it.materialType == target.materialType.opposite &&
+                it.id !in target.linkedMaterialIds
+        }
+        MaterialLongPressOptionsDialog(
+            material = target,
+            oppositeLabel = oppositeLabel,
+            hasExistingUnlinked = hasExistingUnlinked,
+            onDismiss = { longPressActionTargetId = null },
+            onEdit = {
+                longPressActionTargetId = null
+                detailStartInEditMode = true
+                detailMaterialId = target.id
             },
-            onDelete = { itemId ->
-                repository.deleteLearningItem(itemId)
-                showEditItemDialog = false
-                Toast.makeText(context, context.tr("학습 항목이 삭제되었습니다.", "Learning item deleted."), Toast.LENGTH_SHORT).show()
+            onOpenDetail = {
+                longPressActionTargetId = null
+                detailStartInEditMode = false
+                detailMaterialId = target.id
+            },
+            onAddLinkedNew = {
+                longPressActionTargetId = null
+                linkedDraft = LinkedMaterialDraft(sourceItem = target)
+                activeTabMode = 1
+            },
+            onLinkExisting = {
+                longPressActionTargetId = null
+                linkPickerSourceId = target.id
+            },
+            onAddLog = {
+                longPressActionTargetId = null
+                logTargetMaterial = target
+            },
+            onDelete = {
+                longPressActionTargetId = null
+                deleteConfirmTarget = target
             }
         )
     }
 
-    // 학습 기록 추가 다이얼로그
-    if (showQuickLogDialog && quickLogTargetItem != null) {
-        AddStudyLogDialog(
-            item = quickLogTargetItem!!,
-            onDismiss = { showQuickLogDialog = false },
-            onSaveLog = { amount, duration, content, memo, autoApply ->
-                repository.addStudyLog(quickLogTargetItem!!.id, amount, duration, content, memo, autoApply)
-                showQuickLogDialog = false
-                Toast.makeText(context, context.tr("학습 기록이 저장되었습니다.", "Study log added."), Toast.LENGTH_SHORT).show()
-            }
-        )
-    }
-
-    // 범주 노드 추가 / 수정 다이얼로그
-    if (showCategoryEditDialog) {
-        CategoryNodeEditDialog(
-            node = editingCategoryNode,
-            defaultRoot = categoryDialogRoot,
-            defaultParentId = categoryDialogParentId,
-            allCategories = categories,
-            onDismiss = { showCategoryEditDialog = false },
-            onSave = { name, parentId, root, group, desc ->
-                if (editingCategoryNode == null) {
-                    repository.addCategory(name, parentId, root, group, desc)
-                    Toast.makeText(context, context.tr("새 범주가 추가되었습니다.", "New category added."), Toast.LENGTH_SHORT).show()
-                } else {
-                    repository.updateCategory(
-                        editingCategoryNode!!.copy(
-                            name = name,
-                            parentId = parentId,
-                            rootCategory = root,
-                            group = group,
-                            description = desc
-                        )
-                    )
-                    Toast.makeText(context, context.tr("범주가 수정되었습니다.", "Category updated."), Toast.LENGTH_SHORT).show()
+    // 길게 누르기 -> 기존 자료 연결 선택창
+    linkPickerSource?.let { source ->
+        val oppositeLabel = if (isKo) source.materialType.opposite.titleKo else source.materialType.opposite.titleEn
+        val candidates = materials.filter {
+            it.id != source.id &&
+                it.materialType == source.materialType.opposite &&
+                it.id !in source.linkedMaterialIds
+        }
+        AlertDialog(
+            onDismissRequest = { linkPickerSourceId = null },
+            title = { Text(tr("기존 $oppositeLabel 연결", "Link Existing $oppositeLabel")) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    candidates.forEach { candidate ->
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(CircleShape)
+                                .clickable {
+                                    repository.linkMaterials(source.id, candidate.id)
+                                    linkPickerSourceId = null
+                                    Toast.makeText(
+                                        context,
+                                        context.tr("연계가 연결되었습니다.", "Materials linked."),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                        ) {
+                            Column(modifier = Modifier.padding(horizontal = 18.dp, vertical = 12.dp)) {
+                                Text(
+                                    text = candidate.title,
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold)
+                                )
+                            }
+                        }
+                    }
                 }
-                showCategoryEditDialog = false
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { linkPickerSourceId = null },
+                    shape = CircleShape
+                ) {
+                    Text(tr("닫기", "Close"))
+                }
+            }
+        )
+    }
+
+    // 길게 누르기 -> 삭제 확인 다이얼로그
+    deleteConfirmTarget?.let { target ->
+        AlertDialog(
+            onDismissRequest = { deleteConfirmTarget = null },
+            title = { Text(tr("자료 삭제", "Delete Material")) },
+            text = { Text(tr("'${target.title}' 항목을 삭제할까요?", "Delete '${target.title}'?")) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        repository.deleteMaterial(target.id)
+                        deleteConfirmTarget = null
+                        Toast.makeText(
+                            context,
+                            context.tr("자료가 삭제되었습니다.", "Deleted."),
+                            Toast.LENGTH_SHORT
+                        ).show()
+                    },
+                    shape = CircleShape
+                ) {
+                    Text(tr("삭제", "Delete"), color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { deleteConfirmTarget = null },
+                    shape = CircleShape
+                ) {
+                    Text(tr("취소", "Cancel"))
+                }
+            }
+        )
+    }
+
+    detailMaterial?.let { currentMaterial ->
+        ProgressMaterialDetailDialog(
+            material = currentMaterial,
+            allMaterials = materials,
+            initialEditMode = detailStartInEditMode,
+            onDismiss = {
+                detailMaterialId = null
+                detailStartInEditMode = false
+            },
+            onSelectMaterial = { nextItem ->
+                detailStartInEditMode = false
+                detailMaterialId = nextItem.id
+            },
+            onUpdateMaterial = { updated ->
+                repository.updateMaterial(updated)
+                Toast.makeText(
+                    context,
+                    context.tr("변경 사항이 저장되었습니다.", "Saved changes."),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onDeleteMaterial = { idToDelete ->
+                repository.deleteMaterial(idToDelete)
+                detailMaterialId = null
+                detailStartInEditMode = false
+                Toast.makeText(
+                    context,
+                    context.tr("자료가 삭제되었습니다.", "Deleted material."),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onIncrementProgress = { id, delta -> repository.incrementProgress(id, delta) },
+            onIncrementProblemProgress = { id, delta -> repository.incrementProblemProgress(id, delta) },
+            onStartLinkedAddition = { source ->
+                detailMaterialId = null
+                detailStartInEditMode = false
+                linkedDraft = LinkedMaterialDraft(sourceItem = source)
+                activeTabMode = 1
+            },
+            onLinkExisting = { firstId, secondId ->
+                repository.linkMaterials(firstId, secondId)
+                Toast.makeText(
+                    context,
+                    context.tr("두 자료가 연결되었습니다.", "Materials linked."),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onUnlink = { firstId, secondId ->
+                repository.unlinkMaterials(firstId, secondId)
+                Toast.makeText(
+                    context,
+                    context.tr("연계가 해제되었습니다.", "Unlinked material."),
+                    Toast.LENGTH_SHORT
+                ).show()
+            },
+            onOpenAddLog = { target -> logTargetMaterial = target }
+        )
+    }
+
+    postSaveLinkedPromptSource?.let { source ->
+        val oppositeLabel = if (isKo) source.materialType.opposite.titleKo else source.materialType.opposite.titleEn
+        AlertDialog(
+            onDismissRequest = { postSaveLinkedPromptSource = null },
+            title = { Text(tr("자료 등록 완료", "Registration Complete")) },
+            text = {
+                Text(
+                    tr(
+                        "'${source.title}' 등록을 완료했습니다.\n연계 ${oppositeLabel}도 바로 추가하시겠습니까?",
+                        "Registered '${source.title}'.\nAdd a linked $oppositeLabel right away?"
+                    )
+                )
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        linkedDraft = LinkedMaterialDraft(sourceItem = source)
+                        postSaveLinkedPromptSource = null
+                        activeTabMode = 1
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("progress_post_save_link_btn")
+                ) {
+                    Icon(Icons.Filled.AddLink, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Text(tr("연계 $oppositeLabel 추가", "Add Linked $oppositeLabel"))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        postSaveLinkedPromptSource = null
+                        activeTabMode = 0
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("progress_post_save_view_status_btn")
+                ) {
+                    Text(tr("진도 현황 보기", "View Progress"))
+                }
+            }
+        )
+    }
+
+    logTargetMaterial?.let { target ->
+        AddMaterialStudyLogDialog(
+            material = target,
+            isKo = isKo,
+            onDismiss = { logTargetMaterial = null },
+            onConfirm = { amount, minutes, content, memo, applyToProgress ->
+                repository.addStudyLog(
+                    materialId = target.id,
+                    amountStudied = amount,
+                    durationMinutes = minutes,
+                    content = content,
+                    memo = memo,
+                    applyToProgress = applyToProgress
+                )
+                logTargetMaterial = null
+                Toast.makeText(
+                    context,
+                    context.tr("학습 기록이 추가되었습니다.", "Study log added."),
+                    Toast.LENGTH_SHORT
+                ).show()
             }
         )
     }
 }
 
-/**
- * [학습 진도 현황] 메인 섹션
- */
 @Composable
-private fun ProgressItemsSection(
-    items: List<LearningProgressItem>,
-    categories: List<ProgressCategoryNode>,
-    cardShape: Shape,
-    selectedTypeFilter: ProgressItemType?,
-    onSelectTypeFilter: (ProgressItemType?) -> Unit,
-    selectedStatusFilter: LearningItemStatus?,
-    onSelectStatusFilter: (LearningItemStatus?) -> Unit,
-    onAddNewItem: () -> Unit,
-    onClickItem: (LearningProgressItem) -> Unit,
-    onQuickIncrement: (String) -> Unit,
-    onOpenQuickLog: (LearningProgressItem) -> Unit
+private fun MaterialLongPressOptionsDialog(
+    material: LearningMaterialItem,
+    oppositeLabel: String,
+    hasExistingUnlinked: Boolean,
+    onDismiss: () -> Unit,
+    onEdit: () -> Unit,
+    onOpenDetail: () -> Unit,
+    onAddLinkedNew: () -> Unit,
+    onLinkExisting: () -> Unit,
+    onAddLog: () -> Unit,
+    onDelete: () -> Unit
 ) {
-    val totalCount = items.size
-    val inProgressCount = items.count { it.status == LearningItemStatus.IN_PROGRESS }
-    val completedCount = items.count { it.isEffectivelyCompleted }
-    val avgProgress = if (items.isNotEmpty()) {
-        (items.sumOf { it.progressRatePercent }.toDouble() / items.size.toDouble()).roundToInt()
-    } else 0
-
-    // 통계 카드
-    SettingsClothCard(
-        id = "progress_overview_stats_card",
-        modifier = Modifier.fillMaxWidth(),
-        shape = cardShape,
-        clothShape = ClothLiftShape.RoundedRect(40.dp),
-        lift = 0.98f
-    ) {
-        Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(14.dp)
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceBetween,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        imageVector = Icons.Default.TrendingUp,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.primary
-                    )
-                    Spacer(modifier = Modifier.width(8.dp))
+    val colorScheme = MaterialTheme.colorScheme
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                Text(
+                    text = material.title,
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+                val meta = listOf(material.institution, material.instructor)
+                    .filter { it.isNotBlank() }
+                    .joinToString(" · ")
+                if (meta.isNotBlank()) {
                     Text(
-                        text = tr("학습 진도 요약", "Progress Overview"),
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
+                        text = meta,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
+            }
+        },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                LongPressActionPill(
+                    icon = Icons.Filled.Edit,
+                    label = tr("편집", "Edit"),
+                    onClick = onEdit,
+                    modifier = Modifier.testTag("progress_long_press_edit_btn")
+                )
+                LongPressActionPill(
+                    icon = Icons.Filled.AddLink,
+                    label = tr("연계 $oppositeLabel 추가", "Add Linked $oppositeLabel"),
+                    onClick = onAddLinkedNew,
+                    modifier = Modifier.testTag("progress_long_press_add_linked_btn")
+                )
+                if (hasExistingUnlinked) {
+                    LongPressActionPill(
+                        icon = Icons.Filled.Link,
+                        label = tr("기존 $oppositeLabel 연결", "Link Existing $oppositeLabel"),
+                        onClick = onLinkExisting
+                    )
+                }
+                LongPressActionPill(
+                    icon = Icons.Filled.History,
+                    label = tr("학습 기록 추가", "Add Study Log"),
+                    onClick = onAddLog
+                )
+                LongPressActionPill(
+                    icon = Icons.AutoMirrored.Filled.OpenInNew,
+                    label = tr("상세 보기", "View Details"),
+                    onClick = onOpenDetail
+                )
+                LongPressActionPill(
+                    icon = Icons.Filled.Delete,
+                    label = tr("삭제", "Delete"),
+                    isDestructive = true,
+                    onClick = onDelete,
+                    modifier = Modifier.testTag("progress_long_press_delete_btn")
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
+                Text(tr("닫기", "Close"))
+            }
+        }
+    )
+}
 
-                Surface(
-                    onClick = onAddNewItem,
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.primaryContainer,
-                    contentColor = MaterialTheme.colorScheme.onPrimaryContainer,
-                    modifier = Modifier.testTag("progress_add_new_item_btn")
+@Composable
+private fun LongPressActionPill(
+    icon: ImageVector,
+    label: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    isDestructive: Boolean = false
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val tint = if (isDestructive) colorScheme.error else colorScheme.onSurface
+    val containerColor = if (isDestructive) {
+        colorScheme.errorContainer.copy(alpha = 0.4f)
+    } else {
+        colorScheme.surfaceVariant.copy(alpha = 0.5f)
+    }
+    Surface(
+        shape = CircleShape,
+        color = containerColor,
+        modifier = modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onClick)
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                imageVector = icon,
+                contentDescription = null,
+                tint = tint,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(12.dp))
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                color = tint
+            )
+        }
+    }
+}
+
+@Composable
+private fun ProgressStatusOverviewSection(
+    materials: List<LearningMaterialItem>,
+    typeFilter: MaterialType?,
+    allDisplayMode: ProgressAllDisplayMode,
+    primaryFirstType: MaterialType,
+    onSelectTypeFilter: (MaterialType?) -> Unit,
+    onGoToAddCourse: () -> Unit,
+    onOpenDetail: (LearningMaterialItem) -> Unit,
+    onLongPressItem: (LearningMaterialItem) -> Unit,
+    onQuickIncrement: (LearningMaterialItem) -> Unit,
+    onOpenAddLog: (LearningMaterialItem) -> Unit,
+    isKo: Boolean,
+    cardShape: Shape
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val filtered = remember(materials, typeFilter) {
+        if (typeFilter == null) materials else materials.filter { it.materialType == typeFilter }
+    }
+
+    val totalCount = materials.size
+    val avgPercent = if (materials.isEmpty()) 0 else materials.map { it.progressPercent }.average().toInt()
+    val completedCount = materials.count { it.isCompleted }
+
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        SettingsClothCard(
+            id = "progress_summary_stats_card",
+            modifier = Modifier.fillMaxWidth(),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(32.dp),
+            lift = 0.96f,
+            verticalArrangement = Arrangement.Top
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceEvenly,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                SummaryMetricItem(label = tr("전체 자료", "Total"), value = "$totalCount")
+                SummaryMetricItem(label = tr("평균 진도율", "Average"), value = "$avgPercent%")
+                SummaryMetricItem(label = tr("완강·완독", "Completed"), value = "$completedCount")
+            }
+        }
+
+        if (materials.isEmpty()) {
+            SettingsClothCard(
+                id = "progress_empty_state_card",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .testTag("progress_empty_state_card"),
+                shape = cardShape,
+                clothShape = ClothLiftShape.RoundedRect(32.dp),
+                lift = 0.94f,
+                verticalArrangement = Arrangement.Top
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 24.dp, vertical = 32.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically
+                    Icon(
+                        imageVector = Icons.Filled.School,
+                        contentDescription = null,
+                        tint = colorScheme.primary.copy(alpha = 0.72f),
+                        modifier = Modifier.size(44.dp)
+                    )
+                    Text(
+                        text = tr("등록된 강좌나 교재가 없습니다.", "No courses or textbooks registered yet."),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = colorScheme.onSurface,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Button(
+                        onClick = onGoToAddCourse,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("progress_empty_add_cta_btn")
                     ) {
-                        Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(4.dp))
-                        Text(
-                            text = tr("새 항목 추가", "Add Item"),
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
-                        )
+                        Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("강의 추가하기", "Add Course"))
                     }
                 }
             }
+            return
+        }
 
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                StatMetricBox(
-                    modifier = Modifier.weight(1f),
-                    label = tr("전체 항목", "Total Items"),
-                    value = "$totalCount",
-                    sub = tr("등록된 학습", "Enrolled")
-                )
-                StatMetricBox(
-                    modifier = Modifier.weight(1f),
-                    label = tr("진행 중", "In Progress"),
-                    value = "$inProgressCount",
-                    sub = tr("학습 수행 중", "Active")
-                )
-                StatMetricBox(
-                    modifier = Modifier.weight(1f),
-                    label = tr("평균 진도율", "Avg Rate"),
-                    value = "$avgProgress%",
-                    sub = tr("완료 ${completedCount}개", "$completedCount Done"),
-                    isAccent = true
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            ClothPillChip(
+                id = "progress_filter_all",
+                text = tr("전체 · ${materials.size}", "All · ${materials.size}"),
+                selected = typeFilter == null,
+                onClick = { onSelectTypeFilter(null) },
+                showCheckIcon = false,
+                modifier = Modifier.testTag("progress_filter_all")
+            )
+            MaterialType.entries.forEach { type ->
+                val count = materials.count { it.materialType == type }
+                ClothPillChip(
+                    id = "progress_filter_${type.name}",
+                    text = "${if (isKo) type.titleKo else type.titleEn} · $count",
+                    selected = typeFilter == type,
+                    onClick = { onSelectTypeFilter(if (typeFilter == type) null else type) },
+                    showCheckIcon = false,
+                    modifier = Modifier.testTag("progress_filter_${type.name.lowercase()}")
                 )
             }
         }
-    }
 
-    // 유형 필터 칩 바
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        item {
-            FilterChip(
-                selected = selectedTypeFilter == null,
-                onClick = { onSelectTypeFilter(null) },
-                label = { Text(tr("전체 유형", "All Types")) }
-            )
-        }
-        items(ProgressItemType.entries.toTypedArray()) { type ->
-            FilterChip(
-                selected = selectedTypeFilter == type,
-                onClick = { onSelectTypeFilter(if (selectedTypeFilter == type) null else type) },
-                label = { Text(type.titleKo) }
-            )
-        }
-    }
+        if (typeFilter == null && allDisplayMode != ProgressAllDisplayMode.COMBINED) {
+            val firstType = primaryFirstType
+            val secondType = firstType.opposite
+            val firstItems = remember(materials, firstType) { materials.filter { it.materialType == firstType } }
+            val secondItems = remember(materials, secondType) { materials.filter { it.materialType == secondType } }
 
-    val filteredItems = items.filter { item ->
-        val typeMatch = selectedTypeFilter == null || item.itemType == selectedTypeFilter
-        val statusMatch = selectedStatusFilter == null || item.status == selectedStatusFilter
-        typeMatch && statusMatch
-    }
-
-    if (filteredItems.isEmpty()) {
-        SettingsClothCard(
-            id = "progress_empty_card",
-            modifier = Modifier.fillMaxWidth(),
-            shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(40.dp),
-            lift = 0.58f
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(32.dp),
-                horizontalAlignment = Alignment.CenterHorizontally,
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
-                Icon(
-                    imageVector = Icons.Default.PlaylistAddCheck,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
-                    modifier = Modifier.size(44.dp)
+            if (allDisplayMode == ProgressAllDisplayMode.VERTICAL_SPLIT) {
+                SplitGroupSection(
+                    type = firstType,
+                    items = firstItems,
+                    isKo = isKo,
+                    cardShape = cardShape,
+                    onOpenDetail = onOpenDetail,
+                    onLongPressItem = onLongPressItem,
+                    onQuickIncrement = onQuickIncrement,
+                    onOpenAddLog = onOpenAddLog
                 )
-                Text(
-                    text = tr("해당 조건의 학습 항목이 없습니다.", "No learning items found for this filter."),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                SplitGroupSection(
+                    type = secondType,
+                    items = secondItems,
+                    isKo = isKo,
+                    cardShape = cardShape,
+                    onOpenDetail = onOpenDetail,
+                    onLongPressItem = onLongPressItem,
+                    onQuickIncrement = onQuickIncrement,
+                    onOpenAddLog = onOpenAddLog
                 )
-                Button(
-                    onClick = onAddNewItem,
-                    shape = CircleShape
+            } else {
+                // SIDE_BY_SIDE: 좌우 병렬 배치
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("progress_side_by_side_row"),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp),
+                    verticalAlignment = Alignment.Top
                 ) {
-                    Text(tr("첫 학습 항목 등록하기", "Register First Learning Item"))
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SectionTitlePill(
+                            type = firstType,
+                            count = firstItems.size,
+                            isKo = isKo
+                        )
+                        if (firstItems.isEmpty()) {
+                            EmptyColumnPlaceholder(type = firstType, isKo = isKo)
+                        } else {
+                            firstItems.forEach { item ->
+                                LearningMaterialCard(
+                                    item = item,
+                                    isKo = isKo,
+                                    cardShape = cardShape,
+                                    isCompact = true,
+                                    onClick = { onOpenDetail(item) },
+                                    onLongClick = { onLongPressItem(item) },
+                                    onQuickIncrement = { onQuickIncrement(item) },
+                                    onOpenAddLog = { onOpenAddLog(item) }
+                                )
+                            }
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        SectionTitlePill(
+                            type = secondType,
+                            count = secondItems.size,
+                            isKo = isKo
+                        )
+                        if (secondItems.isEmpty()) {
+                            EmptyColumnPlaceholder(type = secondType, isKo = isKo)
+                        } else {
+                            secondItems.forEach { item ->
+                                LearningMaterialCard(
+                                    item = item,
+                                    isKo = isKo,
+                                    cardShape = cardShape,
+                                    isCompact = true,
+                                    onClick = { onOpenDetail(item) },
+                                    onLongClick = { onLongPressItem(item) },
+                                    onQuickIncrement = { onQuickIncrement(item) },
+                                    onOpenAddLog = { onOpenAddLog(item) }
+                                )
+                            }
+                        }
+                    }
                 }
             }
-        }
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            filteredItems.forEach { item ->
-                LearningItemProgressCard(
+        } else if (filtered.isEmpty()) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(24.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        text = tr("해당 유형의 자료가 없습니다.", "No items match this filter."),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        } else {
+            filtered.forEach { item ->
+                LearningMaterialCard(
                     item = item,
-                    categories = categories,
-                    shape = cardShape,
-                    onClick = { onClickItem(item) },
-                    onQuickIncrement = { onQuickIncrement(item.id) },
-                    onOpenQuickLog = { onOpenQuickLog(item) }
+                    isKo = isKo,
+                    cardShape = cardShape,
+                    isCompact = false,
+                    onClick = { onOpenDetail(item) },
+                    onLongClick = { onLongPressItem(item) },
+                    onQuickIncrement = { onQuickIncrement(item) },
+                    onOpenAddLog = { onOpenAddLog(item) }
                 )
             }
         }
     }
 }
 
-/**
- * 개별 학습 항목 카드 (9개 데이터 그룹 요약 및 진도 조작)
- */
 @Composable
-private fun LearningItemProgressCard(
-    item: LearningProgressItem,
-    categories: List<ProgressCategoryNode>,
-    shape: Shape,
-    onClick: () -> Unit,
-    onQuickIncrement: () -> Unit,
-    onOpenQuickLog: () -> Unit
+private fun SplitGroupSection(
+    type: MaterialType,
+    items: List<LearningMaterialItem>,
+    isKo: Boolean,
+    cardShape: Shape,
+    onOpenDetail: (LearningMaterialItem) -> Unit,
+    onLongPressItem: (LearningMaterialItem) -> Unit,
+    onQuickIncrement: (LearningMaterialItem) -> Unit,
+    onOpenAddLog: (LearningMaterialItem) -> Unit
 ) {
-    val rate = item.progressRatePercent
-    val isDone = item.isEffectivelyCompleted
-
-    val sourceNames = remember(item.educationSourceIds, categories) {
-        categories.filter { item.educationSourceIds.contains(it.id) }.map { it.name }
-    }
-    val personNames = remember(item.educationPersonIds, categories) {
-        categories.filter { item.educationPersonIds.contains(it.id) }.map { it.name }
-    }
-    val subjectNode = remember(item.subjectId, categories) {
-        categories.firstOrNull { it.id == item.subjectId }
-    }
-    val domainNode = remember(item.domainId, categories) {
-        categories.firstOrNull { it.id == item.domainId }
-    }
-
-    val eduInfoText = buildString {
-        if (sourceNames.isNotEmpty()) append(sourceNames.joinToString(", "))
-        if (personNames.isNotEmpty()) {
-            if (isNotEmpty()) append(" · ")
-            append(personNames.joinToString(", "))
+    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        SectionTitlePill(type = type, count = items.size, isKo = isKo)
+        if (items.isEmpty()) {
+            EmptyColumnPlaceholder(type = type, isKo = isKo)
+        } else {
+            items.forEach { item ->
+                LearningMaterialCard(
+                    item = item,
+                    isKo = isKo,
+                    cardShape = cardShape,
+                    isCompact = false,
+                    onClick = { onOpenDetail(item) },
+                    onLongClick = { onLongPressItem(item) },
+                    onQuickIncrement = { onQuickIncrement(item) },
+                    onOpenAddLog = { onOpenAddLog(item) }
+                )
+            }
         }
     }
+}
 
-    val taxonomyText = buildString {
-        if (subjectNode != null) append(subjectNode.name)
-        if (domainNode != null) {
-            if (isNotEmpty()) append(" > ")
-            append(domainNode.name)
+@Composable
+private fun SectionTitlePill(
+    type: MaterialType,
+    count: Int,
+    isKo: Boolean
+) {
+    val label = if (isKo) type.titleKo else type.titleEn
+    Surface(
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            Icon(
+                imageVector = if (type == MaterialType.COURSE) {
+                    Icons.Filled.PlayCircleOutline
+                } else {
+                    Icons.AutoMirrored.Filled.MenuBook
+                },
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.size(16.dp)
+            )
+            Text(
+                text = "$label · $count",
+                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
         }
+    }
+}
+
+@Composable
+private fun EmptyColumnPlaceholder(
+    type: MaterialType,
+    isKo: Boolean
+) {
+    val label = if (isKo) type.titleKo else type.titleEn
+    Surface(
+        shape = RoundedCornerShape(24.dp),
+        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 14.dp, vertical = 22.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = tr("등록된 ${label}가 없습니다.", "No $label yet."),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+@Composable
+private fun SummaryMetricItem(label: String, value: String) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+            color = MaterialTheme.colorScheme.primary
+        )
+        Text(
+            text = label,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun LearningMaterialCard(
+    item: LearningMaterialItem,
+    isKo: Boolean,
+    cardShape: Shape,
+    isCompact: Boolean,
+    onClick: () -> Unit,
+    onLongClick: () -> Unit,
+    onQuickIncrement: () -> Unit,
+    onOpenAddLog: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val typeLabel = if (isKo) item.materialType.titleKo else item.materialType.titleEn
+    val unitLabel = if (isKo) item.materialType.unitKo else item.materialType.unitEn
+    val metaText = listOf(item.institution, item.instructor).filter { it.isNotBlank() }.joinToString(" · ")
+    val subjectSummary = remember(item, isKo) {
+        item.selectedSubjectIds.mapNotNull { subjId ->
+            val subj = CurriculumCatalog.findSubject(subjId) ?: return@mapNotNull null
+            val chCount = item.selectedChapterIdsBySubject[subjId]?.size ?: subj.chapters.size
+            val subjName = if (isKo) subj.titleKo else subj.titleEn
+            if (isKo) "$subjName ${chCount}단원" else "$subjName $chCount"
+        }.joinToString(", ")
     }
 
     SettingsClothCard(
-        id = "learning_item_card_${item.id}",
+        id = "progress_material_card_${item.id}",
         onClick = onClick,
+        onLongClick = onLongClick,
         modifier = Modifier
             .fillMaxWidth()
-            .testTag("learning_item_${item.id}"),
-        shape = shape,
-        clothShape = ClothLiftShape.RoundedRect(36.dp),
-        lift = if (isDone) 0.60f else 0.94f
+            .testTag("progress_item_card_${item.id}"),
+        shape = if (isCompact) RoundedCornerShape(26.dp) else cardShape,
+        clothShape = ClothLiftShape.RoundedRect(if (isCompact) 26.dp else 32.dp),
+        lift = 0.96f,
+        verticalArrangement = Arrangement.Top
     ) {
         Column(
-            modifier = Modifier.padding(20.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(if (isCompact) 14.dp else 20.dp),
+            verticalArrangement = Arrangement.spacedBy(if (isCompact) 8.dp else 10.dp)
         ) {
-            // 상단: 유형 배지, 상태 배지, 숙련도
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    ItemBadge(
-                        text = item.itemType.titleKo,
-                        containerColor = MaterialTheme.colorScheme.primaryContainer,
-                        contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-                    )
-                    ItemBadge(
-                        text = item.status.titleKo,
-                        containerColor = if (isDone) MaterialTheme.colorScheme.tertiaryContainer else MaterialTheme.colorScheme.surfaceVariant,
-                        contentColor = if (isDone) MaterialTheme.colorScheme.onTertiaryContainer else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    if (item.priority == LearningPriority.HIGH) {
-                        ItemBadge(
-                            text = tr("우선", "High"),
-                            containerColor = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.8f),
-                            contentColor = MaterialTheme.colorScheme.onErrorContainer
+                    Surface(
+                        shape = CircleShape,
+                        color = colorScheme.primary.copy(alpha = 0.14f)
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 9.dp, vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(
+                                imageVector = if (item.materialType == MaterialType.COURSE) {
+                                    Icons.Filled.PlayCircleOutline
+                                } else {
+                                    Icons.AutoMirrored.Filled.MenuBook
+                                },
+                                contentDescription = null,
+                                tint = colorScheme.primary,
+                                modifier = Modifier.size(13.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = typeLabel,
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = colorScheme.primary
+                            )
+                        }
+                    }
+
+                    if (!isCompact && item.linkedMaterialIds.isNotEmpty()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.secondaryContainer
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Link,
+                                    contentDescription = null,
+                                    tint = colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                Text(
+                                    text = tr("연계 ${item.linkedMaterialIds.size}", "Linked ${item.linkedMaterialIds.size}"),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colorScheme.onSecondaryContainer
+                                )
+                            }
+                        }
+                    }
+
+                    if (item.isCompleted) {
+                        Icon(
+                            imageVector = Icons.Filled.CheckCircle,
+                            contentDescription = tr("완료", "Completed"),
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
                         )
                     }
                 }
 
-                if (item.proficiencyLevel != ProficiencyLevel.NOT_SET) {
-                    Text(
-                        text = "${item.proficiencyLevel.titleKo} ★".repeat(item.proficiencyLevel.stars),
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                }
+                Text(
+                    text = "${item.progressPercent}%",
+                    style = (if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = colorScheme.primary
+                )
             }
 
-            // 제목 및 부제
-            Column {
+            Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
                 Text(
                     text = item.title,
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface,
-                    maxLines = 1,
+                    style = (if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = colorScheme.onSurface,
+                    maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )
-                if (eduInfoText.isNotEmpty() || taxonomyText.isNotEmpty()) {
-                    Spacer(modifier = Modifier.height(2.dp))
+                if (metaText.isNotBlank()) {
                     Text(
-                        text = listOf(eduInfoText, taxonomyText).filter { it.isNotEmpty() }.joinToString(" | "),
+                        text = metaText,
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        color = colorScheme.onSurfaceVariant,
                         maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                if (subjectSummary.isNotBlank()) {
+                    Text(
+                        text = subjectSummary,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.primary,
+                        maxLines = if (isCompact) 1 else 2,
                         overflow = TextOverflow.Ellipsis
                     )
                 }
             }
 
-            // 진도 프로그레스 바 및 수치
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+            if (!isCompact && (item.presetKinds.isNotEmpty() || item.customKind.isNotBlank())) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
-                    Text(
-                        text = when (item.progressMode) {
-                            ProgressMetricMode.MANUAL -> tr("수동 진도율", "Manual Rate")
-                            ProgressMetricMode.SECTION -> tr("단원/구간 기준", "Section Based")
-                            ProgressMetricMode.QUANTITY -> "${item.completedAmount.toInt()} / ${item.totalAmount.toInt()} ${item.progressUnit}"
-                        },
-                        style = MaterialTheme.typography.labelMedium,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                    Text(
-                        text = "$rate%",
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
-                        color = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-                    )
+                    item.presetKinds.forEach { preset ->
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                        ) {
+                            Text(
+                                text = if (isKo) preset.titleKo else preset.titleEn,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
+                    if (item.customKind.isNotBlank()) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.tertiaryContainer.copy(alpha = 0.6f)
+                        ) {
+                            Text(
+                                text = item.customKind,
+                                style = MaterialTheme.typography.labelSmall,
+                                color = colorScheme.onTertiaryContainer,
+                                modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                            )
+                        }
+                    }
                 }
+            }
+
+            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 LinearProgressIndicator(
-                    progress = { (rate / 100f).coerceIn(0f, 1f) },
+                    progress = { item.progressPercent / 100f },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .height(8.dp)
-                        .clip(CircleShape),
-                    color = if (isDone) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.primary.copy(alpha = 0.9f),
-                    trackColor = MaterialTheme.colorScheme.surfaceVariant
+                        .height(7.dp)
+                        .clip(CircleShape)
                 )
-            }
-
-            // 하단 조작 버튼 (빠른 +1 진도 추가 / 학습 기록 작성)
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.End,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                TextButton(
-                    onClick = onOpenQuickLog,
-                    shape = CircleShape
-                ) {
-                    Icon(imageVector = Icons.Default.EditCalendar, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text(tr("기록 추가", "Add Log"))
-                }
-                Spacer(modifier = Modifier.width(6.dp))
-                FilledTonalButton(
-                    onClick = onQuickIncrement,
-                    shape = CircleShape,
-                    enabled = !isDone
-                ) {
-                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
-                    Text("+1 ${item.progressUnit}")
-                }
-            }
-        }
-    }
-}
-
-/**
- * [5대 범주 관리] 섹션 (독립적인 5대 범주 탭 + 무한 depth 다단계 트리 뷰)
- */
-@Composable
-private fun ProgressCategoriesSection(
-    categories: List<ProgressCategoryNode>,
-    learningItems: List<LearningProgressItem>,
-    cardShape: Shape,
-    onAddSubCategory: (RootProgressCategory, String?) -> Unit,
-    onEditCategory: (ProgressCategoryNode) -> Unit,
-    onDeleteCategory: (ProgressCategoryNode) -> Unit
-) {
-    var selectedRoot by remember { mutableStateOf(RootProgressCategory.EDUCATION_INFO) }
-
-    // 5대 최상위 범주 셀렉터
-    LazyRow(
-        modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = Arrangement.spacedBy(8.dp)
-    ) {
-        items(RootProgressCategory.entries.toTypedArray()) { root ->
-            FilterChip(
-                selected = selectedRoot == root,
-                onClick = { selectedRoot = root },
-                leadingIcon = {
-                    Text(
-                        text = root.numberRoman,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
-                    )
-                },
-                label = { Text(root.titleKo) }
-            )
-        }
-    }
-
-    // 설명 배너
-    SettingsClothCard(
-        id = "category_root_banner_${selectedRoot.name}",
-        modifier = Modifier.fillMaxWidth(),
-        shape = cardShape,
-        clothShape = ClothLiftShape.RoundedRect(36.dp),
-        lift = 0.98f
-    ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(20.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Column(modifier = Modifier.weight(1f)) {
-                Text(
-                    text = "${selectedRoot.numberRoman}. ${selectedRoot.titleKo}",
-                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                    color = MaterialTheme.colorScheme.onSurface
-                )
-                Spacer(modifier = Modifier.height(2.dp))
-                Text(
-                    text = selectedRoot.descriptionKo,
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-            Spacer(modifier = Modifier.width(8.dp))
-            Surface(
-                onClick = { onAddSubCategory(selectedRoot, null) },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.primaryContainer,
-                contentColor = MaterialTheme.colorScheme.onPrimaryContainer
-            ) {
                 Row(
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Icon(imageVector = Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(modifier = Modifier.width(4.dp))
                     Text(
-                        text = tr("최상위 추가", "Add Top"),
-                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold)
+                        text = "${item.safeCompletedCount} / ${item.safeTotalCount} $unitLabel",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.onSurfaceVariant
                     )
-                }
-            }
-        }
-    }
-
-    val rootNodes = categories.filter { it.rootCategory == selectedRoot && it.parentId == null }
-        .sortedBy { it.sortOrder }
-
-    if (rootNodes.isEmpty()) {
-        Text(
-            text = tr("등록된 범주가 없습니다. 상단 버튼으로 추가하세요.", "No categories. Tap button to add."),
-            style = MaterialTheme.typography.bodySmall,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.padding(16.dp)
-        )
-    } else {
-        Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            rootNodes.forEach { node ->
-                CategoryTreeItemView(
-                    node = node,
-                    allCategories = categories,
-                    learningItems = learningItems,
-                    cardShape = cardShape,
-                    onAddChild = { onAddSubCategory(selectedRoot, node.id) },
-                    onEdit = { onEditCategory(node) },
-                    onDelete = { onDeleteCategory(node) }
-                )
-            }
-        }
-    }
-}
-
-/**
- * 다단계 트리 재귀 렌더러
- */
-@Composable
-private fun CategoryTreeItemView(
-    node: ProgressCategoryNode,
-    allCategories: List<ProgressCategoryNode>,
-    learningItems: List<LearningProgressItem>,
-    cardShape: Shape,
-    onAddChild: () -> Unit,
-    onEdit: () -> Unit,
-    onDelete: () -> Unit
-) {
-    val children = remember(node.id, allCategories) {
-        allCategories.filter { it.parentId == node.id }.sortedBy { it.sortOrder }
-    }
-    var isExpanded by remember { mutableStateOf(true) }
-
-    // Notion 스타일 롤업: 이 범주를 참조하는 학습 항목 수
-    val relatedCount = remember(node.id, learningItems) {
-        learningItems.count { item ->
-            item.subjectId == node.id ||
-                item.domainId == node.id ||
-                item.chapterIds.contains(node.id) ||
-                item.educationSourceIds.contains(node.id) ||
-                item.educationPersonIds.contains(node.id) ||
-                item.learningTypeId == node.id ||
-                item.learningStageId == node.id ||
-                item.learningPurposeId == node.id ||
-                item.relatedExamId == node.id
-        }
-    }
-
-    val indentDp = (node.depth * 18).dp
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(start = indentDp)
-    ) {
-        SettingsClothCard(
-            id = "cat_node_card_${node.id}",
-            shape = RoundedCornerShape(24.dp),
-            clothShape = ClothLiftShape.RoundedRect(24.dp),
-            lift = 0.52f,
-            modifier = Modifier.fillMaxWidth()
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 14.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    modifier = Modifier.weight(1f),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    if (children.isNotEmpty()) {
-                        IconButton(
-                            onClick = { isExpanded = !isExpanded },
-                            modifier = Modifier.size(24.dp)
-                        ) {
-                            Icon(
-                                imageVector = if (isExpanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.ArrowForward,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(4.dp))
-                    } else {
-                        Spacer(modifier = Modifier.width(28.dp))
-                    }
-
-                    Column {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Text(
-                                text = node.name,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            if (node.isUserDefined) {
-                                Spacer(modifier = Modifier.width(6.dp))
-                                ItemBadge(
-                                    text = tr("사용자", "Custom"),
-                                    containerColor = MaterialTheme.colorScheme.surfaceVariant,
-                                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
-                            }
-                        }
+                    if (item.hasProblemProgress) {
                         Text(
-                            text = "${node.group.titleKo} · " + tr("연결 ${relatedCount}개", "$relatedCount linked"),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                            text = "${item.safeProblemCompletedCount}/${item.safeProblemTotalCount}${tr("문항", "Q")}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.primary
                         )
                     }
                 }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = onAddChild, modifier = Modifier.size(32.dp)) {
-                        Icon(imageVector = Icons.Default.Add, contentDescription = tr("하위 범주 추가", "Add Subcategory"), modifier = Modifier.size(18.dp))
-                    }
-                    IconButton(onClick = onEdit, modifier = Modifier.size(32.dp)) {
-                        Icon(imageVector = Icons.Default.Edit, contentDescription = tr("수정", "Edit"), modifier = Modifier.size(18.dp))
-                    }
-                    if (node.isUserDefined) {
-                        IconButton(onClick = onDelete, modifier = Modifier.size(32.dp)) {
-                            Icon(imageVector = Icons.Default.Delete, contentDescription = tr("삭제", "Delete"), tint = MaterialTheme.colorScheme.error, modifier = Modifier.size(18.dp))
-                        }
-                    }
-                }
             }
-        }
 
-        if (children.isNotEmpty() && isExpanded) {
-            Spacer(modifier = Modifier.height(6.dp))
-            children.forEach { child ->
-                CategoryTreeItemView(
-                    node = child,
-                    allCategories = allCategories,
-                    learningItems = learningItems,
-                    cardShape = cardShape,
-                    onAddChild = { onAddChild() },
-                    onEdit = onEdit,
-                    onDelete = onDelete
-                )
-            }
-        }
-    }
-}
-
-/**
- * 학습 항목 생성 / 수정 다이얼로그 (9개 데이터 그룹 완벽 입력)
- */
-@Composable
-private fun LearningItemEditDialog(
-    item: LearningProgressItem?,
-    categories: List<ProgressCategoryNode>,
-    onDismiss: () -> Unit,
-    onSave: (LearningProgressItem) -> Unit,
-    onDelete: (String) -> Unit
-) {
-    var title by remember { mutableStateOf(item?.title ?: "") }
-    var itemType by remember { mutableStateOf(item?.itemType ?: ProgressItemType.COURSE) }
-    var description by remember { mutableStateOf(item?.description ?: "") }
-    var customIdentifier by remember { mutableStateOf(item?.customIdentifier ?: "") }
-
-    var selectedSourceIds by remember { mutableStateOf(item?.educationSourceIds?.toSet() ?: emptySet()) }
-    var selectedPersonIds by remember { mutableStateOf(item?.educationPersonIds?.toSet() ?: emptySet()) }
-
-    var selectedSubjectId by remember { mutableStateOf(item?.subjectId) }
-    var selectedDomainId by remember { mutableStateOf(item?.domainId) }
-
-    var progressMode by remember { mutableStateOf(item?.progressMode ?: ProgressMetricMode.QUANTITY) }
-    var progressUnit by remember { mutableStateOf(item?.progressUnit ?: itemType.defaultUnitKo) }
-    var totalAmountStr by remember { mutableStateOf(item?.totalAmount?.toInt()?.toString() ?: "40") }
-    var completedAmountStr by remember { mutableStateOf(item?.completedAmount?.toInt()?.toString() ?: "0") }
-    var manualRateStr by remember { mutableStateOf(item?.manualProgressPercent?.toString() ?: "0") }
-    var completionCondition by remember { mutableStateOf(item?.completionCondition ?: "") }
-
-    var priority by remember { mutableStateOf(item?.priority ?: LearningPriority.NORMAL) }
-    var status by remember { mutableStateOf(item?.status ?: LearningItemStatus.IN_PROGRESS) }
-    var proficiency by remember { mutableStateOf(item?.proficiencyLevel ?: ProficiencyLevel.NOT_SET) }
-    var weakPoints by remember { mutableStateOf(item?.weakPoints ?: "") }
-    var memo by remember { mutableStateOf(item?.memo ?: "") }
-
-    Dialog(
-        onDismissRequest = onDismiss,
-        properties = DialogProperties(usePlatformDefaultWidth = false)
-    ) {
-        Surface(
-            modifier = Modifier
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.90f),
-            shape = RoundedCornerShape(32.dp),
-            color = MaterialTheme.colorScheme.surface,
-            tonalElevation = 6.dp
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxSize()
-                    .padding(24.dp)
-            ) {
-                // 다이얼로그 헤더
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (item == null) tr("새 학습 항목 등록", "New Learning Item") else tr("학습 항목 편집", "Edit Learning Item"),
-                        style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    IconButton(onClick = onDismiss) {
-                        Icon(imageVector = Icons.Default.Close, contentDescription = tr("닫기", "Close"))
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 스크롤 본문 (9개 그룹 입력)
-                Column(
+            if (isCompact) {
+                Button(
+                    onClick = onQuickIncrement,
+                    enabled = item.safeCompletedCount < item.safeTotalCount,
+                    shape = CircleShape,
                     modifier = Modifier
-                        .weight(1f)
-                        .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .testTag("progress_card_plus_btn_${item.id}")
                 ) {
-                    // 1. 기본 정보
-                    Text(
-                        text = tr("1. 기본 정보", "1. Basic Info"),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    OutlinedTextField(
-                        value = title,
-                        onValueChange = { title = it },
-                        label = { Text(tr("항목명 (필수)", "Title (Required)")) },
-                        modifier = Modifier.fillMaxWidth(),
-                        singleLine = true
-                    )
-
-                    // 항목 유형 선택
-                    Text(text = tr("항목 유형", "Item Type"), style = MaterialTheme.typography.labelMedium)
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(ProgressItemType.entries.toTypedArray()) { type ->
-                            FilterChip(
-                                selected = itemType == type,
-                                onClick = {
-                                    itemType = type
-                                    progressUnit = type.defaultUnitKo
-                                },
-                                label = { Text(type.titleKo) }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = description,
-                        onValueChange = { description = it },
-                        label = { Text(tr("항목 설명", "Description")) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
-
-                    // 2. 교육 정보 (플랫폼 / 강사 연결)
-                    Text(
-                        text = tr("2. 교육 정보 연결 (재사용 범주)", "2. Education Info (Reusable)"),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    val sources = categories.filter { it.group == ProgressCategoryGroup.EDUCATION_SOURCE }
-                    if (sources.isNotEmpty()) {
-                        Text(text = tr("교육 출처 (플랫폼/학원)", "Sources"), style = MaterialTheme.typography.labelSmall)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(sources) { src ->
-                                FilterChip(
-                                    selected = selectedSourceIds.contains(src.id),
-                                    onClick = {
-                                        selectedSourceIds = if (selectedSourceIds.contains(src.id)) {
-                                            selectedSourceIds - src.id
-                                        } else {
-                                            selectedSourceIds + src.id
-                                        }
-                                    },
-                                    label = { Text(src.name) }
-                                )
-                            }
-                        }
-                    }
-
-                    val persons = categories.filter { it.group == ProgressCategoryGroup.EDUCATION_PERSON }
-                    if (persons.isNotEmpty()) {
-                        Text(text = tr("교육 인력 (강사/저자)", "Personnel"), style = MaterialTheme.typography.labelSmall)
-                        LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            items(persons) { per ->
-                                FilterChip(
-                                    selected = selectedPersonIds.contains(per.id),
-                                    onClick = {
-                                        selectedPersonIds = if (selectedPersonIds.contains(per.id)) {
-                                            selectedPersonIds - per.id
-                                        } else {
-                                            selectedPersonIds + per.id
-                                        }
-                                    },
-                                    label = { Text(per.name) }
-                                )
-                            }
-                        }
-                    }
-
-                    // 3. 학습 분류 (과목 / 영역)
-                    Text(
-                        text = tr("3. 학습 분류 (과목 및 영역)", "3. Taxonomy (Subject & Domain)"),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    val subjects = categories.filter { it.group == ProgressCategoryGroup.SUBJECT }
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(subjects) { subj ->
-                            FilterChip(
-                                selected = selectedSubjectId == subj.id,
-                                onClick = { selectedSubjectId = if (selectedSubjectId == subj.id) null else subj.id },
-                                label = { Text(subj.name) }
-                            )
-                        }
-                    }
-
-                    // 5. 진도 정보
-                    Text(
-                        text = tr("5. 진도 측정 정보", "5. Progress Measurement"),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        OutlinedTextField(
-                            value = completedAmountStr,
-                            onValueChange = { completedAmountStr = it },
-                            label = { Text(tr("완료 분량", "Completed")) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = totalAmountStr,
-                            onValueChange = { totalAmountStr = it },
-                            label = { Text(tr("전체 분량", "Total")) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = progressUnit,
-                            onValueChange = { progressUnit = it },
-                            label = { Text(tr("단위", "Unit")) },
-                            modifier = Modifier.width(84.dp)
-                        )
-                    }
-
-                    // 8. 숙련도 평가
-                    Text(
-                        text = tr("8. 숙련도 (진도율과 별도 관리)", "8. Proficiency (Separate from Rate)"),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary
-                    )
-                    LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        items(ProficiencyLevel.entries.toTypedArray()) { prof ->
-                            FilterChip(
-                                selected = proficiency == prof,
-                                onClick = { proficiency = prof },
-                                label = { Text(prof.titleKo) }
-                            )
-                        }
-                    }
-
-                    OutlinedTextField(
-                        value = weakPoints,
-                        onValueChange = { weakPoints = it },
-                        label = { Text(tr("취약점 및 보완 사항", "Weak Points")) },
-                        modifier = Modifier.fillMaxWidth()
-                    )
+                    Text("+1 $unitLabel", maxLines = 1)
                 }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // 하단 저장 / 삭제 버튼
+            } else {
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    if (item != null) {
-                        TextButton(
-                            onClick = { onDelete(item.id) },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.error)
-                        ) {
-                            Text(tr("삭제", "Delete"))
-                        }
-                    } else {
-                        Spacer(modifier = Modifier.width(1.dp))
+                    OutlinedButton(
+                        onClick = onOpenAddLog,
+                        shape = CircleShape,
+                        border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.6f)),
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("progress_card_log_btn_${item.id}")
+                    ) {
+                        Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("기록 추가", "Add Log"))
                     }
-
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onDismiss, shape = CircleShape) {
-                            Text(tr("취소", "Cancel"))
-                        }
-                        Button(
-                            onClick = {
-                                if (title.isBlank()) return@Button
-                                val total = totalAmountStr.toDoubleOrNull() ?: 40.0
-                                val completed = completedAmountStr.toDoubleOrNull() ?: 0.0
-                                val manual = manualRateStr.toIntOrNull() ?: 0
-
-                                val newItem = (item ?: LearningProgressItem(
-                                    id = "item_" + UUID.randomUUID().toString().take(8),
-                                    title = title
-                                )).copy(
-                                    title = title.trim(),
-                                    itemType = itemType,
-                                    description = description.trim(),
-                                    customIdentifier = customIdentifier.trim(),
-                                    educationSourceIds = selectedSourceIds.toList(),
-                                    educationPersonIds = selectedPersonIds.toList(),
-                                    subjectId = selectedSubjectId,
-                                    domainId = selectedDomainId,
-                                    progressMode = progressMode,
-                                    progressUnit = progressUnit.trim().ifEmpty { itemType.defaultUnitKo },
-                                    totalAmount = total,
-                                    completedAmount = completed,
-                                    manualProgressPercent = manual,
-                                    priority = priority,
-                                    status = status,
-                                    proficiencyLevel = proficiency,
-                                    weakPoints = weakPoints.trim(),
-                                    memo = memo.trim()
-                                )
-                                onSave(newItem)
-                            },
-                            shape = CircleShape,
-                            enabled = title.isNotBlank()
-                        ) {
-                            Text(tr("저장", "Save"))
-                        }
+                    Button(
+                        onClick = onQuickIncrement,
+                        enabled = item.safeCompletedCount < item.safeTotalCount,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .testTag("progress_card_plus_btn_${item.id}")
+                    ) {
+                        Text("+1 $unitLabel")
                     }
                 }
             }
@@ -1191,70 +1283,74 @@ private fun LearningItemEditDialog(
     }
 }
 
-/**
- * 학습 기록(로그) 추가 다이얼로그
- */
 @Composable
-private fun AddStudyLogDialog(
-    item: LearningProgressItem,
+private fun AddMaterialStudyLogDialog(
+    material: LearningMaterialItem,
+    isKo: Boolean,
     onDismiss: () -> Unit,
-    onSaveLog: (Double, Int, String, String, Boolean) -> Unit
+    onConfirm: (amount: Int, durationMinutes: Int, content: String, memo: String, applyToProgress: Boolean) -> Unit
 ) {
-    var amountStr by remember { mutableStateOf("1") }
-    var durationMinutesStr by remember { mutableStateOf("60") }
-    var content by remember { mutableStateOf("") }
-    var memo by remember { mutableStateOf("") }
-    var autoApplyToProgress by remember { mutableStateOf(true) }
+    val unitLabel = if (isKo) material.materialType.unitKo else material.materialType.unitEn
+    var amountInput by remember { mutableStateOf("1") }
+    var durationInput by remember { mutableStateOf("50") }
+    var contentInput by remember { mutableStateOf("") }
+    var memoInput by remember { mutableStateOf("") }
+    var applyToProgress by remember { mutableStateOf(true) }
 
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(tr("학습 기록 추가", "Add Study Log")) },
         text = {
-            Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text(
-                    text = "${item.title} (${item.completedAmount.toInt()} / ${item.totalAmount.toInt()} ${item.progressUnit})",
-                    style = MaterialTheme.typography.bodySmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                    text = material.title,
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                    color = MaterialTheme.colorScheme.primary
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = amountStr,
-                        onValueChange = { amountStr = it },
-                        label = { Text(tr("학습 분량 (${item.progressUnit})", "Amount (${item.progressUnit})")) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    ClothPillTextField(
+                        id = "progress_log_amount_field",
+                        value = amountInput,
+                        onValueChange = { raw -> amountInput = raw.filter { it.isDigit() } },
+                        label = tr("학습 분량", "Amount"),
+                        suffixLabel = unitLabel,
+                        keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f)
                     )
-                    OutlinedTextField(
-                        value = durationMinutesStr,
-                        onValueChange = { durationMinutesStr = it },
-                        label = { Text(tr("학습 시간(분)", "Duration (min)")) },
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    ClothPillTextField(
+                        id = "progress_log_duration_field",
+                        value = durationInput,
+                        onValueChange = { raw -> durationInput = raw.filter { it.isDigit() } },
+                        label = tr("학습 시간", "Time"),
+                        suffixLabel = tr("분", "m"),
+                        keyboardType = KeyboardType.Number,
                         modifier = Modifier.weight(1f)
                     )
                 }
-                OutlinedTextField(
-                    value = content,
-                    onValueChange = { content = it },
-                    label = { Text(tr("학습 내용 (예: 미분계수 정리)", "Study Content")) },
-                    modifier = Modifier.fillMaxWidth()
+                ClothPillTextField(
+                    id = "progress_log_content_field",
+                    value = contentInput,
+                    onValueChange = { contentInput = it },
+                    label = tr("학습 내용", "Study Content")
                 )
-                OutlinedTextField(
-                    value = memo,
-                    onValueChange = { memo = it },
-                    label = { Text(tr("메모", "Memo")) },
-                    modifier = Modifier.fillMaxWidth()
+                ClothPillTextField(
+                    id = "progress_log_memo_field",
+                    value = memoInput,
+                    onValueChange = { memoInput = it },
+                    label = tr("메모", "Memo")
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(
-                        checked = autoApplyToProgress,
-                        onCheckedChange = { autoApplyToProgress = it }
-                    )
                     Text(
-                        text = tr("진도 완료 분량에 즉시 반영", "Add to completed amount"),
-                        style = MaterialTheme.typography.bodySmall
+                        text = tr("현재 진도에 반영", "Apply to progress"),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    Switch(
+                        checked = applyToProgress,
+                        onCheckedChange = { applyToProgress = it }
                     )
                 }
             }
@@ -1262,169 +1358,19 @@ private fun AddStudyLogDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    val amount = amountStr.toDoubleOrNull() ?: 1.0
-                    val dur = durationMinutesStr.toIntOrNull() ?: 60
-                    onSaveLog(amount, dur, content, memo, autoApplyToProgress)
+                    val amount = amountInput.toIntOrNull() ?: 0
+                    val minutes = durationInput.toIntOrNull() ?: 0
+                    onConfirm(amount, minutes, contentInput, memoInput, applyToProgress)
                 },
                 shape = CircleShape
             ) {
-                Text(tr("기록 저장", "Save Log"))
+                Text(tr("저장", "Save"))
             }
         },
         dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = CircleShape) {
+            TextButton(onClick = onDismiss, shape = CircleShape) {
                 Text(tr("취소", "Cancel"))
             }
         }
     )
-}
-
-/**
- * 범주 노드 추가 / 수정 다이얼로그 (무한 depth 지원)
- */
-@Composable
-private fun CategoryNodeEditDialog(
-    node: ProgressCategoryNode?,
-    defaultRoot: RootProgressCategory,
-    defaultParentId: String?,
-    allCategories: List<ProgressCategoryNode>,
-    onDismiss: () -> Unit,
-    onSave: (String, String?, RootProgressCategory, ProgressCategoryGroup, String) -> Unit
-) {
-    var name by remember { mutableStateOf(node?.name ?: "") }
-    var selectedRoot by remember { mutableStateOf(node?.rootCategory ?: defaultRoot) }
-    var selectedParentId by remember { mutableStateOf(node?.parentId ?: defaultParentId) }
-    var description by remember { mutableStateOf(node?.description ?: "") }
-
-    val validGroups = remember(selectedRoot) {
-        ProgressCategoryGroup.entries.filter { it.root == selectedRoot }
-    }
-    var selectedGroup by remember(selectedRoot) {
-        mutableStateOf(node?.group ?: validGroups.firstOrNull() ?: ProgressCategoryGroup.EDUCATION_SOURCE)
-    }
-
-    val parentCandidates = remember(selectedRoot, allCategories, node) {
-        allCategories.filter { it.rootCategory == selectedRoot && it.id != node?.id }
-    }
-
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(if (node == null) tr("새 범주 추가", "New Category") else tr("범주 수정", "Edit Category")) },
-        text = {
-            Column(
-                modifier = Modifier.verticalScroll(rememberScrollState()),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
-            ) {
-                OutlinedTextField(
-                    value = name,
-                    onValueChange = { name = it },
-                    label = { Text(tr("범주명 (필수)", "Category Name (Required)")) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
-                Text(text = tr("상위 범주 그룹", "Category Group"), style = MaterialTheme.typography.labelSmall)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(validGroups) { grp ->
-                        FilterChip(
-                            selected = selectedGroup == grp,
-                            onClick = { selectedGroup = grp },
-                            label = { Text(grp.titleKo) }
-                        )
-                    }
-                }
-
-                Text(text = tr("부모 범주 선택 (다단계 계층)", "Parent Category (Hierarchy)"), style = MaterialTheme.typography.labelSmall)
-                LazyRow(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                    item {
-                        FilterChip(
-                            selected = selectedParentId == null,
-                            onClick = { selectedParentId = null },
-                            label = { Text(tr("최상위 (부모 없음)", "Root (No Parent)")) }
-                        )
-                    }
-                    items(parentCandidates) { parentNode ->
-                        FilterChip(
-                            selected = selectedParentId == parentNode.id,
-                            onClick = { selectedParentId = parentNode.id },
-                            label = { Text("${"> ".repeat(parentNode.depth)}${parentNode.name}") }
-                        )
-                    }
-                }
-
-                OutlinedTextField(
-                    value = description,
-                    onValueChange = { description = it },
-                    label = { Text(tr("설명", "Description")) },
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-        },
-        confirmButton = {
-            Button(
-                onClick = {
-                    if (name.isNotBlank()) {
-                        onSave(name.trim(), selectedParentId, selectedRoot, selectedGroup, description.trim())
-                    }
-                },
-                shape = CircleShape,
-                enabled = name.isNotBlank()
-            ) {
-                Text(tr("확인", "OK"))
-            }
-        },
-        dismissButton = {
-            OutlinedButton(onClick = onDismiss, shape = CircleShape) {
-                Text(tr("취소", "Cancel"))
-            }
-        }
-    )
-}
-
-@Composable
-private fun StatMetricBox(
-    modifier: Modifier = Modifier,
-    label: String,
-    value: String,
-    sub: String,
-    isAccent: Boolean = false
-) {
-    Surface(
-        modifier = modifier,
-        shape = RoundedCornerShape(20.dp),
-        color = if (isAccent) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.5f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
-    ) {
-        Column(
-            modifier = Modifier.padding(12.dp),
-            horizontalAlignment = Alignment.CenterHorizontally
-        ) {
-            Text(text = label, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
-                color = if (isAccent) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurface
-            )
-            Spacer(modifier = Modifier.height(2.dp))
-            Text(text = sub, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.8f))
-        }
-    }
-}
-
-@Composable
-private fun ItemBadge(
-    text: String,
-    containerColor: Color,
-    contentColor: Color
-) {
-    Surface(
-        shape = CircleShape,
-        color = containerColor,
-        contentColor = contentColor
-    ) {
-        Text(
-            text = text,
-            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
-        )
-    }
 }

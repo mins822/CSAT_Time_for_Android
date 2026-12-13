@@ -43,8 +43,8 @@ enum class SettingsCategoryId(
     CONVENIENCE(
         title = "편의 기능",
         enTitle = "Convenience",
-        shortDescription = "전체 검색, 제스처 검색, 최근 설정 기억",
-        enShortDescription = "Global search, gesture search, remember recent settings",
+        shortDescription = "전체 검색, 제스처 검색, 최근 설정 기억, 진도 관리 레이아웃",
+        enShortDescription = "Global search, gesture search, recent settings, progress layout",
         icon = Icons.Default.Tune
     ),
     DATA_MANAGEMENT(
@@ -102,6 +102,7 @@ enum class SettingsCategoryId(
         const val SEARCH_INDEX_VIBRATION = 30
         const val SEARCH_INDEX_CONVENIENCE_SEARCH = 40
         const val SEARCH_INDEX_CONVENIENCE_REMEMBER = 41
+        const val SEARCH_INDEX_CONVENIENCE_PROGRESS_LAYOUT = 42
         const val SEARCH_INDEX_DATA_MANAGEMENT = 50
         const val SEARCH_INDEX_PERMISSIONS = 60
         const val SEARCH_INDEX_APP_INFO_CSAT = 70

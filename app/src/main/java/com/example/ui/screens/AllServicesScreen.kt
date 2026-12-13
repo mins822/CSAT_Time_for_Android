@@ -137,6 +137,10 @@ fun AllServicesScreen(
     onGlobalSearchToggle: (Boolean) -> Unit = {},
     gestureSearchEnabled: Boolean = true,
     onGestureSearchToggle: (Boolean) -> Unit = {},
+    progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.COMBINED,
+    onProgressAllDisplayModeChange: (com.example.data.model.progress.ProgressAllDisplayMode) -> Unit = {},
+    progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE,
+    onProgressPrimaryFirstTypeChange: (com.example.data.model.progress.MaterialType) -> Unit = {},
     blockNotificationSettingsRedirect: Boolean = false,
     onBlockNotificationSettingsRedirectToggle: (Boolean) -> Unit = {},
     liveNotificationsEnabled: Boolean = true,
@@ -460,6 +464,10 @@ fun AllServicesScreen(
                 onGlobalSearchToggle = onGlobalSearchToggle,
                 gestureSearchEnabled = gestureSearchEnabled,
                 onGestureSearchToggle = onGestureSearchToggle,
+                progressAllDisplayMode = progressAllDisplayMode,
+                onProgressAllDisplayModeChange = onProgressAllDisplayModeChange,
+                progressPrimaryFirstType = progressPrimaryFirstType,
+                onProgressPrimaryFirstTypeChange = onProgressPrimaryFirstTypeChange,
                 blockNotificationSettingsRedirect = blockNotificationSettingsRedirect,
                 onBlockNotificationSettingsRedirectToggle = onBlockNotificationSettingsRedirectToggle,
                 liveNotificationsEnabled = liveNotificationsEnabled,
@@ -632,7 +640,9 @@ fun AllServicesScreen(
                                                 Spacer(modifier = Modifier.height(20.dp))
                                                 LearningManagementPlaceholderPane(
                                                     item = activeDest.item,
-                                                    cardShape = cardShape
+                                                    cardShape = cardShape,
+                                                    progressAllDisplayMode = progressAllDisplayMode,
+                                                    progressPrimaryFirstType = progressPrimaryFirstType
                                                 )
                                             }
                                         }
@@ -749,7 +759,9 @@ fun AllServicesScreen(
                                     Spacer(modifier = Modifier.height(18.dp))
                                     LearningManagementPlaceholderPane(
                                         item = activeDest.item,
-                                        cardShape = cardShape
+                                        cardShape = cardShape,
+                                        progressAllDisplayMode = progressAllDisplayMode,
+                                        progressPrimaryFirstType = progressPrimaryFirstType
                                     )
                                 }
                             }

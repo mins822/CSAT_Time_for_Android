@@ -1,173 +1,210 @@
 package com.example.update
 
-import com.example.data.model.progress.*
+import com.example.data.model.progress.CurriculumCatalog
+import com.example.data.model.progress.ExamAreaId
+import com.example.data.model.progress.LearningMaterialItem
+import com.example.data.model.progress.MaterialKindPreset
+import com.example.data.model.progress.MaterialType
+import com.example.data.model.progress.ProgressAllDisplayMode
+import com.example.data.repository.ProgressManagementRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
+import org.junit.Rule
 import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
 
 /**
- * 학습 관리 > 진도 관리 5대 상위 범주 및 9개 데이터 그룹 데이터 모델 검증 단위 테스트.
+ * 진도 관리(강의 추가 & 강좌·교재 양방향 연계 동기화) 모델 및 저장소 검증 단위 테스트.
  */
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
 class ProgressManagementModelTest {
 
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
     @Test
-    fun rootProgressCategory_hasAllFiveCategoriesAndRomanNumerals() {
-        val entries = RootProgressCategory.entries
-        assertEquals(5, entries.size)
-        assertEquals(RootProgressCategory.EDUCATION_INFO, entries[0])
-        assertEquals("Ⅰ", entries[0].numberRoman)
-        assertEquals("교육 정보", entries[0].titleKo)
+    fun materialType_providesDynamicLabelsUnitsAndOpposites() {
+        assertEquals("강좌", MaterialType.COURSE.titleKo)
+        assertEquals("강", MaterialType.COURSE.unitKo)
+        assertEquals(MaterialType.BOOK, MaterialType.COURSE.opposite)
 
-        assertEquals(RootProgressCategory.LEARNING_RESOURCE, entries[1])
-        assertEquals("Ⅱ", entries[1].numberRoman)
-        assertEquals("학습 자료", entries[1].titleKo)
-
-        assertEquals(RootProgressCategory.LEARNING_TAXONOMY, entries[2])
-        assertEquals("Ⅲ", entries[2].numberRoman)
-        assertEquals("학습 분류", entries[2].titleKo)
-
-        assertEquals(RootProgressCategory.LEARNING_METHOD, entries[3])
-        assertEquals("Ⅳ", entries[3].numberRoman)
-        assertEquals("학습 방식", entries[3].titleKo)
-
-        assertEquals(RootProgressCategory.ASSESSMENT, entries[4])
-        assertEquals("Ⅴ", entries[4].numberRoman)
-        assertEquals("평가 관리", entries[4].titleKo)
+        assertEquals("교재", MaterialType.BOOK.titleKo)
+        assertEquals("쪽", MaterialType.BOOK.unitKo)
+        assertEquals(MaterialType.COURSE, MaterialType.BOOK.opposite)
     }
 
     @Test
-    fun progressRatePercent_quantityModeCalculatesProportionAccurately() {
-        val courseItem = LearningProgressItem(
-            id = "test_course",
-            title = "뉴런 수학Ⅱ",
-            itemType = ProgressItemType.COURSE,
-            progressMode = ProgressMetricMode.QUANTITY,
-            totalAmount = 40.0,
-            completedAmount = 18.0
-        )
-        assertEquals(45, courseItem.progressRatePercent)
-        assertEquals(22.0, courseItem.remainingAmount, 0.001)
-        assertFalse(courseItem.isEffectivelyCompleted)
-
-        val completedCourse = courseItem.copy(completedAmount = 40.0)
-        assertEquals(100, completedCourse.progressRatePercent)
-        assertEquals(0.0, completedCourse.remainingAmount, 0.001)
-        assertTrue(completedCourse.isEffectivelyCompleted)
+    fun curriculumCatalog_containsFullStandardCsatAreasAndSubjects() {
+        assertEquals(7, ExamAreaId.entries.size)
+        assertEquals(4, CurriculumCatalog.subjectsForAreas(setOf(ExamAreaId.KOREAN)).size)
+        val mathSubjects = CurriculumCatalog.subjectsForAreas(setOf(ExamAreaId.MATH))
+        assertEquals(5, mathSubjects.size)
+        assertTrue(mathSubjects.any { it.titleKo == "기하" })
+        assertEquals(1, CurriculumCatalog.subjectsForAreas(setOf(ExamAreaId.ENGLISH)).size)
+        assertEquals(1, CurriculumCatalog.subjectsForAreas(setOf(ExamAreaId.KOREAN_HISTORY)).size)
+        assertEquals(9, CurriculumCatalog.subjectsForAreas(setOf(ExamAreaId.SOCIAL_INQUIRY)).size)
+        assertEquals(8, CurriculumCatalog.subjectsForAreas(setOf(ExamAreaId.SCIENCE_INQUIRY)).size)
+        assertEquals(6, CurriculumCatalog.subjectsForAreas(setOf(ExamAreaId.VOCATIONAL_INQUIRY)).size)
     }
 
     @Test
-    fun progressRatePercent_manualAndSectionModesWorkIndependently() {
-        val manualItem = LearningProgressItem(
-            id = "test_manual",
-            title = "자율 학습",
-            progressMode = ProgressMetricMode.MANUAL,
-            manualProgressPercent = 65
-        )
-        assertEquals(65, manualItem.progressRatePercent)
+    fun resolveChaptersToSave_autoSelectsAllChaptersWhenSubjectHasNoExplicitSelection() {
+        val math1 = CurriculumCatalog.findSubject("math_1")!!
+        val math2 = CurriculumCatalog.findSubject("math_2")!!
 
-        val sectionItem = LearningProgressItem(
-            id = "test_section",
-            title = "수능특강 단원별",
-            progressMode = ProgressMetricMode.SECTION,
-            chapters = listOf(
-                BookChapterDetail("1", "1단원", isCompleted = true),
-                BookChapterDetail("2", "2단원", isCompleted = true),
-                BookChapterDetail("3", "3단원", isCompleted = false),
-                BookChapterDetail("4", "4단원", isCompleted = false)
+        val resolved = CurriculumCatalog.resolveChaptersToSave(
+            selectedSubjectIds = setOf("math_1", "math_2"),
+            rawSelectedChapterIdsBySubject = mapOf(
+                "math_1" to listOf(math1.chapters.first().id)
             )
         )
-        assertEquals(50, sectionItem.progressRatePercent)
+
+        assertEquals(listOf(math1.chapters.first().id), resolved["math_1"])
+        assertEquals(math2.chapters.map { it.id }, resolved["math_2"])
     }
 
     @Test
-    fun proficiencyLevel_isIndependentFromProgressRate() {
-        // 진도율 100%여도 숙련도는 입문이나 성장 단계일 수 있음
-        val item = LearningProgressItem(
-            id = "test_item",
-            title = "기출 1회독 완강",
-            totalAmount = 20.0,
-            completedAmount = 20.0,
-            proficiencyLevel = ProficiencyLevel.GROWING
-        )
-        assertEquals(100, item.progressRatePercent)
-        assertEquals(ProficiencyLevel.GROWING, item.proficiencyLevel)
-        assertEquals(2, item.proficiencyLevel.stars)
-        assertTrue(item.isEffectivelyCompleted)
+    fun repository_startsWithZeroSampleItemsAndWipesLegacyV1SampleStore() {
+        val freshFile = tempFolder.newFile("fresh_store.json").apply { delete() }
+        val freshRepo = ProgressManagementRepository(customStorageFile = freshFile)
+        assertTrue(freshRepo.materials.value.isEmpty())
+
+        val legacyFile = tempFolder.newFile("legacy_v1_store.json").apply {
+            writeText("""{"categories":[{"id":"src_megastudy"}],"items":[{"id":"item_neuron_math2"}]}""")
+        }
+        val migratedRepo = ProgressManagementRepository(customStorageFile = legacyFile)
+        assertTrue(migratedRepo.materials.value.isEmpty())
     }
 
     @Test
-    fun progressLogEntry_accumulatesHistoryProperly() {
-        val log1 = ProgressLogEntry(
-            id = "log_1",
-            date = "2026-12-10",
-            amountStudied = 2.0,
-            studyDurationMinutes = 80,
-            studyContent = "미분계수와 평균변화율"
+    fun repository_linkedMaterialSupportsTitleSyncIndependenceUnlinkAndDeleteCleanup() {
+        val storeFile = tempFolder.newFile("linked_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+
+        // 1. 원본 강좌 등록 (단원 미선택 -> 전체 단원 자동 저장)
+        val savedCourse = repo.registerMaterial(
+            draft = LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.COURSE,
+                title = "뉴런 수학Ⅱ",
+                institution = "메가스터디",
+                instructor = "현우진",
+                totalCount = 40,
+                presetKinds = setOf(MaterialKindPreset.CONCEPT_COURSE),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_2"),
+                selectedChapterIdsBySubject = emptyMap()
+            )
         )
-        val log2 = ProgressLogEntry(
-            id = "log_2",
-            date = "2026-12-11",
-            amountStudied = 3.0,
-            studyDurationMinutes = 110,
-            studyContent = "도함수 공식"
+        assertEquals(3, savedCourse.selectedChapterIdsBySubject["math_2"]?.size)
+
+        // 2. 제목 연동 ON 상태로 연계 교재 추가
+        val savedBook = repo.registerMaterial(
+            draft = LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.BOOK,
+                title = "",
+                titleLinkedSourceId = savedCourse.id,
+                institution = savedCourse.institution,
+                instructor = savedCourse.instructor,
+                totalCount = 280,
+                presetKinds = setOf(MaterialKindPreset.N_JE),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_2"),
+                selectedChapterIdsBySubject = mapOf("math_2" to listOf("math_2_ch_2"))
+            ),
+            linkToSourceId = savedCourse.id
         )
 
-        val item = LearningProgressItem(
-            id = "test_item",
-            title = "수학Ⅱ",
-            completedAmount = 5.0,
-            totalAmount = 30.0,
-            studyLogs = listOf(log1, log2)
-        )
+        assertEquals("뉴런 수학Ⅱ · 교재", savedBook.title)
+        val reloadedCourseAfterLink = repo.materials.value.first { it.id == savedCourse.id }
+        assertTrue(savedBook.id in reloadedCourseAfterLink.linkedMaterialIds)
+        assertTrue(savedCourse.id in savedBook.linkedMaterialIds)
 
-        assertEquals(2, item.studyLogs.size)
-        assertEquals(5.0, item.studyLogs.sumOf { it.amountStudied }, 0.001)
-        assertEquals(190, item.studyLogs.sumOf { it.studyDurationMinutes })
+        // 3. 원본 강좌 제목 변경 시 연계 교재 제목 자동 동기화 (교재 분량/단원은 독립 유지)
+        repo.updateMaterial(reloadedCourseAfterLink.copy(title = "2027 뉴런 수학Ⅱ"))
+        val syncedBook = repo.materials.value.first { it.id == savedBook.id }
+        assertEquals("2027 뉴런 수학Ⅱ · 교재", syncedBook.title)
+        assertEquals(280, syncedBook.totalCount)
+        assertEquals(listOf("math_2_ch_2"), syncedBook.selectedChapterIdsBySubject["math_2"])
+
+        // 4. 연계 해제 시 두 자료와 범위는 유지되고 연결 및 제목 연동만 해제
+        repo.unlinkMaterials(savedCourse.id, savedBook.id)
+        val afterUnlinkCourse = repo.materials.value.first { it.id == savedCourse.id }
+        val afterUnlinkBook = repo.materials.value.first { it.id == savedBook.id }
+        assertFalse(savedBook.id in afterUnlinkCourse.linkedMaterialIds)
+        assertFalse(savedCourse.id in afterUnlinkBook.linkedMaterialIds)
+        assertNull(afterUnlinkBook.titleLinkedSourceId)
+        assertEquals("2027 뉴런 수학Ⅱ · 교재", afterUnlinkBook.title)
+
+        // 5. 다시 연결 후 진도 체크 및 학습 로그, 영속성 재로딩 검증
+        repo.linkMaterials(savedCourse.id, savedBook.id)
+        repo.incrementProgress(savedCourse.id, 3)
+        repo.addStudyLog(savedBook.id, amountStudied = 25, durationMinutes = 60, content = "미분법 연습", memo = "")
+
+        val reopenedRepo = ProgressManagementRepository(customStorageFile = storeFile)
+        val persistedCourse = reopenedRepo.materials.value.first { it.id == savedCourse.id }
+        val persistedBook = reopenedRepo.materials.value.first { it.id == savedBook.id }
+        assertEquals(3, persistedCourse.completedCount)
+        assertEquals(25, persistedBook.completedCount)
+        assertEquals(1, persistedBook.studyLogs.size)
+        assertTrue(persistedBook.id in persistedCourse.linkedMaterialIds)
+
+        // 6. 원본 삭제 시 남은 자료의 linkedMaterialIds 정리
+        reopenedRepo.deleteMaterial(savedCourse.id)
+        val remainingBook = reopenedRepo.materials.value.first { it.id == savedBook.id }
+        assertTrue(remainingBook.linkedMaterialIds.isEmpty())
     }
 
     @Test
-    fun categoryHierarchy_supportsUnlimitedDepthAndParentChildRelationships() {
-        val subject = ProgressCategoryNode(
-            id = "subj_math",
-            name = "수학",
-            parentId = null,
-            rootCategory = RootProgressCategory.LEARNING_TAXONOMY,
-            group = ProgressCategoryGroup.SUBJECT,
-            depth = 0
-        )
-        val domain = ProgressCategoryNode(
-            id = "dom_math2",
-            name = "수학Ⅱ",
-            parentId = "subj_math",
-            rootCategory = RootProgressCategory.LEARNING_TAXONOMY,
-            group = ProgressCategoryGroup.LEARNING_DOMAIN,
-            depth = 1
-        )
-        val chapter = ProgressCategoryNode(
-            id = "ch_diff",
-            name = "다항함수의 미분법",
-            parentId = "dom_math2",
-            rootCategory = RootProgressCategory.LEARNING_TAXONOMY,
-            group = ProgressCategoryGroup.LEARNING_CHAPTER,
-            depth = 2
-        )
-        val subChapter = ProgressCategoryNode(
-            id = "ch_diff_sub",
-            name = "도함수의 활용 (극대·극소)",
-            parentId = "ch_diff",
-            rootCategory = RootProgressCategory.LEARNING_TAXONOMY,
-            group = ProgressCategoryGroup.LEARNING_CHAPTER,
-            depth = 3
-        )
+    fun repository_tracksProblemCountsOnlyForBookPastQuestionsOrNJeAndResolvesDisplayMode() {
+        assertEquals(ProgressAllDisplayMode.COMBINED, ProgressAllDisplayMode.fromKey("UNKNOWN"))
+        assertEquals(ProgressAllDisplayMode.VERTICAL_SPLIT, ProgressAllDisplayMode.fromKey("VERTICAL_SPLIT"))
+        assertEquals(ProgressAllDisplayMode.SIDE_BY_SIDE, ProgressAllDisplayMode.fromKey("SIDE_BY_SIDE"))
 
-        assertEquals(0, subject.depth)
-        assertEquals("subj_math", domain.parentId)
-        assertEquals(1, domain.depth)
-        assertEquals("dom_math2", chapter.parentId)
-        assertEquals(2, chapter.depth)
-        assertEquals("ch_diff", subChapter.parentId)
-        assertEquals(3, subChapter.depth)
+        val storeFile = tempFolder.newFile("problem_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+
+        val nJeBook = repo.registerMaterial(
+            draft = LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.BOOK,
+                title = "드릴 수학Ⅱ",
+                totalCount = 240,
+                problemTotalCount = 320,
+                presetKinds = setOf(MaterialKindPreset.N_JE),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_2")
+            )
+        )
+        assertTrue(nJeBook.hasProblemProgress)
+        assertEquals(320, nJeBook.problemTotalCount)
+
+        repo.incrementProblemProgress(nJeBook.id, 15)
+        val reopened = ProgressManagementRepository(customStorageFile = storeFile)
+        val persistedBook = reopened.materials.value.first { it.id == nJeBook.id }
+        assertEquals(15, persistedBook.problemCompletedCount)
+
+        // 강좌에는 문제 수가 저장되지 않아야 함
+        val courseWithIgnoredProblems = repo.registerMaterial(
+            draft = LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.COURSE,
+                title = "드릴 강좌",
+                totalCount = 30,
+                problemTotalCount = 320,
+                presetKinds = setOf(MaterialKindPreset.N_JE),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_2")
+            )
+        )
+        assertFalse(courseWithIgnoredProblems.hasProblemProgress)
+        assertEquals(0, courseWithIgnoredProblems.problemTotalCount)
     }
 }

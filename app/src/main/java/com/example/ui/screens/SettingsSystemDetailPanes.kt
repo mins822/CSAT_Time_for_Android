@@ -78,6 +78,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.CustomSound
+import com.example.data.model.progress.MaterialType
+import com.example.data.model.progress.ProgressAllDisplayMode
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.utils.ViscoelasticAnimatedVisibility
 import com.example.update.PlayUpdateStatus
@@ -97,7 +99,11 @@ internal fun ConvenienceSettingsDetailPane(
     enableTempSaveSettings: Boolean,
     onEnableTempSaveSettingsToggle: (Boolean) -> Unit,
     rememberGroupTimeoutMinutes: Int,
-    onRememberGroupTimeoutChange: (Int) -> Unit
+    onRememberGroupTimeoutChange: (Int) -> Unit,
+    progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.COMBINED,
+    onProgressAllDisplayModeChange: (ProgressAllDisplayMode) -> Unit = {},
+    progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
+    onProgressPrimaryFirstTypeChange: (MaterialType) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         // 1. 전체 검색 카드
@@ -323,6 +329,163 @@ internal fun ConvenienceSettingsDetailPane(
                     valueRange = 0f..30f,
                     steps = 29
                 )
+            }
+        }
+
+        // 4. 진도 관리 '전체' 보기 방식 카드
+        SettingsClothCard(
+            id = "settings_conv_progress_layout_card",
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_conv_progress_layout_card"),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
+            lift = 0.98f
+        ) {
+            val isKo = isKoreanLocale()
+            Column(modifier = Modifier.padding(22.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = tr("진도 관리 전체 보기 방식", "Progress All View Layout"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tr(
+                                "전체 탭에서 강좌와 교재를 함께 보거나 상하·좌우로 분리하여 표시합니다.",
+                                "Choose how courses and textbooks are arranged under All."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.height(16.dp))
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ProgressAllDisplayMode.entries.forEach { modeOption ->
+                        val isSelected = progressAllDisplayMode == modeOption
+                        SettingsClothSubTile(
+                            id = "settings_conv_progress_mode_${modeOption.name}",
+                            onClick = { onProgressAllDisplayModeChange(modeOption) },
+                            shape = CircleShape,
+                            clothShape = ClothLiftShape.Pill,
+                            lift = if (isSelected) 0.72f else 0.48f,
+                            isSelected = isSelected,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_conv_progress_mode_${modeOption.name.lowercase()}")
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 8.dp, vertical = 12.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = if (isKo) modeOption.titleKo else modeOption.titleEn,
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ViscoelasticAnimatedVisibility(
+                    visible = progressAllDisplayMode != ProgressAllDisplayMode.COMBINED
+                ) {
+                    Column(modifier = Modifier.padding(top = 14.dp)) {
+                        Text(
+                            text = if (progressAllDisplayMode == ProgressAllDisplayMode.VERTICAL_SPLIT) {
+                                tr("상하 배치 순서", "Top / Bottom Order")
+                            } else {
+                                tr("좌우 배치 순서", "Left / Right Order")
+                            },
+                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            MaterialType.entries.forEach { primaryCandidate ->
+                                val isSelected = progressPrimaryFirstType == primaryCandidate
+                                val orderLabel = if (progressAllDisplayMode == ProgressAllDisplayMode.VERTICAL_SPLIT) {
+                                    if (primaryCandidate == MaterialType.COURSE) {
+                                        tr("위: 강좌 · 아래: 교재", "Top: Course · Bottom: Book")
+                                    } else {
+                                        tr("위: 교재 · 아래: 강좌", "Top: Book · Bottom: Course")
+                                    }
+                                } else {
+                                    if (primaryCandidate == MaterialType.COURSE) {
+                                        tr("좌: 강좌 · 우: 교재", "Left: Course · Right: Book")
+                                    } else {
+                                        tr("좌: 교재 · 우: 강좌", "Left: Book · Right: Course")
+                                    }
+                                }
+                                SettingsClothSubTile(
+                                    id = "settings_conv_progress_order_${primaryCandidate.name}",
+                                    onClick = { onProgressPrimaryFirstTypeChange(primaryCandidate) },
+                                    shape = CircleShape,
+                                    clothShape = ClothLiftShape.Pill,
+                                    lift = if (isSelected) 0.70f else 0.46f,
+                                    isSelected = isSelected,
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("settings_conv_progress_order_${primaryCandidate.name.lowercase()}")
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(horizontal = 10.dp, vertical = 12.dp),
+                                        contentAlignment = Alignment.Center
+                                    ) {
+                                        Text(
+                                            text = orderLabel,
+                                            style = MaterialTheme.typography.labelMedium.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            color = if (isSelected) {
+                                                MaterialTheme.colorScheme.primary
+                                            } else {
+                                                MaterialTheme.colorScheme.onSurfaceVariant
+                                            },
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
             }
         }
     }
