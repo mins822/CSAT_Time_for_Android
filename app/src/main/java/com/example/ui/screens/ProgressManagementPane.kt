@@ -8,7 +8,10 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -36,6 +39,7 @@ import androidx.compose.material.icons.filled.AddLink
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
@@ -62,7 +66,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
@@ -70,6 +76,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.progress.CurriculumCatalog
 import com.example.data.model.progress.LearningMaterialItem
@@ -78,8 +85,11 @@ import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.ProgressAllDisplayMode
 import com.example.data.model.progress.QuickProgressTarget
 import com.example.data.model.progress.buildSideBySidePairedRows
+import com.example.data.model.subject.UserSubjectEntity
 import com.example.data.repository.ProgressManagementRepository
+import com.example.data.repository.SubjectManagementRepository
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.utils.ViscoelasticRippleIndication
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 
@@ -91,15 +101,23 @@ import com.example.utils.tr
 @Composable
 internal fun ProgressManagementPane(
     cardShape: Shape,
+    contentHorizontalPadding: Dp = 0.dp,
     progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.SIDE_BY_SIDE,
     progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
+    initialMaterialId: String? = null,
+    onConsumedInitialMaterialId: () -> Unit = {},
+    onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,
     onRequestScrollToTop: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
     val isKo = isKoreanLocale()
     val repository = remember { ProgressManagementRepository.getInstance(context) }
+    val subjectRepository = remember { SubjectManagementRepository.getInstance(context) }
     val materials by repository.materials.collectAsState()
+    val userSubjects by subjectRepository.allSubjects.collectAsState(initial = emptyList())
+    val allChapters by subjectRepository.allChapters.collectAsState(initial = emptyList())
+    val userSubjectsById = remember(userSubjects) { userSubjects.associateBy { it.id } }
 
     var activeTabMode by remember { mutableIntStateOf(0) }
     var typeFilter by remember { mutableStateOf<MaterialType?>(null) }
@@ -112,6 +130,18 @@ internal fun ProgressManagementPane(
     var deleteConfirmTarget by remember { mutableStateOf<LearningMaterialItem?>(null) }
     var postSaveLinkedPromptSource by remember { mutableStateOf<LearningMaterialItem?>(null) }
     var logTargetMaterial by remember { mutableStateOf<LearningMaterialItem?>(null) }
+
+    LaunchedEffect(Unit) {
+        subjectRepository.migrateLegacyProgressMaterials()
+    }
+
+    LaunchedEffect(initialMaterialId) {
+        if (!initialMaterialId.isNullOrBlank()) {
+            detailStartInEditMode = false
+            detailMaterialId = initialMaterialId
+            onConsumedInitialMaterialId()
+        }
+    }
 
     val detailMaterial = remember(materials, detailMaterialId) {
         detailMaterialId?.let { id -> materials.firstOrNull { it.id == id } }
@@ -142,6 +172,10 @@ internal fun ProgressManagementPane(
                 allMaterials = materials,
                 cardShape = cardShape,
                 initialEditMode = detailStartInEditMode,
+                userSubjects = userSubjects,
+                allChapters = allChapters,
+                onOpenSubjectManagement = { onOpenSubjectManagement?.invoke(null) },
+                onOpenSubjectDetail = { subjectId -> onOpenSubjectManagement?.invoke(subjectId) },
                 onBack = {
                     detailMaterialId = null
                     detailStartInEditMode = false
@@ -195,11 +229,20 @@ internal fun ProgressManagementPane(
                         Toast.LENGTH_SHORT
                     ).show()
                 },
-                onOpenAddLog = { target -> logTargetMaterial = target }
+                onOpenAddLog = { target -> logTargetMaterial = target },
+                modifier = Modifier.padding(horizontal = contentHorizontalPadding)
             )
         } else {
+            val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+            val selectedTabBg = if (isDark) {
+                Color.White.copy(alpha = 0.10f)
+            } else {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+            }
             Column(
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = contentHorizontalPadding),
                 verticalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 SettingsClothCard(
@@ -213,22 +256,26 @@ internal fun ProgressManagementPane(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        SettingsClothSubTile(
-                            id = "progress_tab_btn_0",
-                            onClick = { activeTabMode = 0 },
-                            isSelected = activeTabMode == 0,
-                            shape = CircleShape,
-                            clothShape = ClothLiftShape.Pill,
-                            lift = if (activeTabMode == 0) 0.68f else 0.44f,
+                        val tab0Interaction = remember { MutableInteractionSource() }
+                        val tab1Interaction = remember { MutableInteractionSource() }
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("progress_tab_items_btn")
+                                .clip(CircleShape)
+                                .background(if (activeTabMode == 0) selectedTabBg else Color.Transparent)
+                                .clickable(
+                                    interactionSource = tab0Interaction,
+                                    indication = null,
+                                    onClick = { activeTabMode = 0 }
+                                )
+                                .indication(tab0Interaction, ViscoelasticRippleIndication)
+                                .testTag("progress_tab_items_btn"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxSize(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
@@ -259,20 +306,22 @@ internal fun ProgressManagementPane(
                             }
                         }
 
-                        SettingsClothSubTile(
-                            id = "progress_tab_btn_1",
-                            onClick = { activeTabMode = 1 },
-                            isSelected = activeTabMode == 1,
-                            shape = CircleShape,
-                            clothShape = ClothLiftShape.Pill,
-                            lift = if (activeTabMode == 1) 0.68f else 0.44f,
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
                                 .height(48.dp)
-                                .testTag("progress_tab_add_btn")
+                                .clip(CircleShape)
+                                .background(if (activeTabMode == 1) selectedTabBg else Color.Transparent)
+                                .clickable(
+                                    interactionSource = tab1Interaction,
+                                    indication = null,
+                                    onClick = { activeTabMode = 1 }
+                                )
+                                .indication(tab1Interaction, ViscoelasticRippleIndication)
+                                .testTag("progress_tab_add_btn"),
+                            contentAlignment = Alignment.Center
                         ) {
                             Row(
-                                modifier = Modifier.fillMaxSize(),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.Center
                             ) {
@@ -308,6 +357,7 @@ internal fun ProgressManagementPane(
                 if (activeTabMode == 0) {
                     ProgressStatusOverviewSection(
                         materials = materials,
+                        userSubjectsById = userSubjectsById,
                         typeFilter = typeFilter,
                         allDisplayMode = progressAllDisplayMode,
                         primaryFirstType = progressPrimaryFirstType,
@@ -355,7 +405,11 @@ internal fun ProgressManagementPane(
                                     ),
                                     Toast.LENGTH_SHORT
                                 ).show()
-                                postSaveLinkedPromptSource = saved
+                                if (saved.materialType == MaterialType.SELF_STUDY) {
+                                    activeTabMode = 0
+                                } else {
+                                    postSaveLinkedPromptSource = saved
+                                }
                             } else {
                                 Toast.makeText(
                                     context,
@@ -369,7 +423,10 @@ internal fun ProgressManagementPane(
                                 activeTabMode = 0
                             }
                         },
-                        cardShape = cardShape
+                        cardShape = cardShape,
+                        userSubjects = userSubjects,
+                        allChapters = allChapters,
+                        onOpenSubjectManagement = { onOpenSubjectManagement?.invoke(null) }
                     )
                 }
             }
@@ -618,18 +675,20 @@ private fun MaterialLongPressOptionsDialog(
                     onClick = onEdit,
                     modifier = Modifier.testTag("progress_long_press_edit_btn")
                 )
-                LongPressActionPill(
-                    icon = Icons.Filled.AddLink,
-                    label = tr("연계 $oppositeLabel 추가", "Add Linked $oppositeLabel"),
-                    onClick = onAddLinkedNew,
-                    modifier = Modifier.testTag("progress_long_press_add_linked_btn")
-                )
-                if (hasExistingUnlinked) {
+                if (material.materialType != MaterialType.SELF_STUDY) {
                     LongPressActionPill(
-                        icon = Icons.Filled.Link,
-                        label = tr("기존 $oppositeLabel 연결", "Link Existing $oppositeLabel"),
-                        onClick = onLinkExisting
+                        icon = Icons.Filled.AddLink,
+                        label = tr("연계 $oppositeLabel 추가", "Add Linked $oppositeLabel"),
+                        onClick = onAddLinkedNew,
+                        modifier = Modifier.testTag("progress_long_press_add_linked_btn")
                     )
+                    if (hasExistingUnlinked) {
+                        LongPressActionPill(
+                            icon = Icons.Filled.Link,
+                            label = tr("기존 $oppositeLabel 연결", "Link Existing $oppositeLabel"),
+                            onClick = onLinkExisting
+                        )
+                    }
                 }
                 LongPressActionPill(
                     icon = Icons.Filled.History,
@@ -704,9 +763,11 @@ private fun LongPressActionPill(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun ProgressStatusOverviewSection(
     materials: List<LearningMaterialItem>,
+    userSubjectsById: Map<String, UserSubjectEntity>,
     typeFilter: MaterialType?,
     allDisplayMode: ProgressAllDisplayMode,
     primaryFirstType: MaterialType,
@@ -735,8 +796,8 @@ private fun ProgressStatusOverviewSection(
             id = "progress_summary_stats_card",
             modifier = Modifier.fillMaxWidth(),
             shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(32.dp),
-            lift = 0.96f,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
+            lift = 0.98f,
             verticalArrangement = Arrangement.Top
         ) {
             Row(
@@ -759,8 +820,8 @@ private fun ProgressStatusOverviewSection(
                     .fillMaxWidth()
                     .testTag("progress_empty_state_card"),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.94f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
                 Column(
@@ -799,10 +860,10 @@ private fun ProgressStatusOverviewSection(
             return
         }
 
-        Row(
+        FlowRow(
             modifier = Modifier.fillMaxWidth(),
             horizontalArrangement = Arrangement.spacedBy(8.dp),
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(8.dp)
         ) {
             ClothPillChip(
                 id = "progress_filter_all",
@@ -814,27 +875,31 @@ private fun ProgressStatusOverviewSection(
             )
             MaterialType.entries.forEach { type ->
                 val count = materials.count { it.materialType == type }
-                ClothPillChip(
-                    id = "progress_filter_${type.name}",
-                    text = "${if (isKo) type.titleKo else type.titleEn} · $count",
-                    selected = typeFilter == type,
-                    onClick = { onSelectTypeFilter(if (typeFilter == type) null else type) },
-                    showCheckIcon = false,
-                    modifier = Modifier.testTag("progress_filter_${type.name.lowercase()}")
-                )
+                if (type != MaterialType.SELF_STUDY || count > 0) {
+                    ClothPillChip(
+                        id = "progress_filter_${type.name}",
+                        text = "${if (isKo) type.titleKo else type.titleEn} · $count",
+                        selected = typeFilter == type,
+                        onClick = { onSelectTypeFilter(if (typeFilter == type) null else type) },
+                        showCheckIcon = false,
+                        modifier = Modifier.testTag("progress_filter_${type.name.lowercase()}")
+                    )
+                }
             }
         }
 
         if (typeFilter == null && allDisplayMode != ProgressAllDisplayMode.COMBINED) {
-            val firstType = primaryFirstType
+            val firstType = if (primaryFirstType == MaterialType.SELF_STUDY) MaterialType.COURSE else primaryFirstType
             val secondType = firstType.opposite
             val firstItems = remember(materials, firstType) { materials.filter { it.materialType == firstType } }
             val secondItems = remember(materials, secondType) { materials.filter { it.materialType == secondType } }
+            val selfStudyItems = remember(materials) { materials.filter { it.materialType == MaterialType.SELF_STUDY } }
 
             if (allDisplayMode == ProgressAllDisplayMode.VERTICAL_SPLIT) {
                 SplitGroupSection(
                     type = firstType,
                     items = firstItems,
+                    userSubjectsById = userSubjectsById,
                     isKo = isKo,
                     cardShape = cardShape,
                     onOpenDetail = onOpenDetail,
@@ -847,6 +912,7 @@ private fun ProgressStatusOverviewSection(
                 SplitGroupSection(
                     type = secondType,
                     items = secondItems,
+                    userSubjectsById = userSubjectsById,
                     isKo = isKo,
                     cardShape = cardShape,
                     onOpenDetail = onOpenDetail,
@@ -904,6 +970,7 @@ private fun ProgressStatusOverviewSection(
                                     firstItems.forEach { item ->
                                         LearningMaterialCard(
                                             item = item,
+                                            userSubjectsById = userSubjectsById,
                                             isKo = isKo,
                                             cardShape = cardShape,
                                             isCompact = true,
@@ -927,6 +994,7 @@ private fun ProgressStatusOverviewSection(
                                     secondItems.forEach { item ->
                                         LearningMaterialCard(
                                             item = item,
+                                            userSubjectsById = userSubjectsById,
                                             isKo = isKo,
                                             cardShape = cardShape,
                                             isCompact = true,
@@ -955,6 +1023,7 @@ private fun ProgressStatusOverviewSection(
                                 if (leftItem != null) {
                                     LearningMaterialCard(
                                         item = leftItem,
+                                        userSubjectsById = userSubjectsById,
                                         isKo = isKo,
                                         cardShape = cardShape,
                                         isCompact = true,
@@ -973,6 +1042,7 @@ private fun ProgressStatusOverviewSection(
                                 if (rightItem != null) {
                                     LearningMaterialCard(
                                         item = rightItem,
+                                        userSubjectsById = userSubjectsById,
                                         isKo = isKo,
                                         cardShape = cardShape,
                                         isCompact = true,
@@ -992,10 +1062,28 @@ private fun ProgressStatusOverviewSection(
                     }
                 }
             }
+
+            if (selfStudyItems.isNotEmpty()) {
+                SplitGroupSection(
+                    type = MaterialType.SELF_STUDY,
+                    items = selfStudyItems,
+                    userSubjectsById = userSubjectsById,
+                    isKo = isKo,
+                    cardShape = cardShape,
+                    onOpenDetail = onOpenDetail,
+                    onLongPressItem = onLongPressItem,
+                    onQuickIncrement = onQuickIncrement,
+                    onQuickIncrementProblem = onQuickIncrementProblem,
+                    onQuickIncrementSeries = onQuickIncrementSeries,
+                    onOpenAddLog = onOpenAddLog
+                )
+            }
         } else if (filtered.isEmpty()) {
-            Surface(
-                shape = RoundedCornerShape(24.dp),
-                color = colorScheme.surfaceVariant.copy(alpha = 0.45f),
+            SettingsClothCard(
+                id = "progress_filtered_empty_card",
+                shape = cardShape,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Box(
@@ -1015,6 +1103,7 @@ private fun ProgressStatusOverviewSection(
             filtered.forEach { item ->
                 LearningMaterialCard(
                     item = item,
+                    userSubjectsById = userSubjectsById,
                     isKo = isKo,
                     cardShape = cardShape,
                     isCompact = false,
@@ -1034,6 +1123,7 @@ private fun ProgressStatusOverviewSection(
 private fun SplitGroupSection(
     type: MaterialType,
     items: List<LearningMaterialItem>,
+    userSubjectsById: Map<String, UserSubjectEntity>,
     isKo: Boolean,
     cardShape: Shape,
     onOpenDetail: (LearningMaterialItem) -> Unit,
@@ -1051,6 +1141,7 @@ private fun SplitGroupSection(
             items.forEach { item ->
                 LearningMaterialCard(
                     item = item,
+                    userSubjectsById = userSubjectsById,
                     isKo = isKo,
                     cardShape = cardShape,
                     isCompact = false,
@@ -1073,9 +1164,10 @@ private fun SectionTitlePill(
     isKo: Boolean
 ) {
     val label = if (isKo) type.titleKo else type.titleEn
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     Surface(
         shape = CircleShape,
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        color = if (isDark) Color.White.copy(alpha = 0.08f) else Color.Black.copy(alpha = 0.05f)
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
@@ -1083,10 +1175,10 @@ private fun SectionTitlePill(
             horizontalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             Icon(
-                imageVector = if (type == MaterialType.COURSE) {
-                    Icons.Filled.PlayCircleOutline
-                } else {
-                    Icons.AutoMirrored.Filled.MenuBook
+                imageVector = when (type) {
+                    MaterialType.COURSE -> Icons.Filled.PlayCircleOutline
+                    MaterialType.BOOK -> Icons.AutoMirrored.Filled.MenuBook
+                    MaterialType.SELF_STUDY -> Icons.Filled.EditNote
                 },
                 contentDescription = null,
                 tint = MaterialTheme.colorScheme.primary,
@@ -1107,9 +1199,11 @@ private fun EmptyColumnPlaceholder(
     isKo: Boolean
 ) {
     val label = if (isKo) type.titleKo else type.titleEn
-    Surface(
-        shape = RoundedCornerShape(24.dp),
-        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.28f),
+    SettingsClothCard(
+        id = "progress_empty_col_${type.name}",
+        shape = RoundedCornerShape(28.dp),
+        clothShape = ClothLiftShape.RoundedRect(28.dp),
+        lift = 0.98f,
         modifier = Modifier.fillMaxWidth()
     ) {
         Box(
@@ -1148,6 +1242,7 @@ private fun SummaryMetricItem(label: String, value: String) {
 @Composable
 private fun LearningMaterialCard(
     item: LearningMaterialItem,
+    userSubjectsById: Map<String, UserSubjectEntity>,
     isKo: Boolean,
     cardShape: Shape,
     isCompact: Boolean,
@@ -1163,12 +1258,16 @@ private fun LearningMaterialCard(
     val typeLabel = if (isKo) item.materialType.titleKo else item.materialType.titleEn
     val unitLabel = if (isKo) item.materialType.unitKo else item.materialType.unitEn
     val metaText = listOf(item.institution, item.instructor).filter { it.isNotBlank() }.joinToString(" · ")
-    val subjectSummary = remember(item, isKo) {
-        item.selectedSubjectIds.mapNotNull { subjId ->
-            val subj = CurriculumCatalog.findSubject(subjId) ?: return@mapNotNull null
-            val chCount = item.selectedChapterIdsBySubject[subjId]?.size ?: subj.chapters.size
-            val subjName = if (isKo) subj.titleKo else subj.titleEn
-            if (isKo) "$subjName ${chCount}단원" else "$subjName $chCount"
+    val subjectSummary = remember(item, userSubjectsById, isKo) {
+        item.selectedSubjectIds.map { subjId ->
+            val info = resolveSubjectDisplayInfo(subjId, userSubjectsById, isKo)
+            val chCount = item.selectedChapterIdsBySubject[subjId]?.size ?: 0
+            val suffix = if (chCount > 0) {
+                if (isKo) " ${chCount}단원" else " $chCount"
+            } else {
+                ""
+            }
+            "${info.title}$suffix"
         }.joinToString(", ")
     }
     val seriesCfg = item.seriesConfig
@@ -1183,9 +1282,9 @@ private fun LearningMaterialCard(
         modifier = modifier
             .fillMaxWidth()
             .testTag("progress_item_card_${item.id}"),
-        shape = if (isCompact) RoundedCornerShape(26.dp) else cardShape,
-        clothShape = ClothLiftShape.RoundedRect(if (isCompact) 26.dp else 32.dp),
-        lift = 0.96f,
+        shape = if (isCompact) RoundedCornerShape(28.dp) else cardShape,
+        clothShape = ClothLiftShape.RoundedRect(if (isCompact) 28.dp else 40.dp),
+        lift = 0.98f,
         verticalArrangement = Arrangement.Top
     ) {
         Column(
@@ -1213,10 +1312,10 @@ private fun LearningMaterialCard(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Icon(
-                                imageVector = if (item.materialType == MaterialType.COURSE) {
-                                    Icons.Filled.PlayCircleOutline
-                                } else {
-                                    Icons.AutoMirrored.Filled.MenuBook
+                                imageVector = when (item.materialType) {
+                                    MaterialType.COURSE -> Icons.Filled.PlayCircleOutline
+                                    MaterialType.BOOK -> Icons.AutoMirrored.Filled.MenuBook
+                                    MaterialType.SELF_STUDY -> Icons.Filled.EditNote
                                 },
                                 contentDescription = null,
                                 tint = colorScheme.primary,
@@ -1357,10 +1456,11 @@ private fun LearningMaterialCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
                     verticalArrangement = Arrangement.spacedBy(4.dp)
                 ) {
+                    val isDarkCard = colorScheme.background.luminance() < 0.5f
                     item.presetKinds.forEach { preset ->
                         Surface(
                             shape = CircleShape,
-                            color = colorScheme.surfaceVariant.copy(alpha = 0.65f)
+                            color = if (isDarkCard) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f)
                         ) {
                             Text(
                                 text = if (isKo) preset.titleKo else preset.titleEn,

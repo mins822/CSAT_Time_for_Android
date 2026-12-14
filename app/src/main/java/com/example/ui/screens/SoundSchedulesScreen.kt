@@ -73,7 +73,6 @@ import com.example.ui.components.clothLiftElement
 import com.example.ui.components.GroupCard
 import com.example.ui.components.GroupCardSummary
 import com.example.ui.components.M3DialogOptionTile
-import com.example.ui.components.SamsungBanner
 import com.example.ui.components.ScheduleCard
 import com.example.ui.components.ShiftGroupAlarmsDialog
 import com.example.ui.components.TimeCache

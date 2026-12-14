@@ -156,6 +156,7 @@ fun BasePageLayout(
     description: String? = null,
     options: (@Composable RowScope.() -> Unit)? = null,
     floatingActionButton: (@Composable () -> Unit)? = null,
+    horizontalPadding: Dp = AppDesignDimensions.ScreenHorizontalPadding,
     modifier: Modifier = Modifier,
     content: @Composable BoxScope.() -> Unit
 ) {
@@ -177,7 +178,7 @@ fun BasePageLayout(
                 modifier = Modifier
                     .fillMaxSize()
                     .widthIn(max = maxContentWidth)
-                    .padding(horizontal = AppDesignDimensions.ScreenHorizontalPadding),
+                    .padding(horizontal = horizontalPadding),
                 contentAlignment = Alignment.TopCenter
             ) {
                 Column(

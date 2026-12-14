@@ -20,12 +20,19 @@ enum class MaterialType(
         titleEn = "Textbook",
         unitKo = "쪽",
         unitEn = "Pages"
+    ),
+    SELF_STUDY(
+        titleKo = "자율 학습",
+        titleEn = "Self Study",
+        unitKo = "항목",
+        unitEn = "Items"
     );
 
     val opposite: MaterialType
         get() = when (this) {
             COURSE -> BOOK
             BOOK -> COURSE
+            SELF_STUDY -> BOOK
         }
 }
 
@@ -526,14 +533,13 @@ fun buildSideBySidePairedRows(
     materials: List<LearningMaterialItem>,
     primaryFirstType: MaterialType = MaterialType.COURSE
 ): List<SideBySideMaterialRow> {
-    val leftType = primaryFirstType
-    val rightType = primaryFirstType.opposite
+    val leftType = if (primaryFirstType == MaterialType.SELF_STUDY) MaterialType.COURSE else primaryFirstType
+    val rightType = leftType.opposite
     val leftItems = materials.filter { it.materialType == leftType }
     val rightItems = materials.filter { it.materialType == rightType }
+    val selfStudyItems = materials.filter { it.materialType == MaterialType.SELF_STUDY }
 
-    if (leftItems.isEmpty() && rightItems.isEmpty()) return emptyList()
-    if (leftItems.isEmpty()) return rightItems.map { SideBySideMaterialRow(left = null, right = it) }
-    if (rightItems.isEmpty()) return leftItems.map { SideBySideMaterialRow(left = it, right = null) }
+    if (leftItems.isEmpty() && rightItems.isEmpty() && selfStudyItems.isEmpty()) return emptyList()
 
     fun areLinked(a: LearningMaterialItem, b: LearningMaterialItem): Boolean =
         b.id in a.linkedMaterialIds || a.id in b.linkedMaterialIds
@@ -574,7 +580,49 @@ fun buildSideBySidePairedRows(
         }
     }
 
+    var idx = 0
+    while (idx < selfStudyItems.size) {
+        val leftSelf = selfStudyItems[idx]
+        val rightSelf = selfStudyItems.getOrNull(idx + 1)
+        rows.add(SideBySideMaterialRow(left = leftSelf, right = rightSelf, isLinkedPair = false))
+        idx += 2
+    }
+
     return rows
+}
+
+/**
+ * 입시 기관 / 강사 이름 이전 입력값 추천 필터:
+ * - 입력창이 비어 있으면 빈 목록 반환
+ * - 부분 일치(접두 일치 우선) 항목을 반환하며, 입력값과 완전히 동일한 항목은 제외
+ */
+fun filterAutocompleteSuggestions(
+    query: String,
+    candidates: List<String>,
+    maxCount: Int = 5
+): List<String> {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty() || candidates.isEmpty()) return emptyList()
+
+    val normalizedCandidates = candidates
+        .asSequence()
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .distinct()
+        .toList()
+
+    val startsWithMatches = mutableListOf<String>()
+    val containsMatches = mutableListOf<String>()
+
+    for (candidate in normalizedCandidates) {
+        if (candidate.equals(trimmed, ignoreCase = true)) continue
+        when {
+            candidate.startsWith(trimmed, ignoreCase = true) -> startsWithMatches.add(candidate)
+            candidate.contains(trimmed, ignoreCase = true) -> containsMatches.add(candidate)
+        }
+    }
+
+    return (startsWithMatches + containsMatches).take(maxCount)
 }
 
 /**
@@ -600,7 +648,7 @@ data class LinkedMaterialDraft(
                         it == MaterialKindPreset.MOCK_EXAM ||
                         it == MaterialKindPreset.EBS_LINKED
                 }
-                MaterialType.COURSE -> base.filterTo(linkedSetOf()) {
+                MaterialType.COURSE, MaterialType.SELF_STUDY -> base.filterTo(linkedSetOf()) {
                     it == MaterialKindPreset.CONCEPT_COURSE ||
                         it == MaterialKindPreset.PAST_QUESTIONS ||
                         it == MaterialKindPreset.N_JE ||
@@ -1064,7 +1112,8 @@ object CurriculumCatalog {
         subjectMap[subjectId]?.chapters?.firstOrNull { it.id == chapterId }
 
     /**
-     * 사용자가 단원을 선택하지 않은 과목에 대해서는 해당 과목의 전체 단원을 자동으로 선택하여 반환합니다.
+     * 사용자가 단원을 선택하지 않은 표준 과목에 대해서는 해당 과목의 전체 단원을 자동으로 선택하며,
+     * 사용자 정의 과목이나 사용자 정의 단원 ID도 누락 없이 보존합니다.
      */
     fun resolveChaptersToSave(
         selectedSubjectIds: Set<String>,
@@ -1072,16 +1121,22 @@ object CurriculumCatalog {
     ): Map<String, List<String>> {
         val resolved = linkedMapOf<String, List<String>>()
         for (subjectId in selectedSubjectIds) {
-            val spec = subjectMap[subjectId] ?: continue
-            val validChapterIds = spec.chapters.map { it.id }.toSet()
-            val explicitSelected = rawSelectedChapterIdsBySubject[subjectId]
+            val rawExplicit = rawSelectedChapterIdsBySubject[subjectId]
                 .orEmpty()
-                .filter { it in validChapterIds }
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
                 .distinct()
-            resolved[subjectId] = if (explicitSelected.isEmpty()) {
-                spec.chapters.map { it.id }
+            val spec = subjectMap[subjectId]
+            if (spec != null) {
+                resolved[subjectId] = if (rawExplicit.isEmpty()) {
+                    spec.chapters.map { it.id }
+                } else {
+                    rawExplicit
+                }
             } else {
-                explicitSelected
+                if (rawExplicit.isNotEmpty()) {
+                    resolved[subjectId] = rawExplicit
+                }
             }
         }
         return resolved

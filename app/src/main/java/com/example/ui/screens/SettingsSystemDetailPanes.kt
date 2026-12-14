@@ -434,7 +434,7 @@ internal fun ConvenienceSettingsDetailPane(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            MaterialType.entries.forEach { primaryCandidate ->
+                            listOf(MaterialType.COURSE, MaterialType.BOOK).forEach { primaryCandidate ->
                                 val isSelected = progressPrimaryFirstType == primaryCandidate
                                 val orderLabel = if (progressAllDisplayMode == ProgressAllDisplayMode.VERTICAL_SPLIT) {
                                     if (primaryCandidate == MaterialType.COURSE) {
@@ -2289,8 +2289,10 @@ internal fun AppInfoSettingsDetailPane(
 
                 Spacer(modifier = Modifier.height(12.dp))
 
+                val isTransferringUpdate = playUpdateUiState.status == PlayUpdateStatus.DOWNLOADING ||
+                    playUpdateUiState.status == PlayUpdateStatus.INSTALLING
+
                 val actionTitle = when (playUpdateUiState.status) {
-                    PlayUpdateStatus.CHECKING -> tr("업데이트 확인 중…", "Checking for updates…")
                     PlayUpdateStatus.DOWNLOADING -> tr("업데이트 다운로드 중…", "Downloading update…")
                     PlayUpdateStatus.INSTALLING -> tr("업데이트 설치 중…", "Installing update…")
                     PlayUpdateStatus.UPDATE_AVAILABLE -> tr("Play 스토어 업데이트 설치", "Install Play Store update")
@@ -2351,15 +2353,15 @@ internal fun AppInfoSettingsDetailPane(
                             )
                         }
                         Spacer(modifier = Modifier.width(10.dp))
-                        if (playUpdateUiState.isBusy) {
+                        if (isTransferringUpdate) {
                             CircularProgressIndicator(
                                 modifier = Modifier.size(18.dp),
                                 strokeWidth = 2.dp
                             )
                         } else {
                             val trailingIcon = when (playUpdateUiState.status) {
-                                PlayUpdateStatus.UPDATE_AVAILABLE -> Icons.Default.Download
-                                PlayUpdateStatus.UP_TO_DATE -> Icons.Default.CheckCircle
+                                PlayUpdateStatus.UPDATE_AVAILABLE,
+                                PlayUpdateStatus.DOWNLOADED -> Icons.Default.Download
                                 else -> Icons.Default.Refresh
                             }
                             Icon(

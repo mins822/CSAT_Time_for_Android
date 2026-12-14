@@ -10,21 +10,159 @@ import androidx.room.migration.Migration
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
+import com.example.data.model.subject.LearningMaterialRelationEntity
+import com.example.data.model.subject.LearningRecordEntity
+import com.example.data.model.subject.SubjectChapterEntity
+import com.example.data.model.subject.SubjectChapterProgressEntity
+import com.example.data.model.subject.SubjectGoalEntity
+import com.example.data.model.subject.UserSubjectEntity
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 
 @Database(
-    entities = [SoundSchedule::class, SoundGroup::class, CustomSound::class],
-    version = 15,
+    entities = [
+        SoundSchedule::class,
+        SoundGroup::class,
+        CustomSound::class,
+        UserSubjectEntity::class,
+        SubjectChapterEntity::class,
+        SubjectGoalEntity::class,
+        LearningMaterialRelationEntity::class,
+        SubjectChapterProgressEntity::class,
+        LearningRecordEntity::class
+    ],
+    version = 16,
     exportSchema = false
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
 
     abstract fun soundDao(): SoundDao
+    abstract fun subjectManagementDao(): SubjectManagementDao
 
     companion object {
+        val MIGRATION_15_16 = object : Migration(15, 16) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `user_subjects` (
+                        `id` TEXT NOT NULL,
+                        `curriculumSubjectId` TEXT,
+                        `areaId` TEXT NOT NULL,
+                        `name` TEXT NOT NULL,
+                        `displayName` TEXT,
+                        `curriculumId` TEXT,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_user_subjects_areaId` ON `user_subjects` (`areaId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_user_subjects_curriculumSubjectId` ON `user_subjects` (`curriculumSubjectId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_user_subjects_sortOrder` ON `user_subjects` (`sortOrder`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_user_subjects_isActive` ON `user_subjects` (`isActive`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `subject_chapters` (
+                        `id` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `curriculumChapterId` TEXT,
+                        `parentId` TEXT,
+                        `name` TEXT NOT NULL,
+                        `level` INTEGER NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `isActive` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_subject_chapters_subjectId` ON `subject_chapters` (`subjectId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_subject_chapters_parentId` ON `subject_chapters` (`parentId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_subject_chapters_curriculumChapterId` ON `subject_chapters` (`curriculumChapterId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_subject_chapters_subjectId_sortOrder` ON `subject_chapters` (`subjectId`, `sortOrder`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `subject_goals` (
+                        `id` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `targetDate` INTEGER,
+                        `targetDescription` TEXT,
+                        `isCompleted` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_subject_goals_subjectId` ON `subject_goals` (`subjectId`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `learning_material_relations` (
+                        `id` TEXT NOT NULL,
+                        `materialId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `chapterId` TEXT,
+                        `relationType` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_material_relations_materialId` ON `learning_material_relations` (`materialId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_material_relations_subjectId` ON `learning_material_relations` (`subjectId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_material_relations_chapterId` ON `learning_material_relations` (`chapterId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_material_relations_materialId_subjectId` ON `learning_material_relations` (`materialId`, `subjectId`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `subject_chapter_progress` (
+                        `id` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        `chapterId` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `memo` TEXT,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_subject_chapter_progress_subjectId` ON `subject_chapter_progress` (`subjectId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_subject_chapter_progress_chapterId` ON `subject_chapter_progress` (`chapterId`)")
+                database.execSQL("CREATE UNIQUE INDEX IF NOT EXISTS `index_subject_chapter_progress_subjectId_chapterId` ON `subject_chapter_progress` (`subjectId`, `chapterId`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `learning_records` (
+                        `id` TEXT NOT NULL,
+                        `materialId` TEXT,
+                        `materialTitleSnapshot` TEXT NOT NULL,
+                        `subjectId` TEXT,
+                        `linkedSubjectIdsCsv` TEXT NOT NULL,
+                        `chapterId` TEXT,
+                        `startedAt` INTEGER,
+                        `completedAt` INTEGER,
+                        `durationSeconds` INTEGER NOT NULL,
+                        `amountStudied` INTEGER NOT NULL,
+                        `content` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_materialId` ON `learning_records` (`materialId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_subjectId` ON `learning_records` (`subjectId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_chapterId` ON `learning_records` (`chapterId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_createdAt` ON `learning_records` (`createdAt`)")
+            }
+        }
+
         val MIGRATION_14_15 = object : Migration(14, 15) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("ALTER TABLE `sound_schedules` ADD COLUMN `bellSequenceConfigJson` TEXT DEFAULT NULL")
@@ -107,7 +245,7 @@ abstract class AppDatabase : RoomDatabase() {
                     "media_sound_alarm_db"
                 )
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_6_7, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15)
+                .addMigrations(MIGRATION_6_7, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
                 .fallbackToDestructiveMigration()
                 .addCallback(DatabaseCallback(context))
                 .build()

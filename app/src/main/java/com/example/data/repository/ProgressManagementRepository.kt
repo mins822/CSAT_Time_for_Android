@@ -25,6 +25,13 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.UUID
+import java.util.concurrent.CopyOnWriteArrayList
+
+interface ProgressMaterialChangeListener {
+    fun onMaterialUpserted(material: LearningMaterialItem) {}
+    fun onMaterialDeleted(materialId: String) {}
+    fun onStudyLogRecorded(material: LearningMaterialItem, log: StudyLogEntry) {}
+}
 
 /**
  * 진도 관리(Progress Management) 강좌·교재 저장소 (Schema v2)
@@ -51,6 +58,18 @@ class ProgressManagementRepository(
 
     private val _materials = MutableStateFlow<List<LearningMaterialItem>>(emptyList())
     val materials: StateFlow<List<LearningMaterialItem>> = _materials.asStateFlow()
+
+    private val changeListeners = CopyOnWriteArrayList<ProgressMaterialChangeListener>()
+
+    fun addChangeListener(listener: ProgressMaterialChangeListener) {
+        if (!changeListeners.contains(listener)) {
+            changeListeners.add(listener)
+        }
+    }
+
+    fun removeChangeListener(listener: ProgressMaterialChangeListener) {
+        changeListeners.remove(listener)
+    }
 
     init {
         loadFromDiskSync()
@@ -228,7 +247,9 @@ class ProgressManagementRepository(
             val sanitized = sanitizeLinks(currentList)
             _materials.value = sanitized
             schedulePersist(sanitized)
-            return sanitized.first { it.id == savedItem.id }
+            val persisted = sanitized.first { it.id == savedItem.id }
+            changeListeners.forEach { it.onMaterialUpserted(persisted) }
+            return persisted
         }
     }
 
@@ -340,7 +361,38 @@ class ProgressManagementRepository(
             val sanitized = sanitizeLinks(currentList)
             _materials.value = sanitized
             schedulePersist(sanitized)
-            return sanitized.first { it.id == savedItem.id }
+            val persisted = sanitized.first { it.id == savedItem.id }
+            changeListeners.forEach { it.onMaterialUpserted(persisted) }
+            return persisted
+        }
+    }
+
+    /**
+     * 학습 자료와 특정 과목의 연결만 해제합니다.
+     * 자료 원본, 진도, 학습 기록은 유지됩니다.
+     */
+    fun detachSubjectFromMaterial(materialId: String, subjectId: String): LearningMaterialItem? {
+        synchronized(stateLock) {
+            val now = System.currentTimeMillis()
+            var updatedItem: LearningMaterialItem? = null
+            val updated = _materials.value.map { item ->
+                if (item.id == materialId && subjectId in item.selectedSubjectIds) {
+                    val remainingSubjects = item.selectedSubjectIds - subjectId
+                    val remainingChapters = item.selectedChapterIdsBySubject - subjectId
+                    item.copy(
+                        selectedSubjectIds = remainingSubjects,
+                        selectedChapterIdsBySubject = remainingChapters,
+                        updatedAt = now
+                    ).also { updatedItem = it }
+                } else {
+                    item
+                }
+            }
+            if (updatedItem != null) {
+                _materials.value = updated
+                schedulePersist(updated)
+            }
+            return updatedItem
         }
     }
 
@@ -415,6 +467,7 @@ class ProgressManagementRepository(
                 }
             _materials.value = updated
             schedulePersist(updated)
+            changeListeners.forEach { it.onMaterialDeleted(materialId) }
         }
     }
 
@@ -641,6 +694,9 @@ class ProgressManagementRepository(
             }
             _materials.value = updated
             schedulePersist(updated)
+            updated.firstOrNull { it.id == materialId }?.let { updatedMaterial ->
+                changeListeners.forEach { it.onStudyLogRecorded(updatedMaterial, newLog) }
+            }
         }
     }
 

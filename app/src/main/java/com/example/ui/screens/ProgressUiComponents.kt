@@ -88,6 +88,7 @@ import com.example.utils.tr
  * - 각진 OutlinedTextField 테두리나 불필요한 예시 placeholder 텍스트를 제거하고
  *   부드러운 ClothLift 음영과 깔끔한 내부 입력 필드로 구성됩니다.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun ClothPillTextField(
     id: String,
@@ -99,6 +100,7 @@ internal fun ClothPillTextField(
     suffixLabel: String? = null,
     badgeLabel: String? = null,
     helperText: String? = null,
+    suggestions: List<String> = emptyList(),
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done
 ) {
@@ -232,6 +234,31 @@ internal fun ClothPillTextField(
                             modifier = Modifier.size(16.dp)
                         )
                     }
+                }
+            }
+        }
+
+        AnimatedVisibility(
+            visible = !readOnly && suggestions.isNotEmpty(),
+            enter = fadeIn(tween(140)) + expandVertically(),
+            exit = fadeOut(tween(110)) + shrinkVertically()
+        ) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 2.dp),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                suggestions.forEachIndexed { idx, candidate ->
+                    ClothPillChip(
+                        id = "${id}_suggestion_$idx",
+                        text = candidate,
+                        selected = false,
+                        showCheckIcon = false,
+                        onClick = { onValueChange(candidate) },
+                        modifier = Modifier.testTag("${id}_suggestion_$idx")
+                    )
                 }
             }
         }
@@ -992,8 +1019,8 @@ internal fun ProgressSeriesEditorCard(
         id = "${idPrefix}_series_card",
         modifier = modifier.fillMaxWidth(),
         shape = cardShape,
-        clothShape = ClothLiftShape.RoundedRect(32.dp),
-        lift = 0.96f,
+        clothShape = ClothLiftShape.RoundedRect(40.dp),
+        lift = 0.98f,
         verticalArrangement = Arrangement.Top
     ) {
         Box(modifier = Modifier.fillMaxWidth().padding(20.dp)) {

@@ -60,7 +60,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -74,6 +76,9 @@ import com.example.data.model.progress.MaterialKindPreset
 import com.example.data.model.progress.MaterialSeriesConfig
 import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.QuickProgressTarget
+import com.example.data.model.progress.filterAutocompleteSuggestions
+import com.example.data.model.subject.SubjectChapterEntity
+import com.example.data.model.subject.UserSubjectEntity
 import com.example.ui.components.ClothLiftShape
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
@@ -90,6 +95,10 @@ internal fun ProgressMaterialDetailPane(
     allMaterials: List<LearningMaterialItem>,
     cardShape: Shape,
     initialEditMode: Boolean = false,
+    userSubjects: List<UserSubjectEntity> = emptyList(),
+    allChapters: List<SubjectChapterEntity> = emptyList(),
+    onOpenSubjectManagement: (() -> Unit)? = null,
+    onOpenSubjectDetail: ((String) -> Unit)? = null,
     onBack: () -> Unit,
     onSelectMaterial: (LearningMaterialItem) -> Unit,
     onUpdateMaterial: (LearningMaterialItem) -> Unit,
@@ -108,6 +117,8 @@ internal fun ProgressMaterialDetailPane(
     val context = LocalContext.current
     val isKo = isKoreanLocale()
     val colorScheme = MaterialTheme.colorScheme
+    val userSubjectsById = remember(userSubjects) { userSubjects.associateBy { it.id } }
+    val chaptersById = remember(allChapters) { allChapters.associateBy { it.id } }
 
     var isEditMode by remember(material.id, initialEditMode) { mutableStateOf(initialEditMode) }
     var showDeleteConfirm by remember(material.id) { mutableStateOf(false) }
@@ -261,19 +272,11 @@ internal fun ProgressMaterialDetailPane(
         if (parsedTotal <= 0 && parsedProbTotal <= 0 && finalSeries == null) {
             Toast.makeText(
                 context,
-                if (material.materialType == MaterialType.COURSE) {
-                    context.tr("강의 수 또는 시즌별 강의 수를 1 이상 입력해 주세요.", "Enter at least 1 lecture.")
-                } else {
-                    context.tr("전체 분량, 전체 문제 수 또는 회차 수를 입력해 주세요.", "Enter a total count.")
+                when (material.materialType) {
+                    MaterialType.COURSE -> context.tr("강의 수 또는 시즌별 강의 수를 1 이상 입력해 주세요.", "Enter at least 1 lecture.")
+                    MaterialType.BOOK -> context.tr("전체 분량, 전체 문제 수 또는 회차 수를 입력해 주세요.", "Enter a total count.")
+                    MaterialType.SELF_STUDY -> context.tr("전체 학습 항목 수를 1 이상 입력해 주세요.", "Enter at least 1 item.")
                 },
-                Toast.LENGTH_SHORT
-            ).show()
-            return
-        }
-        if (editAreas.isEmpty() || editSubjects.isEmpty()) {
-            Toast.makeText(
-                context,
-                context.tr("영역과 세부 과목을 1개 이상 선택해 주세요.", "Select an area and subject."),
                 Toast.LENGTH_SHORT
             ).show()
             return
@@ -318,7 +321,7 @@ internal fun ProgressMaterialDetailPane(
             id = "progress_detail_header_card",
             modifier = Modifier.fillMaxWidth(),
             shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(32.dp),
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
             lift = 0.98f,
             verticalArrangement = Arrangement.Top
         ) {
@@ -526,8 +529,8 @@ internal fun ProgressMaterialDetailPane(
                 id = "progress_detail_progress_card",
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
                 Column(
@@ -719,8 +722,8 @@ internal fun ProgressMaterialDetailPane(
                     id = "progress_detail_series_card",
                     modifier = Modifier.fillMaxWidth(),
                     shape = cardShape,
-                    clothShape = ClothLiftShape.RoundedRect(32.dp),
-                    lift = 0.96f,
+                    clothShape = ClothLiftShape.RoundedRect(40.dp),
+                    lift = 0.98f,
                     verticalArrangement = Arrangement.Top
                 ) {
                     Column(
@@ -806,10 +809,11 @@ internal fun ProgressMaterialDetailPane(
                             }
                         }
 
+                        val isDarkDetail = colorScheme.background.luminance() < 0.5f
                         seriesCfg.activeSeasons.forEach { season ->
                             Surface(
                                 shape = RoundedCornerShape(22.dp),
-                                color = colorScheme.surface.copy(alpha = 0.72f),
+                                color = if (isDarkDetail) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.035f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -872,8 +876,8 @@ internal fun ProgressMaterialDetailPane(
                     id = "progress_detail_same_series_card",
                     modifier = Modifier.fillMaxWidth(),
                     shape = cardShape,
-                    clothShape = ClothLiftShape.RoundedRect(32.dp),
-                    lift = 0.96f,
+                    clothShape = ClothLiftShape.RoundedRect(40.dp),
+                    lift = 0.98f,
                     verticalArrangement = Arrangement.Top
                 ) {
                     Column(
@@ -929,8 +933,8 @@ internal fun ProgressMaterialDetailPane(
                 id = "progress_detail_scope_card",
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
                 Column(
@@ -984,37 +988,88 @@ internal fun ProgressMaterialDetailPane(
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = colorScheme.onSurface
                     )
-                    material.selectedSubjectIds.forEach { subjectId ->
-                        val subject = CurriculumCatalog.findSubject(subjectId) ?: return@forEach
-                        val chapterIds = material.selectedChapterIdsBySubject[subjectId].orEmpty()
-                        val chapterTitles = chapterIds.mapNotNull { chId ->
-                            CurriculumCatalog.findChapter(subjectId, chId)?.let {
-                                if (isKo) it.titleKo else it.titleEn
+                    if (material.selectedSubjectIds.isEmpty()) {
+                        Text(
+                            text = tr("연결된 과목이 없습니다. 편집에서 과목을 연결할 수 있습니다.", "No linked subjects yet."),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        material.selectedSubjectIds.forEach { subjectId ->
+                            val resolvedSubject = resolveSubjectDisplayInfo(subjectId, userSubjectsById, isKo)
+                            val chapterIds = material.selectedChapterIdsBySubject[subjectId].orEmpty()
+                            val chapterInfos = chapterIds.map { chId ->
+                                resolveChapterDisplayInfo(subjectId, chId, chaptersById, isKo)
                             }
-                        }
-                        Surface(
-                            shape = RoundedCornerShape(20.dp),
-                            color = colorScheme.surface.copy(alpha = 0.72f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Column(
-                                modifier = Modifier.padding(14.dp),
-                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            val hasMissingChapter = chapterInfos.any { it.second }
+                            val clickableSubject = resolvedSubject.isRegisteredInSubjectMgmt && onOpenSubjectDetail != null
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = colorScheme.surface.copy(alpha = 0.72f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(20.dp))
+                                    .then(
+                                        if (clickableSubject) {
+                                            Modifier.clickable { onOpenSubjectDetail?.invoke(subjectId) }
+                                        } else {
+                                            Modifier
+                                        }
+                                    )
                             ) {
-                                Text(
-                                    text = "${if (isKo) subject.area.shortTitleKo else subject.area.titleEn} · ${if (isKo) subject.titleKo else subject.titleEn}",
-                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colorScheme.primary
-                                )
-                                Text(
-                                    text = if (chapterTitles.isEmpty()) {
-                                        tr("전체 단원", "All Chapters")
-                                    } else {
-                                        chapterTitles.joinToString(", ")
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant
-                                )
+                                Column(
+                                    modifier = Modifier.padding(14.dp),
+                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.SpaceBetween,
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val titleText = buildString {
+                                            if (resolvedSubject.areaLabel.isNotBlank()) {
+                                                append(resolvedSubject.areaLabel)
+                                                append(" · ")
+                                            }
+                                            append(resolvedSubject.title)
+                                        }
+                                        Text(
+                                            text = titleText,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                                            color = if (resolvedSubject.isActive) colorScheme.primary else colorScheme.onSurfaceVariant,
+                                            modifier = Modifier.weight(1f)
+                                        )
+                                        if (!resolvedSubject.isActive) {
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = colorScheme.surfaceVariant
+                                            ) {
+                                                Text(
+                                                    text = tr("비활성", "Inactive"),
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        } else if (clickableSubject) {
+                                            Icon(
+                                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                                contentDescription = tr("과목 상세 열기", "Open subject detail"),
+                                                tint = colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.size(16.dp)
+                                            )
+                                        }
+                                    }
+                                    Text(
+                                        text = if (chapterInfos.isEmpty()) {
+                                            tr("과목 전체 연결", "Whole Subject")
+                                        } else {
+                                            chapterInfos.joinToString(", ") { it.first }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = if (hasMissingChapter) colorScheme.error else colorScheme.onSurfaceVariant
+                                    )
+                                }
                             }
                         }
                     }
@@ -1026,8 +1081,8 @@ internal fun ProgressMaterialDetailPane(
                 id = "progress_detail_linked_card",
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
                 Column(
@@ -1146,8 +1201,8 @@ internal fun ProgressMaterialDetailPane(
                 id = "progress_detail_logs_card",
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
                 Column(
@@ -1183,10 +1238,11 @@ internal fun ProgressMaterialDetailPane(
                             color = colorScheme.onSurfaceVariant
                         )
                     } else {
+                        val isDarkLog = colorScheme.background.luminance() < 0.5f
                         material.studyLogs.reversed().forEach { log ->
                             Surface(
                                 shape = RoundedCornerShape(20.dp),
-                                color = colorScheme.surface.copy(alpha = 0.72f),
+                                color = if (isDarkLog) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.035f),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
                                 Column(
@@ -1257,8 +1313,8 @@ internal fun ProgressMaterialDetailPane(
                 id = "progress_detail_edit_basic_card",
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
                 Column(
@@ -1276,20 +1332,44 @@ internal fun ProgressMaterialDetailPane(
                         modifier = Modifier.testTag("progress_detail_edit_title_input")
                     )
 
-                    ClothPillTextField(
-                        id = "progress_detail_edit_institution",
-                        value = editInstitution,
-                        onValueChange = { editInstitution = it },
-                        label = tr("입시 기관", "Institution")
-                    )
-
-                    AnimatedVisibility(visible = editInstitution.isNotBlank() || editInstructor.isNotBlank()) {
-                        ClothPillTextField(
-                            id = "progress_detail_edit_instructor",
-                            value = editInstructor,
-                            onValueChange = { editInstructor = it },
-                            label = tr("강사", "Instructor")
+                    val editInstitutionSuggestions = remember(editInstitution, allMaterials) {
+                        filterAutocompleteSuggestions(
+                            query = editInstitution,
+                            candidates = allMaterials.map { it.institution }
                         )
+                    }
+                    val editInstructorSuggestions = remember(editInstructor, editInstitution, allMaterials) {
+                        val currentInst = editInstitution.trim()
+                        val candidates = if (currentInst.isNotEmpty()) {
+                            allMaterials.filter { it.institution.trim().equals(currentInst, ignoreCase = true) }
+                                .map { it.instructor } + allMaterials.map { it.instructor }
+                        } else {
+                            allMaterials.map { it.instructor }
+                        }
+                        filterAutocompleteSuggestions(
+                            query = editInstructor,
+                            candidates = candidates
+                        )
+                    }
+
+                    if (material.materialType != MaterialType.SELF_STUDY) {
+                        ClothPillTextField(
+                            id = "progress_detail_edit_institution",
+                            value = editInstitution,
+                            onValueChange = { editInstitution = it },
+                            label = tr("입시 기관", "Institution"),
+                            suggestions = editInstitutionSuggestions
+                        )
+
+                        AnimatedVisibility(visible = editInstitution.isNotBlank() || editInstructor.isNotBlank()) {
+                            ClothPillTextField(
+                                id = "progress_detail_edit_instructor",
+                                value = editInstructor,
+                                onValueChange = { editInstructor = it },
+                                label = tr("강사", "Instructor"),
+                                suggestions = editInstructorSuggestions
+                            )
+                        }
                     }
 
                     HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.3f))
@@ -1495,8 +1575,8 @@ internal fun ProgressMaterialDetailPane(
                 id = "progress_detail_edit_quick_targets_card",
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
                 Column(
@@ -1524,110 +1604,35 @@ internal fun ProgressMaterialDetailPane(
                 }
             }
 
-            // 편집: 과목 범위 카드
+            // 편집: 과목 범위 카드 (과목 관리 연동 + 계층형 단원 지원)
             SettingsClothCard(
                 id = "progress_detail_edit_scope_card",
                 modifier = Modifier.fillMaxWidth(),
                 shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
+                clothShape = ClothLiftShape.RoundedRect(40.dp),
+                lift = 0.98f,
                 verticalArrangement = Arrangement.Top
             ) {
-                Column(
+                Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                        .padding(20.dp)
                 ) {
-
-                    Text(
-                        text = tr("과목 및 학습 범위", "Curriculum Scope"),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = colorScheme.onSurface
+                    ProgressSubjectScopeSelector(
+                        idPrefix = "progress_detail_edit",
+                        userSubjects = userSubjects,
+                        allChapters = allChapters,
+                        selectedAreas = editAreas,
+                        selectedSubjectIds = editSubjects,
+                        selectedChaptersBySubject = editChapters,
+                        onSelectionChange = { nextAreas, nextSubjs, nextChapters ->
+                            editAreas = nextAreas
+                            editSubjects = nextSubjs
+                            editChapters = nextChapters
+                        },
+                        onOpenSubjectManagement = onOpenSubjectManagement,
+                        isKo = isKo
                     )
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        ExamAreaId.entries.forEach { area ->
-                            val selected = area in editAreas
-                            ClothPillChip(
-                                id = "detail_edit_area_${area.name}",
-                                text = if (isKo) area.titleKo else area.titleEn,
-                                selected = selected,
-                                onClick = {
-                                    val nextAreas = if (selected) editAreas - area else editAreas + area
-                                    editAreas = nextAreas
-                                    val allowedSubjs = CurriculumCatalog.subjectsForAreas(nextAreas).map { it.id }.toSet()
-                                    editSubjects = editSubjects.filterTo(linkedSetOf()) { it in allowedSubjs }
-                                    editChapters = editChapters.filterKeys { it in editSubjects }
-                                }
-                            )
-                        }
-                    }
-
-                    if (editAreas.isNotEmpty()) {
-                        FlowRow(
-                            horizontalArrangement = Arrangement.spacedBy(8.dp),
-                            verticalArrangement = Arrangement.spacedBy(8.dp)
-                        ) {
-                            CurriculumCatalog.subjectsForAreas(editAreas).forEach { subject ->
-                                val selected = subject.id in editSubjects
-                                ClothPillChip(
-                                    id = "detail_edit_subj_${subject.id}",
-                                    text = if (isKo) subject.titleKo else subject.titleEn,
-                                    selected = selected,
-                                    onClick = {
-                                        val nextSubjs = if (selected) editSubjects - subject.id else editSubjects + subject.id
-                                        editSubjects = nextSubjs
-                                        editChapters = editChapters.filterKeys { it in nextSubjs }
-                                    }
-                                )
-                            }
-                        }
-                    }
-
-                    CurriculumCatalog.allSubjects
-                        .filter { it.id in editSubjects }
-                        .forEach { subject ->
-                            val chosenIds = editChapters[subject.id].orEmpty()
-                            Surface(
-                                shape = RoundedCornerShape(20.dp),
-                                color = colorScheme.surface.copy(alpha = 0.72f),
-                                modifier = Modifier.fillMaxWidth()
-                            ) {
-                                Column(
-                                    modifier = Modifier.padding(14.dp),
-                                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    Text(
-                                        text = if (isKo) subject.titleKo else subject.titleEn,
-                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                                        color = colorScheme.primary
-                                    )
-                                    FlowRow(
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        subject.chapters.forEach { chapter ->
-                                            val chSelected = chapter.id in chosenIds
-                                            ClothPillChip(
-                                                id = "detail_edit_ch_${chapter.id}",
-                                                text = if (isKo) chapter.titleKo else chapter.titleEn,
-                                                selected = chSelected,
-                                                onClick = {
-                                                    val cur = editChapters[subject.id].orEmpty()
-                                                    val next = if (chSelected) cur - chapter.id else cur + chapter.id
-                                                    val nextMap = editChapters.toMutableMap()
-                                                    if (next.isEmpty()) nextMap.remove(subject.id) else nextMap[subject.id] = next
-                                                    editChapters = nextMap
-                                                }
-                                            )
-                                        }
-                                    }
-                                }
-                            }
-                        }
                 }
             }
 

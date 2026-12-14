@@ -48,6 +48,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.ui.components.ClothLiftShape
@@ -195,7 +196,8 @@ internal fun AllServicesSubDetailHeader(
     subtitle: String,
     icon: ImageVector,
     showBackButton: Boolean,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val circleBg = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)
@@ -205,7 +207,7 @@ internal fun AllServicesSubDetailHeader(
         shape = CircleShape,
         clothShape = ClothLiftShape.Pill,
         lift = 0.98f,
-        modifier = Modifier.fillMaxWidth()
+        modifier = modifier.fillMaxWidth()
     ) {
         Row(
             modifier = Modifier
@@ -500,31 +502,58 @@ internal fun AllServicesChildTile(
 internal fun LearningManagementPlaceholderPane(
     item: LearningManagementItemId,
     cardShape: Shape,
+    contentHorizontalPadding: Dp = 0.dp,
     progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.SIDE_BY_SIDE,
     progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE,
+    pendingProgressMaterialId: String? = null,
+    onConsumedProgressMaterialId: () -> Unit = {},
+    pendingSubjectId: String? = null,
+    onConsumedSubjectId: () -> Unit = {},
+    onOpenProgressMaterial: (String) -> Unit = {},
+    onOpenProgressManagement: () -> Unit = {},
+    onOpenSubjectManagement: (String?) -> Unit = {},
     onRequestScrollToTop: () -> Unit = {}
 ) {
-    if (item == LearningManagementItemId.PROGRESS_MANAGEMENT) {
-        ProgressManagementPane(
-            cardShape = cardShape,
-            progressAllDisplayMode = progressAllDisplayMode,
-            progressPrimaryFirstType = progressPrimaryFirstType,
-            onRequestScrollToTop = onRequestScrollToTop
-        )
-    } else {
-        StructuredServicePlaceholderPane(
-            id = "learning_placeholder_${item.name}",
-            title = item.localizedTitle(),
-            subtitle = item.localizedShortDescription(),
-            icon = item.icon,
-            descriptionText = tr(
-                "현재 단계에서는 학습 관리 서비스 진입 구조만 제공됩니다. 세부 기능은 이후 작업에서 연결됩니다.",
-                "This area currently defines the navigation entry structure for Learning Management. Detailed features will be added in a separate task."
-            ),
-            cardShape = cardShape,
-            actionLabel = null,
-            onActionClick = null
-        )
+    when (item) {
+        LearningManagementItemId.SUBJECT_MANAGEMENT -> {
+            SubjectManagementPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = contentHorizontalPadding,
+                initialSubjectId = pendingSubjectId,
+                onConsumedInitialSubjectId = onConsumedSubjectId,
+                onOpenProgressMaterial = onOpenProgressMaterial,
+                onOpenProgressManagement = onOpenProgressManagement,
+                onRequestScrollToTop = onRequestScrollToTop
+            )
+        }
+        LearningManagementItemId.PROGRESS_MANAGEMENT -> {
+            ProgressManagementPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = contentHorizontalPadding,
+                progressAllDisplayMode = progressAllDisplayMode,
+                progressPrimaryFirstType = progressPrimaryFirstType,
+                initialMaterialId = pendingProgressMaterialId,
+                onConsumedInitialMaterialId = onConsumedProgressMaterialId,
+                onOpenSubjectManagement = onOpenSubjectManagement,
+                onRequestScrollToTop = onRequestScrollToTop
+            )
+        }
+        else -> {
+            StructuredServicePlaceholderPane(
+                id = "learning_placeholder_${item.name}",
+                title = item.localizedTitle(),
+                subtitle = item.localizedShortDescription(),
+                icon = item.icon,
+                descriptionText = tr(
+                    "현재 단계에서는 학습 관리 서비스 진입 구조만 제공됩니다. 세부 기능은 이후 작업에서 연결됩니다.",
+                    "This area currently defines the navigation entry structure for Learning Management. Detailed features will be added in a separate task."
+                ),
+                cardShape = cardShape,
+                actionLabel = null,
+                onActionClick = null,
+                modifier = Modifier.padding(horizontal = contentHorizontalPadding)
+            )
+        }
     }
 }
 
@@ -569,11 +598,12 @@ private fun StructuredServicePlaceholderPane(
     descriptionText: String,
     cardShape: Shape,
     actionLabel: String?,
-    onActionClick: (() -> Unit)?
+    onActionClick: (() -> Unit)?,
+    modifier: Modifier = Modifier
 ) {
     SettingsClothCard(
         id = id,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag(id),
         shape = cardShape,
@@ -622,9 +652,10 @@ private fun StructuredServicePlaceholderPane(
                 }
             }
 
+            val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
             Surface(
                 shape = RoundedCornerShape(20.dp),
-                color = MaterialTheme.colorScheme.surface.copy(alpha = 0.72f),
+                color = if (isDarkCard) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.035f),
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Text(

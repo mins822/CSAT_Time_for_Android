@@ -1,0 +1,658 @@
+package com.example.data.repository
+
+import android.content.Context
+import com.example.data.local.AppDatabase
+import com.example.data.local.SubjectManagementDao
+import com.example.data.model.progress.ExamAreaId
+import com.example.data.model.progress.LearningMaterialItem
+import com.example.data.model.progress.MaterialType
+import com.example.data.model.progress.StudyLogEntry
+import com.example.data.model.subject.ChapterStudyStatus
+import com.example.data.model.subject.CurriculumVersionId
+import com.example.data.model.subject.ExtendedCurriculumCatalog
+import com.example.data.model.subject.ImportableProgressSubjectCandidate
+import com.example.data.model.subject.LearningMaterialRelationEntity
+import com.example.data.model.subject.LearningRecordEntity
+import com.example.data.model.subject.MaterialRelationType
+import com.example.data.model.subject.SubjectChapterEntity
+import com.example.data.model.subject.SubjectChapterProgressEntity
+import com.example.data.model.subject.SubjectDeleteImpact
+import com.example.data.model.subject.SubjectDeleteResult
+import com.example.data.model.subject.SubjectGoalEntity
+import com.example.data.model.subject.UserSubjectEntity
+import kotlinx.coroutines.CoroutineDispatcher
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.launch
+import java.util.UUID
+
+/**
+ * 과목 관리(Subject Management) ↔ 진도 관리(Progress Management) 통합 연동 저장소.
+ *
+ * - 과목 관리: UserSubject / SubjectChapter / SubjectGoal / SubjectChapterProgress 원본 소유
+ * - 진도 관리: LearningMaterialItem 원본 소유 (ProgressManagementRepository)
+ * - 공통 연동: LearningMaterialRelation / LearningRecord (ID 기반 연결, 데이터 중복 저장 방지)
+ */
+class SubjectManagementRepository(
+    private val dao: SubjectManagementDao,
+    private val progressRepository: ProgressManagementRepository,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+) {
+    private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+
+    val allSubjects: Flow<List<UserSubjectEntity>> = dao.observeAllSubjects()
+    val activeSubjects: Flow<List<UserSubjectEntity>> = dao.observeActiveSubjects()
+    val allChapters: Flow<List<SubjectChapterEntity>> = dao.observeAllChapters()
+    val allGoals: Flow<List<SubjectGoalEntity>> = dao.observeAllGoals()
+    val allRelations: Flow<List<LearningMaterialRelationEntity>> = dao.observeAllRelations()
+    val allChapterProgress: Flow<List<SubjectChapterProgressEntity>> = dao.observeAllChapterProgress()
+    val allLearningRecords: Flow<List<LearningRecordEntity>> = dao.observeAllLearningRecords()
+    val materials: StateFlow<List<LearningMaterialItem>> = progressRepository.materials
+
+    private val progressListener = object : ProgressMaterialChangeListener {
+        override fun onMaterialUpserted(material: LearningMaterialItem) {
+            scope.launch {
+                syncMaterialRelations(material)
+            }
+        }
+
+        override fun onMaterialDeleted(materialId: String) {
+            scope.launch {
+                onProgressMaterialDeleted(materialId)
+            }
+        }
+
+        override fun onStudyLogRecorded(material: LearningMaterialItem, log: StudyLogEntry) {
+            scope.launch {
+                recordStudyLogForMaterial(material, log)
+            }
+        }
+    }
+
+    init {
+        progressRepository.addChangeListener(progressListener)
+    }
+
+    fun observeChaptersBySubject(subjectId: String): Flow<List<SubjectChapterEntity>> =
+        dao.observeChaptersBySubject(subjectId)
+
+    fun observeGoalsBySubject(subjectId: String): Flow<List<SubjectGoalEntity>> =
+        dao.observeGoalsBySubject(subjectId)
+
+    fun observeRelationsBySubject(subjectId: String): Flow<List<LearningMaterialRelationEntity>> =
+        dao.observeRelationsBySubject(subjectId)
+
+    fun observeRelationsByMaterial(materialId: String): Flow<List<LearningMaterialRelationEntity>> =
+        dao.observeRelationsByMaterial(materialId)
+
+    fun observeChapterProgressBySubject(subjectId: String): Flow<List<SubjectChapterProgressEntity>> =
+        dao.observeChapterProgressBySubject(subjectId)
+
+    // =========================================================================
+    // 1. 과목 구성 관리 (표준 교육과정 추가 / 사용자 정의 추가 / 진도 관리에서 가져오기)
+    // =========================================================================
+
+    suspend fun addSubjectFromCurriculum(
+        version: CurriculumVersionId,
+        curriculumSubjectId: String
+    ): UserSubjectEntity? {
+        val template = ExtendedCurriculumCatalog.subjectsForVersion(version)
+            .firstOrNull { it.subjectId == curriculumSubjectId }
+            ?: return null
+
+        val existing = dao.getSubjectById(template.subjectId)
+        val now = System.currentTimeMillis()
+        if (existing != null) {
+            if (!existing.isActive) {
+                dao.setSubjectActive(existing.id, true, now)
+                return existing.copy(isActive = true, updatedAt = now)
+            }
+            return existing
+        }
+
+        val nextOrder = dao.getMaxSubjectSortOrder() + 1
+        val subject = UserSubjectEntity(
+            id = template.subjectId,
+            curriculumSubjectId = template.subjectId,
+            areaId = template.area.name,
+            name = template.titleKo,
+            displayName = null,
+            curriculumId = version.id,
+            sortOrder = nextOrder,
+            isActive = true,
+            createdAt = now,
+            updatedAt = now
+        )
+        val chapters = template.chapters.mapIndexed { idx, ch ->
+            SubjectChapterEntity(
+                id = ch.id,
+                subjectId = subject.id,
+                curriculumChapterId = ch.id,
+                parentId = ch.parentId,
+                name = ch.nameKo,
+                level = ch.level,
+                sortOrder = idx,
+                isActive = true
+            )
+        }
+        dao.insertSubjectWithChapters(subject, chapters)
+        syncRelationsForSubjectFromProgress(subject.id)
+        return subject
+    }
+
+    suspend fun addCustomSubject(
+        area: ExamAreaId,
+        name: String,
+        displayName: String? = null,
+        initialChapterNames: List<String> = emptyList()
+    ): UserSubjectEntity {
+        val now = System.currentTimeMillis()
+        val subjectId = "custom_subj_${UUID.randomUUID().toString().take(8)}"
+        val nextOrder = dao.getMaxSubjectSortOrder() + 1
+        val cleanedName = name.trim()
+        val cleanedAlias = displayName?.trim()?.takeIf { it.isNotEmpty() }
+
+        val subject = UserSubjectEntity(
+            id = subjectId,
+            curriculumSubjectId = null,
+            areaId = area.name,
+            name = cleanedName,
+            displayName = cleanedAlias,
+            curriculumId = null,
+            sortOrder = nextOrder,
+            isActive = true,
+            createdAt = now,
+            updatedAt = now
+        )
+
+        val chapters = initialChapterNames
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .mapIndexed { idx, chName ->
+                SubjectChapterEntity(
+                    id = "custom_ch_${UUID.randomUUID().toString().take(8)}",
+                    subjectId = subjectId,
+                    curriculumChapterId = null,
+                    parentId = null,
+                    name = chName,
+                    level = 1,
+                    sortOrder = idx,
+                    isActive = true
+                )
+            }
+
+        dao.insertSubjectWithChapters(subject, chapters)
+        return subject
+    }
+
+    /**
+     * 진도 관리에 이미 등록된 학습 자료들에서 과목 관리에 아직 추가되지 않은 과목들을 탐색하여 가져옵니다.
+     */
+    suspend fun importSubjectsFromProgress(subjectIds: Collection<String>): List<UserSubjectEntity> {
+        val materialsSnapshot = progressRepository.materials.value
+        val imported = mutableListOf<UserSubjectEntity>()
+
+        for (subjectId in subjectIds.distinct()) {
+            val existing = dao.getSubjectById(subjectId)
+            if (existing != null) {
+                if (!existing.isActive) {
+                    val now = System.currentTimeMillis()
+                    dao.setSubjectActive(existing.id, true, now)
+                    imported.add(existing.copy(isActive = true, updatedAt = now))
+                }
+                continue
+            }
+
+            val template = ExtendedCurriculumCatalog.findSubject(subjectId)
+            val created = if (template != null) {
+                addSubjectFromCurriculum(template.curriculumVersion, template.subjectId)
+            } else {
+                val sampleMaterial = materialsSnapshot.firstOrNull { subjectId in it.selectedSubjectIds }
+                val inferredArea = sampleMaterial?.selectedAreas?.firstOrNull() ?: ExamAreaId.MATH
+                val now = System.currentTimeMillis()
+                val nextOrder = dao.getMaxSubjectSortOrder() + 1
+                val fallbackSubject = UserSubjectEntity(
+                    id = subjectId,
+                    curriculumSubjectId = null,
+                    areaId = inferredArea.name,
+                    name = subjectId,
+                    displayName = null,
+                    curriculumId = null,
+                    sortOrder = nextOrder,
+                    isActive = true,
+                    createdAt = now,
+                    updatedAt = now
+                )
+                dao.insertSubjectWithChapters(fallbackSubject, emptyList())
+                fallbackSubject
+            }
+
+            if (created != null) {
+                imported.add(created)
+            }
+        }
+
+        migrateLegacyProgressMaterials()
+        return imported
+    }
+
+    suspend fun updateSubject(
+        subjectId: String,
+        newName: String,
+        newDisplayName: String?,
+        newAreaId: String? = null
+    ): UserSubjectEntity? {
+        val current = dao.getSubjectById(subjectId) ?: return null
+        val updated = current.copy(
+            name = newName.trim().ifEmpty { current.name },
+            displayName = newDisplayName?.trim()?.takeIf { it.isNotEmpty() },
+            areaId = newAreaId ?: current.areaId,
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.updateSubject(updated)
+        return updated
+    }
+
+    suspend fun setSubjectActive(subjectId: String, isActive: Boolean) {
+        dao.setSubjectActive(subjectId, isActive, System.currentTimeMillis())
+    }
+
+    suspend fun moveSubjectOrder(subjectId: String, moveUp: Boolean) {
+        val subjects = dao.getAllSubjectsOnce().toMutableList()
+        val index = subjects.indexOfFirst { it.id == subjectId }
+        if (index < 0) return
+        val targetIndex = if (moveUp) index - 1 else index + 1
+        if (targetIndex !in subjects.indices) return
+        val item = subjects.removeAt(index)
+        subjects.add(targetIndex, item)
+        dao.reorderSubjectsAtomic(subjects.map { it.id }, System.currentTimeMillis())
+    }
+
+    suspend fun reorderSubjects(orderedIds: List<String>) {
+        dao.reorderSubjectsAtomic(orderedIds, System.currentTimeMillis())
+    }
+
+    suspend fun getDeleteImpact(subjectId: String): SubjectDeleteImpact {
+        val relations = dao.getRelationsBySubjectOnce(subjectId)
+        val materialIds = relations.mapTo(hashSetOf()) { it.materialId }
+        val materialsById = progressRepository.materials.value.associateBy { it.id }
+        val linkedMaterials = materialIds.mapNotNull { materialsById[it] }
+        val records = dao.getAllLearningRecordsOnce().filter { subjectId in it.allSubjectIds }
+
+        return SubjectDeleteImpact(
+            subjectId = subjectId,
+            linkedCourseCount = linkedMaterials.count { it.materialType == MaterialType.COURSE },
+            linkedBookCount = linkedMaterials.count { it.materialType == MaterialType.BOOK },
+            linkedSelfStudyCount = linkedMaterials.count { it.materialType == MaterialType.SELF_STUDY },
+            linkedRecordCount = records.size
+        )
+    }
+
+    /**
+     * 연결된 학습 자료나 학습 기록이 있으면 영구 삭제하지 않고 비활성화로 전환하여 데이터와 연결을 보존합니다.
+     */
+    suspend fun deleteSubjectSafely(
+        subjectId: String,
+        preferDeactivateWhenLinked: Boolean = true
+    ): SubjectDeleteResult {
+        val impact = getDeleteImpact(subjectId)
+        return if (impact.hasDependencies && preferDeactivateWhenLinked) {
+            dao.setSubjectActive(subjectId, false, System.currentTimeMillis())
+            SubjectDeleteResult.DEACTIVATED_WITH_DEPENDENCIES
+        } else {
+            dao.deleteUnlinkedSubjectCascade(subjectId)
+            SubjectDeleteResult.DELETED_PERMANENTLY
+        }
+    }
+
+    // =========================================================================
+    // 2. 단원 계층 및 단원별 학습 상태 관리
+    // =========================================================================
+
+    suspend fun addChapter(
+        subjectId: String,
+        parentId: String?,
+        name: String
+    ): SubjectChapterEntity {
+        val existing = dao.getChaptersBySubjectOnce(subjectId)
+        val parent = parentId?.let { pid -> existing.firstOrNull { it.id == pid } }
+        val level = (parent?.level ?: 0) + 1
+        val siblingCount = existing.count { it.parentId == parent?.id }
+        val chapter = SubjectChapterEntity(
+            id = "custom_ch_${UUID.randomUUID().toString().take(8)}",
+            subjectId = subjectId,
+            curriculumChapterId = null,
+            parentId = parent?.id,
+            name = name.trim(),
+            level = level,
+            sortOrder = siblingCount,
+            isActive = true
+        )
+        dao.upsertChapter(chapter)
+        return chapter
+    }
+
+    suspend fun renameChapter(chapterId: String, newName: String) {
+        val existing = dao.getChapterById(chapterId) ?: return
+        val cleaned = newName.trim()
+        if (cleaned.isEmpty()) return
+        dao.upsertChapter(existing.copy(name = cleaned))
+    }
+
+    suspend fun setChapterActive(chapterId: String, isActive: Boolean) {
+        dao.setChapterActive(chapterId, isActive)
+    }
+
+    suspend fun moveChapterOrder(subjectId: String, chapterId: String, moveUp: Boolean) {
+        val all = dao.getChaptersBySubjectOnce(subjectId)
+        val target = all.firstOrNull { it.id == chapterId } ?: return
+        val siblings = all
+            .filter { it.parentId == target.parentId }
+            .sortedBy { it.sortOrder }
+            .toMutableList()
+        val idx = siblings.indexOfFirst { it.id == chapterId }
+        if (idx < 0) return
+        val newIdx = if (moveUp) idx - 1 else idx + 1
+        if (newIdx !in siblings.indices) return
+        val moved = siblings.removeAt(idx)
+        siblings.add(newIdx, moved)
+        siblings.forEachIndexed { order, ch ->
+            dao.updateChapterSortOrder(ch.id, order)
+        }
+    }
+
+    suspend fun deleteChapterSafely(chapterId: String) {
+        val target = dao.getChapterById(chapterId) ?: return
+        val allRelationsForSubject = dao.getRelationsBySubjectOnce(target.subjectId)
+        val isReferenced = allRelationsForSubject.any { it.chapterId == chapterId }
+        if (isReferenced) {
+            dao.setChapterActive(chapterId, false)
+        } else {
+            val newLevel = (target.level - 1).coerceAtLeast(1)
+            dao.reparentChildren(oldParentId = chapterId, newParentId = target.parentId, newLevel = newLevel)
+            dao.deleteProgressForChapter(chapterId)
+            dao.deleteChapterById(chapterId)
+        }
+    }
+
+    suspend fun setChapterStudyStatus(
+        subjectId: String,
+        chapterId: String,
+        status: ChapterStudyStatus,
+        memo: String? = null
+    ) {
+        val entry = SubjectChapterProgressEntity(
+            id = SubjectChapterProgressEntity.buildId(subjectId, chapterId),
+            subjectId = subjectId,
+            chapterId = chapterId,
+            status = status.name,
+            memo = memo?.trim()?.takeIf { it.isNotEmpty() },
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.upsertChapterProgress(entry)
+    }
+
+    // =========================================================================
+    // 3. 과목별 학습 목표 관리
+    // =========================================================================
+
+    suspend fun addGoal(
+        subjectId: String,
+        targetDescription: String,
+        targetDate: Long? = null
+    ): SubjectGoalEntity {
+        val now = System.currentTimeMillis()
+        val goal = SubjectGoalEntity(
+            id = "goal_${UUID.randomUUID().toString().take(8)}",
+            subjectId = subjectId,
+            targetDate = targetDate,
+            targetDescription = targetDescription.trim(),
+            isCompleted = false,
+            createdAt = now,
+            updatedAt = now
+        )
+        dao.upsertGoal(goal)
+        return goal
+    }
+
+    suspend fun toggleGoalCompleted(goalId: String, isCompleted: Boolean) {
+        dao.setGoalCompleted(goalId, isCompleted, System.currentTimeMillis())
+    }
+
+    suspend fun deleteGoal(goalId: String) {
+        dao.deleteGoalById(goalId)
+    }
+
+    // =========================================================================
+    // 4. 양방향 연결 및 학습 기록 통합 동기화
+    // =========================================================================
+
+    suspend fun syncMaterialRelations(material: LearningMaterialItem) {
+        val now = System.currentTimeMillis()
+        val newRelations = buildRelationsForMaterial(material, now)
+        dao.replaceMaterialRelations(material.id, newRelations)
+    }
+
+    private suspend fun syncRelationsForSubjectFromProgress(subjectId: String) {
+        val now = System.currentTimeMillis()
+        val matchingMaterials = progressRepository.materials.value.filter {
+            subjectId in it.selectedSubjectIds
+        }
+        matchingMaterials.forEach { material ->
+            dao.replaceMaterialRelations(material.id, buildRelationsForMaterial(material, now))
+        }
+    }
+
+    private fun buildRelationsForMaterial(
+        material: LearningMaterialItem,
+        timestamp: Long
+    ): List<LearningMaterialRelationEntity> {
+        val rows = linkedMapOf<String, LearningMaterialRelationEntity>()
+        for (subjectId in material.selectedSubjectIds) {
+            val explicitChapters = material.selectedChapterIdsBySubject[subjectId]
+                .orEmpty()
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .distinct()
+
+            if (explicitChapters.isEmpty()) {
+                val id = LearningMaterialRelationEntity.buildId(
+                    materialId = material.id,
+                    subjectId = subjectId,
+                    chapterId = null,
+                    relationType = MaterialRelationType.SUBJECT
+                )
+                rows[id] = LearningMaterialRelationEntity(
+                    id = id,
+                    materialId = material.id,
+                    subjectId = subjectId,
+                    chapterId = null,
+                    relationType = MaterialRelationType.SUBJECT.name,
+                    createdAt = timestamp
+                )
+            } else {
+                for (chId in explicitChapters) {
+                    val id = LearningMaterialRelationEntity.buildId(
+                        materialId = material.id,
+                        subjectId = subjectId,
+                        chapterId = chId,
+                        relationType = MaterialRelationType.CHAPTER
+                    )
+                    rows[id] = LearningMaterialRelationEntity(
+                        id = id,
+                        materialId = material.id,
+                        subjectId = subjectId,
+                        chapterId = chId,
+                        relationType = MaterialRelationType.CHAPTER.name,
+                        createdAt = timestamp
+                    )
+                }
+            }
+        }
+        return rows.values.toList()
+    }
+
+    /**
+     * 양방향 연결 해제: 자료 원본과 학습 기록은 보존하고 과목 연결 관계만 제거합니다.
+     */
+    suspend fun unlinkMaterialFromSubject(materialId: String, subjectId: String) {
+        dao.deleteRelationsForMaterialAndSubject(materialId, subjectId)
+        progressRepository.detachSubjectFromMaterial(materialId, subjectId)
+    }
+
+    /**
+     * 학습 자료 삭제 시 연결 정보만 정리하고 기존 학습 기록(LearningRecord)은 자료명 스냅샷과 함께 보존합니다.
+     */
+    suspend fun onProgressMaterialDeleted(materialId: String) {
+        dao.deleteRelationsForMaterial(materialId)
+    }
+
+    suspend fun recordStudyLogForMaterial(
+        material: LearningMaterialItem,
+        log: StudyLogEntry,
+        chapterId: String? = null
+    ) {
+        val subjectIds = material.selectedSubjectIds.toList()
+        val record = LearningRecordEntity(
+            id = log.id,
+            materialId = material.id,
+            materialTitleSnapshot = material.title,
+            subjectId = subjectIds.firstOrNull(),
+            linkedSubjectIdsCsv = subjectIds.joinToString(","),
+            chapterId = chapterId,
+            startedAt = null,
+            completedAt = log.createdAt,
+            durationSeconds = log.studyDurationMinutes.coerceAtLeast(0) * 60L,
+            amountStudied = log.amountStudied.coerceAtLeast(0),
+            content = log.studyContent.ifBlank { log.memo }.takeIf { it.isNotBlank() },
+            createdAt = log.createdAt
+        )
+        dao.upsertLearningRecord(record)
+    }
+
+    suspend fun addDirectSubjectStudyRecord(
+        subjectId: String,
+        chapterId: String? = null,
+        durationMinutes: Int,
+        content: String
+    ): LearningRecordEntity {
+        val now = System.currentTimeMillis()
+        val record = LearningRecordEntity(
+            id = "rec_${UUID.randomUUID().toString().take(8)}",
+            materialId = null,
+            materialTitleSnapshot = "",
+            subjectId = subjectId,
+            linkedSubjectIdsCsv = subjectId,
+            chapterId = chapterId,
+            startedAt = now - durationMinutes.coerceAtLeast(0) * 60_000L,
+            completedAt = now,
+            durationSeconds = durationMinutes.coerceAtLeast(0) * 60L,
+            amountStudied = 0,
+            content = content.trim().takeIf { it.isNotEmpty() },
+            createdAt = now
+        )
+        dao.upsertLearningRecord(record)
+        return record
+    }
+
+    /**
+     * 기존 진도 관리 학습 자료의 과목·단원 연결 정보와 학습 로그를 Room 관계/기록 테이블로 멱등 마이그레이션합니다.
+     */
+    suspend fun migrateLegacyProgressMaterials() {
+        val now = System.currentTimeMillis()
+        val allMaterials = progressRepository.materials.value
+        val existingRecordIds = dao.getAllLearningRecordsOnce().mapTo(hashSetOf()) { it.id }
+        val newRecords = mutableListOf<LearningRecordEntity>()
+
+        for (material in allMaterials) {
+            val desiredRelations = buildRelationsForMaterial(material, material.createdAt.takeIf { it > 0L } ?: now)
+            dao.replaceMaterialRelations(material.id, desiredRelations)
+
+            val subjectIds = material.selectedSubjectIds.toList()
+            for (log in material.studyLogs) {
+                if (log.id !in existingRecordIds) {
+                    newRecords.add(
+                        LearningRecordEntity(
+                            id = log.id,
+                            materialId = material.id,
+                            materialTitleSnapshot = material.title,
+                            subjectId = subjectIds.firstOrNull(),
+                            linkedSubjectIdsCsv = subjectIds.joinToString(","),
+                            chapterId = null,
+                            startedAt = null,
+                            completedAt = log.createdAt,
+                            durationSeconds = log.studyDurationMinutes.coerceAtLeast(0) * 60L,
+                            amountStudied = log.amountStudied.coerceAtLeast(0),
+                            content = log.studyContent.ifBlank { log.memo }.takeIf { it.isNotBlank() },
+                            createdAt = log.createdAt
+                        )
+                    )
+                }
+            }
+        }
+
+        if (newRecords.isNotEmpty()) {
+            dao.upsertLearningRecords(newRecords)
+        }
+    }
+
+    companion object {
+        @Volatile
+        private var instance: SubjectManagementRepository? = null
+
+        fun getInstance(context: Context): SubjectManagementRepository {
+            return instance ?: synchronized(this) {
+                instance ?: run {
+                    val appContext = context.applicationContext
+                    val db = AppDatabase.getDatabase(appContext)
+                    val progressRepo = ProgressManagementRepository.getInstance(appContext)
+                    SubjectManagementRepository(
+                        dao = db.subjectManagementDao(),
+                        progressRepository = progressRepo
+                    ).also {
+                        instance = it
+                    }
+                }
+            }
+        }
+
+        /**
+         * 진도 관리에 추가되어 있지만 과목 관리에 아직 등록되지 않은 과목 후보를 추출합니다.
+         */
+        fun findImportableSubjectsFromProgress(
+            existingSubjects: List<UserSubjectEntity>,
+            materials: List<LearningMaterialItem>
+        ): List<ImportableProgressSubjectCandidate> {
+            val registeredIds = existingSubjects
+                .filter { it.isActive }
+                .flatMap { listOfNotNull(it.id, it.curriculumSubjectId) }
+                .toHashSet()
+
+            val materialsBySubjectId = linkedMapOf<String, MutableList<LearningMaterialItem>>()
+            for (material in materials) {
+                for (subjectId in material.selectedSubjectIds) {
+                    if (subjectId.isNotBlank() && subjectId !in registeredIds) {
+                        materialsBySubjectId.getOrPut(subjectId) { mutableListOf() }.add(material)
+                    }
+                }
+            }
+
+            return materialsBySubjectId.map { (subjectId, linkedList) ->
+                val template = ExtendedCurriculumCatalog.findSubject(subjectId)
+                val fallbackArea = linkedList.firstOrNull()?.selectedAreas?.firstOrNull() ?: ExamAreaId.MATH
+                ImportableProgressSubjectCandidate(
+                    subjectId = subjectId,
+                    area = template?.area ?: fallbackArea,
+                    titleKo = template?.titleKo ?: subjectId,
+                    titleEn = template?.titleEn ?: subjectId,
+                    curriculumVersion = template?.curriculumVersion ?: CurriculumVersionId.KR_2015,
+                    linkedMaterialCount = linkedList.size,
+                    sampleMaterialTitles = linkedList.map { it.title }.distinct().take(3)
+                )
+            }.sortedByDescending { it.linkedMaterialCount }
+        }
+    }
+}

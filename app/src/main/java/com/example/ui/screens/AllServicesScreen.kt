@@ -268,6 +268,8 @@ fun AllServicesScreen(
     var infoModalSectionIndex by remember { mutableIntStateOf(0) }
     var autoExpandPresets by remember { mutableStateOf(false) }
     var autoExpandJson by remember { mutableStateOf(false) }
+    var pendingProgressMaterialId by remember { mutableStateOf<String?>(null) }
+    var pendingSubjectId by remember { mutableStateOf<String?>(null) }
 
     val destination = remember(allServicesDestinationKey) {
         AllServicesDestination.deserialize(allServicesDestinationKey)
@@ -516,7 +518,11 @@ fun AllServicesScreen(
                 modifier = Modifier.fillMaxSize()
             )
         } else {
-            BasePageLayout(modifier = Modifier.fillMaxSize()) {
+            BasePageLayout(
+                horizontalPadding = 0.dp,
+                modifier = Modifier.fillMaxSize()
+            ) {
+                val screenHorizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
                 val openSettingsAt: (SettingsCategoryId?) -> Unit = { cat ->
                     if (cat != null) {
                         onSelectSettingsCategoryId?.invoke(cat.name)
@@ -542,7 +548,7 @@ fun AllServicesScreen(
                             ),
                             onOpenSettings = { openSettingsAt(null) },
                             onOpenReservation = onOpenReservation,
-                            modifier = Modifier.padding(horizontal = 8.dp)
+                            modifier = Modifier.padding(horizontal = screenHorizontalPadding)
                         )
                         Spacer(modifier = Modifier.height(2.dp))
 
@@ -550,7 +556,7 @@ fun AllServicesScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .weight(1f),
-                            horizontalArrangement = Arrangement.spacedBy(24.dp)
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
                             AllServicesHubListPane(
                                 destination = destination,
@@ -561,6 +567,8 @@ fun AllServicesScreen(
                                 enableHaptic = enableHapticOnToggle,
                                 isTwoPane = true,
                                 cardShape = cardShape,
+                                startContentPadding = screenHorizontalPadding,
+                                endContentPadding = 12.dp,
                                 topContentPadding = 24.dp,
                                 bottomContentPadding = 44.dp,
                                 onSelectExamOperationItem = { item ->
@@ -583,7 +591,7 @@ fun AllServicesScreen(
                                 },
                                 modifier = Modifier
                                     .weight(0.40f)
-                                    .widthIn(min = 268.dp, max = 396.dp)
+                                    .widthIn(min = 268.dp, max = 420.dp)
                                     .fillMaxHeight()
                             )
 
@@ -610,7 +618,12 @@ fun AllServicesScreen(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .verticalScroll(detailScroll)
-                                                    .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
+                                                    .padding(
+                                                        start = screenHorizontalPadding,
+                                                        end = screenHorizontalPadding,
+                                                        top = 24.dp,
+                                                        bottom = 52.dp
+                                                    )
                                             ) {
                                                 AllServicesSubDetailHeader(
                                                     title = activeDest.item.localizedTitle(),
@@ -631,21 +644,44 @@ fun AllServicesScreen(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .verticalScroll(detailScroll)
-                                                    .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
+                                                    .padding(top = 24.dp, bottom = 52.dp)
                                             ) {
                                                 AllServicesSubDetailHeader(
                                                     title = activeDest.item.localizedTitle(),
                                                     subtitle = activeDest.item.localizedShortDescription(),
                                                     icon = activeDest.item.icon,
                                                     showBackButton = false,
-                                                    onBack = {}
+                                                    onBack = {},
+                                                    modifier = Modifier.padding(horizontal = screenHorizontalPadding)
                                                 )
                                                 Spacer(modifier = Modifier.height(20.dp))
                                                 LearningManagementPlaceholderPane(
                                                     item = activeDest.item,
                                                     cardShape = cardShape,
+                                                    contentHorizontalPadding = screenHorizontalPadding,
                                                     progressAllDisplayMode = progressAllDisplayMode,
                                                     progressPrimaryFirstType = progressPrimaryFirstType,
+                                                    pendingProgressMaterialId = pendingProgressMaterialId,
+                                                    onConsumedProgressMaterialId = { pendingProgressMaterialId = null },
+                                                    pendingSubjectId = pendingSubjectId,
+                                                    onConsumedSubjectId = { pendingSubjectId = null },
+                                                    onOpenProgressMaterial = { materialId ->
+                                                        pendingProgressMaterialId = materialId
+                                                        onAllServicesDestinationChange(
+                                                            AllServicesDestination.Learning(LearningManagementItemId.PROGRESS_MANAGEMENT).serialize()
+                                                        )
+                                                    },
+                                                    onOpenProgressManagement = {
+                                                        onAllServicesDestinationChange(
+                                                            AllServicesDestination.Learning(LearningManagementItemId.PROGRESS_MANAGEMENT).serialize()
+                                                        )
+                                                    },
+                                                    onOpenSubjectManagement = { subjectId ->
+                                                        pendingSubjectId = subjectId
+                                                        onAllServicesDestinationChange(
+                                                            AllServicesDestination.Learning(LearningManagementItemId.SUBJECT_MANAGEMENT).serialize()
+                                                        )
+                                                    },
                                                     onRequestScrollToTop = {
                                                         scrollScope.launch { detailScroll.scrollTo(0) }
                                                     }
@@ -659,7 +695,12 @@ fun AllServicesScreen(
                                                 modifier = Modifier
                                                     .fillMaxSize()
                                                     .verticalScroll(detailScroll)
-                                                    .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
+                                                    .padding(
+                                                        start = screenHorizontalPadding,
+                                                        end = screenHorizontalPadding,
+                                                        top = 24.dp,
+                                                        bottom = 52.dp
+                                                    )
                                             ) {
                                                 AllServicesSubDetailHeader(
                                                     title = activeDest.item.localizedTitle(),
@@ -706,6 +747,8 @@ fun AllServicesScreen(
                                     enableHaptic = enableHapticOnToggle,
                                     isTwoPane = false,
                                     cardShape = cardShape,
+                                    startContentPadding = screenHorizontalPadding,
+                                    endContentPadding = screenHorizontalPadding,
                                     topContentPadding = 0.dp,
                                     bottomContentPadding = AppDesignDimensions.BottomNavContentPadding,
                                     onOpenSettings = { openSettingsAt(null) },
@@ -729,7 +772,11 @@ fun AllServicesScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(mobileScroll)
-                                        .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
+                                        .padding(
+                                            start = screenHorizontalPadding,
+                                            end = screenHorizontalPadding,
+                                            bottom = AppDesignDimensions.BottomNavContentPadding
+                                        )
                                 ) {
                                     TopSafeZoneSpacer()
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -761,14 +808,37 @@ fun AllServicesScreen(
                                         subtitle = activeDest.item.localizedShortDescription(),
                                         icon = activeDest.item.icon,
                                         showBackButton = !useFloatingTopExitButton,
-                                        onBack = { onAllServicesDestinationChange(null) }
+                                        onBack = { onAllServicesDestinationChange(null) },
+                                        modifier = Modifier.padding(horizontal = screenHorizontalPadding)
                                     )
                                     Spacer(modifier = Modifier.height(18.dp))
                                     LearningManagementPlaceholderPane(
                                         item = activeDest.item,
                                         cardShape = cardShape,
+                                        contentHorizontalPadding = screenHorizontalPadding,
                                         progressAllDisplayMode = progressAllDisplayMode,
                                         progressPrimaryFirstType = progressPrimaryFirstType,
+                                        pendingProgressMaterialId = pendingProgressMaterialId,
+                                        onConsumedProgressMaterialId = { pendingProgressMaterialId = null },
+                                        pendingSubjectId = pendingSubjectId,
+                                        onConsumedSubjectId = { pendingSubjectId = null },
+                                        onOpenProgressMaterial = { materialId ->
+                                            pendingProgressMaterialId = materialId
+                                            onAllServicesDestinationChange(
+                                                AllServicesDestination.Learning(LearningManagementItemId.PROGRESS_MANAGEMENT).serialize()
+                                            )
+                                        },
+                                        onOpenProgressManagement = {
+                                            onAllServicesDestinationChange(
+                                                AllServicesDestination.Learning(LearningManagementItemId.PROGRESS_MANAGEMENT).serialize()
+                                            )
+                                        },
+                                        onOpenSubjectManagement = { subjectId ->
+                                            pendingSubjectId = subjectId
+                                            onAllServicesDestinationChange(
+                                                AllServicesDestination.Learning(LearningManagementItemId.SUBJECT_MANAGEMENT).serialize()
+                                            )
+                                        },
                                         onRequestScrollToTop = {
                                             scrollScope.launch { mobileScroll.scrollTo(0) }
                                         }
@@ -782,7 +852,11 @@ fun AllServicesScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .verticalScroll(mobileScroll)
-                                        .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
+                                        .padding(
+                                            start = screenHorizontalPadding,
+                                            end = screenHorizontalPadding,
+                                            bottom = AppDesignDimensions.BottomNavContentPadding
+                                        )
                                 ) {
                                     TopSafeZoneSpacer()
                                     Spacer(modifier = Modifier.height(6.dp))
@@ -879,6 +953,8 @@ private fun AllServicesHubListPane(
     enableHaptic: Boolean,
     isTwoPane: Boolean,
     cardShape: Shape,
+    startContentPadding: androidx.compose.ui.unit.Dp = AppDesignDimensions.ScreenHorizontalPadding,
+    endContentPadding: androidx.compose.ui.unit.Dp = AppDesignDimensions.ScreenHorizontalPadding,
     topContentPadding: androidx.compose.ui.unit.Dp,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
     onOpenSettings: () -> Unit = {},
@@ -908,8 +984,8 @@ private fun AllServicesHubListPane(
         state = listState,
         modifier = modifier.testTag("all_services_hub_list"),
         contentPadding = PaddingValues(
-            start = if (isTwoPane) 8.dp else 0.dp,
-            end = if (isTwoPane) 8.dp else 0.dp,
+            start = startContentPadding,
+            end = endContentPadding,
             top = topContentPadding,
             bottom = bottomContentPadding
         ),
