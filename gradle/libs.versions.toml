@@ -35,6 +35,7 @@ baselineprofile = "1.5.0"
 uiautomator = "2.3.0"
 tracingPerfetto = "1.0.0"
 playAppUpdate = "2.1.0"
+fragment = "1.8.9"
 
 
 [libraries]
@@ -84,6 +85,7 @@ androidx-tracing-perfetto = { group = "androidx.tracing", name = "tracing-perfet
 androidx-tracing-perfetto-binary = { group = "androidx.tracing", name = "tracing-perfetto-binary", version.ref = "tracingPerfetto" }
 play-app-update = { group = "com.google.android.play", name = "app-update", version.ref = "playAppUpdate" }
 play-app-update-ktx = { group = "com.google.android.play", name = "app-update-ktx", version.ref = "playAppUpdate" }
+androidx-fragment = { group = "androidx.fragment", name = "fragment", version.ref = "fragment" }
 
 
 [plugins]

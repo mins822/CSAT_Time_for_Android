@@ -501,13 +501,15 @@ internal fun LearningManagementPlaceholderPane(
     item: LearningManagementItemId,
     cardShape: Shape,
     progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.COMBINED,
-    progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE
+    progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE,
+    onRequestScrollToTop: () -> Unit = {}
 ) {
     if (item == LearningManagementItemId.PROGRESS_MANAGEMENT) {
         ProgressManagementPane(
             cardShape = cardShape,
             progressAllDisplayMode = progressAllDisplayMode,
-            progressPrimaryFirstType = progressPrimaryFirstType
+            progressPrimaryFirstType = progressPrimaryFirstType,
+            onRequestScrollToTop = onRequestScrollToTop
         )
     } else {
         StructuredServicePlaceholderPane(

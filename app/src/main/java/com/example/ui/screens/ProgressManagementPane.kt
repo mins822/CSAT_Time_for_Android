@@ -1,6 +1,12 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -31,6 +37,7 @@ import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Layers
 import androidx.compose.material.icons.filled.Link
 import androidx.compose.material.icons.filled.PlayCircleOutline
 import androidx.compose.material.icons.filled.School
@@ -45,6 +52,7 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -68,6 +76,7 @@ import com.example.data.model.progress.LearningMaterialItem
 import com.example.data.model.progress.LinkedMaterialDraft
 import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.ProgressAllDisplayMode
+import com.example.data.model.progress.QuickProgressTarget
 import com.example.data.repository.ProgressManagementRepository
 import com.example.ui.components.ClothLiftShape
 import com.example.utils.isKoreanLocale
@@ -83,6 +92,7 @@ internal fun ProgressManagementPane(
     cardShape: Shape,
     progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.COMBINED,
     progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
+    onRequestScrollToTop: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -112,173 +122,256 @@ internal fun ProgressManagementPane(
         linkPickerSourceId?.let { id -> materials.firstOrNull { it.id == id } }
     }
 
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(16.dp)
-    ) {
-        SettingsClothCard(
-            id = "progress_mgmt_tab_switcher_card",
-            modifier = Modifier.fillMaxWidth(),
-            shape = CircleShape,
-            clothShape = ClothLiftShape.Pill,
-            lift = 0.98f
-        ) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(6.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                SettingsClothSubTile(
-                    id = "progress_tab_btn_0",
-                    onClick = { activeTabMode = 0 },
-                    isSelected = activeTabMode == 0,
-                    shape = CircleShape,
-                    clothShape = ClothLiftShape.Pill,
-                    lift = if (activeTabMode == 0) 0.68f else 0.44f,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("progress_tab_items_btn")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.School,
-                            contentDescription = null,
-                            tint = if (activeTabMode == 0) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tr("학습 진도 현황", "Progress Status"),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (activeTabMode == 0) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (activeTabMode == 0) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
+    LaunchedEffect(detailMaterialId) {
+        onRequestScrollToTop()
+    }
 
-                SettingsClothSubTile(
-                    id = "progress_tab_btn_1",
-                    onClick = { activeTabMode = 1 },
-                    isSelected = activeTabMode == 1,
-                    shape = CircleShape,
-                    clothShape = ClothLiftShape.Pill,
-                    lift = if (activeTabMode == 1) 0.68f else 0.44f,
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(48.dp)
-                        .testTag("progress_tab_add_btn")
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxSize(),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Filled.AddCircleOutline,
-                            contentDescription = null,
-                            tint = if (activeTabMode == 1) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            modifier = Modifier.size(18.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(
-                            text = tr("강의 추가", "Add Course"),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (activeTabMode == 1) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (activeTabMode == 1) {
-                                MaterialTheme.colorScheme.primary
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
-                            },
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-            }
-        }
-
-        if (activeTabMode == 0) {
-            ProgressStatusOverviewSection(
-                materials = materials,
-                typeFilter = typeFilter,
-                allDisplayMode = progressAllDisplayMode,
-                primaryFirstType = progressPrimaryFirstType,
-                onSelectTypeFilter = { typeFilter = it },
-                onGoToAddCourse = {
-                    linkedDraft = null
+    AnimatedContent(
+        targetState = detailMaterial,
+        transitionSpec = {
+            (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
+                .using(SizeTransform(clip = false))
+        },
+        label = "progressDetailPaneTransition",
+        modifier = modifier.fillMaxWidth()
+    ) { activeDetail ->
+        if (activeDetail != null) {
+            ProgressMaterialDetailPane(
+                material = activeDetail,
+                allMaterials = materials,
+                cardShape = cardShape,
+                initialEditMode = detailStartInEditMode,
+                onBack = {
+                    detailMaterialId = null
+                    detailStartInEditMode = false
+                },
+                onSelectMaterial = { nextItem ->
+                    detailStartInEditMode = false
+                    detailMaterialId = nextItem.id
+                },
+                onUpdateMaterial = { updated ->
+                    repository.updateMaterial(updated)
+                    Toast.makeText(
+                        context,
+                        context.tr("변경 사항이 저장되었습니다.", "Saved changes."),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onDeleteMaterial = { idToDelete ->
+                    repository.deleteMaterial(idToDelete)
+                    detailMaterialId = null
+                    detailStartInEditMode = false
+                    Toast.makeText(
+                        context,
+                        context.tr("자료가 삭제되었습니다.", "Deleted material."),
+                        Toast.LENGTH_SHORT
+                    ).show()
+                },
+                onIncrementProgress = { id, delta -> repository.incrementProgress(id, delta) },
+                onIncrementProblemProgress = { id, delta -> repository.incrementProblemProgress(id, delta) },
+                onIncrementSeriesProgress = { id, delta -> repository.incrementSeriesProgress(id, delta) },
+                onToggleSeriesUnit = { id, seasonId, idx -> repository.toggleSeriesUnit(id, seasonId, idx) },
+                onUpdateQuickTargets = { id, targets -> repository.updateQuickActionTargets(id, targets) },
+                onStartLinkedAddition = { source ->
+                    detailMaterialId = null
+                    detailStartInEditMode = false
+                    linkedDraft = LinkedMaterialDraft(sourceItem = source)
                     activeTabMode = 1
                 },
-                onOpenDetail = { item ->
-                    detailStartInEditMode = false
-                    detailMaterialId = item.id
+                onLinkExisting = { firstId, secondId ->
+                    repository.linkMaterials(firstId, secondId)
+                    Toast.makeText(
+                        context,
+                        context.tr("두 자료가 연결되었습니다.", "Materials linked."),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 },
-                onLongPressItem = { item ->
-                    longPressActionTargetId = item.id
+                onUnlink = { firstId, secondId ->
+                    repository.unlinkMaterials(firstId, secondId)
+                    Toast.makeText(
+                        context,
+                        context.tr("연계가 해제되었습니다.", "Unlinked material."),
+                        Toast.LENGTH_SHORT
+                    ).show()
                 },
-                onQuickIncrement = { item ->
-                    repository.incrementProgress(item.id, 1)
-                },
-                onOpenAddLog = { item -> logTargetMaterial = item },
-                isKo = isKo,
-                cardShape = cardShape
+                onOpenAddLog = { target -> logTargetMaterial = target }
             )
         } else {
-            ProgressMaterialFormSection(
-                linkedDraft = linkedDraft,
-                allMaterials = materials,
-                onSelectExistingSource = { selectedSource ->
-                    linkedDraft = LinkedMaterialDraft(sourceItem = selectedSource)
-                },
-                onCancelLinkedDraft = { linkedDraft = null },
-                onSubmit = { draftItem, sourceId ->
-                    val saved = repository.registerMaterial(draftItem, linkToSourceId = sourceId)
-                    if (sourceId == null) {
-                        Toast.makeText(
-                            context,
-                            context.tr(
-                                "'${saved.title}'이 등록되었습니다.",
-                                "Registered '${saved.title}'."
-                            ),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        postSaveLinkedPromptSource = saved
-                    } else {
-                        Toast.makeText(
-                            context,
-                            context.tr(
-                                "연계 ${saved.materialType.titleKo}가 연결되어 등록되었습니다.",
-                                "Linked ${saved.materialType.titleEn} registered."
-                            ),
-                            Toast.LENGTH_SHORT
-                        ).show()
-                        linkedDraft = null
-                        activeTabMode = 0
+            Column(
+                modifier = Modifier.fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                SettingsClothCard(
+                    id = "progress_mgmt_tab_switcher_card",
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = CircleShape,
+                    clothShape = ClothLiftShape.Pill,
+                    lift = 0.98f
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(6.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        SettingsClothSubTile(
+                            id = "progress_tab_btn_0",
+                            onClick = { activeTabMode = 0 },
+                            isSelected = activeTabMode == 0,
+                            shape = CircleShape,
+                            clothShape = ClothLiftShape.Pill,
+                            lift = if (activeTabMode == 0) 0.68f else 0.44f,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("progress_tab_items_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.School,
+                                    contentDescription = null,
+                                    tint = if (activeTabMode == 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("학습 진도 현황", "Progress Status"),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (activeTabMode == 0) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (activeTabMode == 0) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+
+                        SettingsClothSubTile(
+                            id = "progress_tab_btn_1",
+                            onClick = { activeTabMode = 1 },
+                            isSelected = activeTabMode == 1,
+                            shape = CircleShape,
+                            clothShape = ClothLiftShape.Pill,
+                            lift = if (activeTabMode == 1) 0.68f else 0.44f,
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(48.dp)
+                                .testTag("progress_tab_add_btn")
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxSize(),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.AddCircleOutline,
+                                    contentDescription = null,
+                                    tint = if (activeTabMode == 1) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    modifier = Modifier.size(18.dp)
+                                )
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(
+                                    text = tr("강의 추가", "Add Course"),
+                                    style = MaterialTheme.typography.labelLarge.copy(
+                                        fontWeight = if (activeTabMode == 1) FontWeight.Bold else FontWeight.Medium
+                                    ),
+                                    color = if (activeTabMode == 1) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    },
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
                     }
-                },
-                cardShape = cardShape
-            )
+                }
+
+                if (activeTabMode == 0) {
+                    ProgressStatusOverviewSection(
+                        materials = materials,
+                        typeFilter = typeFilter,
+                        allDisplayMode = progressAllDisplayMode,
+                        primaryFirstType = progressPrimaryFirstType,
+                        onSelectTypeFilter = { typeFilter = it },
+                        onGoToAddCourse = {
+                            linkedDraft = null
+                            activeTabMode = 1
+                        },
+                        onOpenDetail = { item ->
+                            detailStartInEditMode = false
+                            detailMaterialId = item.id
+                        },
+                        onLongPressItem = { item ->
+                            longPressActionTargetId = item.id
+                        },
+                        onQuickIncrement = { item ->
+                            repository.incrementProgress(item.id, 1)
+                        },
+                        onQuickIncrementProblem = { item ->
+                            repository.incrementProblemProgress(item.id, 1)
+                        },
+                        onQuickIncrementSeries = { item ->
+                            repository.incrementSeriesProgress(item.id, 1)
+                        },
+                        onOpenAddLog = { item -> logTargetMaterial = item },
+                        isKo = isKo,
+                        cardShape = cardShape
+                    )
+                } else {
+                    ProgressMaterialFormSection(
+                        linkedDraft = linkedDraft,
+                        allMaterials = materials,
+                        onSelectExistingSource = { selectedSource ->
+                            linkedDraft = LinkedMaterialDraft(sourceItem = selectedSource)
+                        },
+                        onCancelLinkedDraft = { linkedDraft = null },
+                        onSubmit = { draftItem, sourceId ->
+                            val saved = repository.registerMaterial(draftItem, linkToSourceId = sourceId)
+                            if (sourceId == null) {
+                                Toast.makeText(
+                                    context,
+                                    context.tr(
+                                        "'${saved.title}'이 등록되었습니다.",
+                                        "Registered '${saved.title}'."
+                                    ),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                postSaveLinkedPromptSource = saved
+                            } else {
+                                Toast.makeText(
+                                    context,
+                                    context.tr(
+                                        "연계 ${saved.materialType.titleKo}가 연결되어 등록되었습니다.",
+                                        "Linked ${saved.materialType.titleEn} registered."
+                                    ),
+                                    Toast.LENGTH_SHORT
+                                ).show()
+                                linkedDraft = null
+                                activeTabMode = 0
+                            }
+                        },
+                        cardShape = cardShape
+                    )
+                }
+            }
         }
     }
 
@@ -409,65 +502,6 @@ internal fun ProgressManagementPane(
                     Text(tr("취소", "Cancel"))
                 }
             }
-        )
-    }
-
-    detailMaterial?.let { currentMaterial ->
-        ProgressMaterialDetailDialog(
-            material = currentMaterial,
-            allMaterials = materials,
-            initialEditMode = detailStartInEditMode,
-            onDismiss = {
-                detailMaterialId = null
-                detailStartInEditMode = false
-            },
-            onSelectMaterial = { nextItem ->
-                detailStartInEditMode = false
-                detailMaterialId = nextItem.id
-            },
-            onUpdateMaterial = { updated ->
-                repository.updateMaterial(updated)
-                Toast.makeText(
-                    context,
-                    context.tr("변경 사항이 저장되었습니다.", "Saved changes."),
-                    Toast.LENGTH_SHORT
-                ).show()
-            },
-            onDeleteMaterial = { idToDelete ->
-                repository.deleteMaterial(idToDelete)
-                detailMaterialId = null
-                detailStartInEditMode = false
-                Toast.makeText(
-                    context,
-                    context.tr("자료가 삭제되었습니다.", "Deleted material."),
-                    Toast.LENGTH_SHORT
-                ).show()
-            },
-            onIncrementProgress = { id, delta -> repository.incrementProgress(id, delta) },
-            onIncrementProblemProgress = { id, delta -> repository.incrementProblemProgress(id, delta) },
-            onStartLinkedAddition = { source ->
-                detailMaterialId = null
-                detailStartInEditMode = false
-                linkedDraft = LinkedMaterialDraft(sourceItem = source)
-                activeTabMode = 1
-            },
-            onLinkExisting = { firstId, secondId ->
-                repository.linkMaterials(firstId, secondId)
-                Toast.makeText(
-                    context,
-                    context.tr("두 자료가 연결되었습니다.", "Materials linked."),
-                    Toast.LENGTH_SHORT
-                ).show()
-            },
-            onUnlink = { firstId, secondId ->
-                repository.unlinkMaterials(firstId, secondId)
-                Toast.makeText(
-                    context,
-                    context.tr("연계가 해제되었습니다.", "Unlinked material."),
-                    Toast.LENGTH_SHORT
-                ).show()
-            },
-            onOpenAddLog = { target -> logTargetMaterial = target }
         )
     }
 
@@ -680,6 +714,8 @@ private fun ProgressStatusOverviewSection(
     onOpenDetail: (LearningMaterialItem) -> Unit,
     onLongPressItem: (LearningMaterialItem) -> Unit,
     onQuickIncrement: (LearningMaterialItem) -> Unit,
+    onQuickIncrementProblem: (LearningMaterialItem) -> Unit,
+    onQuickIncrementSeries: (LearningMaterialItem) -> Unit,
     onOpenAddLog: (LearningMaterialItem) -> Unit,
     isKo: Boolean,
     cardShape: Shape
@@ -690,7 +726,7 @@ private fun ProgressStatusOverviewSection(
     }
 
     val totalCount = materials.size
-    val avgPercent = if (materials.isEmpty()) 0 else materials.map { it.progressPercent }.average().toInt()
+    val avgPercent = if (materials.isEmpty()) 0 else materials.map { it.headlineProgressPercent }.average().toInt()
     val completedCount = materials.count { it.isCompleted }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
@@ -803,6 +839,8 @@ private fun ProgressStatusOverviewSection(
                     onOpenDetail = onOpenDetail,
                     onLongPressItem = onLongPressItem,
                     onQuickIncrement = onQuickIncrement,
+                    onQuickIncrementProblem = onQuickIncrementProblem,
+                    onQuickIncrementSeries = onQuickIncrementSeries,
                     onOpenAddLog = onOpenAddLog
                 )
                 SplitGroupSection(
@@ -813,6 +851,8 @@ private fun ProgressStatusOverviewSection(
                     onOpenDetail = onOpenDetail,
                     onLongPressItem = onLongPressItem,
                     onQuickIncrement = onQuickIncrement,
+                    onQuickIncrementProblem = onQuickIncrementProblem,
+                    onQuickIncrementSeries = onQuickIncrementSeries,
                     onOpenAddLog = onOpenAddLog
                 )
             } else {
@@ -845,6 +885,8 @@ private fun ProgressStatusOverviewSection(
                                     onClick = { onOpenDetail(item) },
                                     onLongClick = { onLongPressItem(item) },
                                     onQuickIncrement = { onQuickIncrement(item) },
+                                    onQuickIncrementProblem = { onQuickIncrementProblem(item) },
+                                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
                                     onOpenAddLog = { onOpenAddLog(item) }
                                 )
                             }
@@ -871,6 +913,8 @@ private fun ProgressStatusOverviewSection(
                                     onClick = { onOpenDetail(item) },
                                     onLongClick = { onLongPressItem(item) },
                                     onQuickIncrement = { onQuickIncrement(item) },
+                                    onQuickIncrementProblem = { onQuickIncrementProblem(item) },
+                                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
                                     onOpenAddLog = { onOpenAddLog(item) }
                                 )
                             }
@@ -907,6 +951,8 @@ private fun ProgressStatusOverviewSection(
                     onClick = { onOpenDetail(item) },
                     onLongClick = { onLongPressItem(item) },
                     onQuickIncrement = { onQuickIncrement(item) },
+                    onQuickIncrementProblem = { onQuickIncrementProblem(item) },
+                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
                     onOpenAddLog = { onOpenAddLog(item) }
                 )
             }
@@ -923,6 +969,8 @@ private fun SplitGroupSection(
     onOpenDetail: (LearningMaterialItem) -> Unit,
     onLongPressItem: (LearningMaterialItem) -> Unit,
     onQuickIncrement: (LearningMaterialItem) -> Unit,
+    onQuickIncrementProblem: (LearningMaterialItem) -> Unit,
+    onQuickIncrementSeries: (LearningMaterialItem) -> Unit,
     onOpenAddLog: (LearningMaterialItem) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -939,6 +987,8 @@ private fun SplitGroupSection(
                     onClick = { onOpenDetail(item) },
                     onLongClick = { onLongPressItem(item) },
                     onQuickIncrement = { onQuickIncrement(item) },
+                    onQuickIncrementProblem = { onQuickIncrementProblem(item) },
+                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
                     onOpenAddLog = { onOpenAddLog(item) }
                 )
             }
@@ -1034,6 +1084,8 @@ private fun LearningMaterialCard(
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     onQuickIncrement: () -> Unit,
+    onQuickIncrementProblem: () -> Unit,
+    onQuickIncrementSeries: () -> Unit,
     onOpenAddLog: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -1048,6 +1100,9 @@ private fun LearningMaterialCard(
             if (isKo) "$subjName ${chCount}단원" else "$subjName $chCount"
         }.joinToString(", ")
     }
+    val seriesCfg = item.seriesConfig
+    val seriesUnitLabel = seriesCfg?.quickButtonUnitLabel(isKo) ?: tr("회차", "Unit")
+    val quickTargets = item.effectiveQuickActionTargets
 
     SettingsClothCard(
         id = "progress_material_card_${item.id}",
@@ -1072,9 +1127,10 @@ private fun LearningMaterialCard(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Row(
+                FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    verticalAlignment = Alignment.CenterVertically
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                    modifier = Modifier.weight(1f)
                 ) {
                     Surface(
                         shape = CircleShape,
@@ -1100,6 +1156,41 @@ private fun LearningMaterialCard(
                                 style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                 color = colorScheme.primary
                             )
+                        }
+                    }
+
+                    if (item.hasSeriesProgress && seriesCfg != null) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.tertiaryContainer.copy(alpha = 0.72f)
+                        ) {
+                            Row(
+                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Filled.Layers,
+                                    contentDescription = null,
+                                    tint = colorScheme.onTertiaryContainer,
+                                    modifier = Modifier.size(12.dp)
+                                )
+                                Spacer(modifier = Modifier.width(3.dp))
+                                val seriesBadge = if (seriesCfg.activeSeasons.size > 1) {
+                                    tr(
+                                        "시즌 ${seriesCfg.activeSeasons.size} · ${seriesCfg.totalUnitsCount}$seriesUnitLabel",
+                                        "${seriesCfg.activeSeasons.size}S · ${seriesCfg.totalUnitsCount}$seriesUnitLabel"
+                                    )
+                                } else {
+                                    "${seriesCfg.totalUnitsCount}$seriesUnitLabel"
+                                }
+                                Text(
+                                    text = seriesBadge,
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = colorScheme.onTertiaryContainer,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
                         }
                     }
 
@@ -1138,8 +1229,9 @@ private fun LearningMaterialCard(
                     }
                 }
 
+                Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "${item.progressPercent}%",
+                    text = "${item.headlineProgressPercent}%",
                     style = (if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
                         .copy(fontWeight = FontWeight.Bold),
                     color = colorScheme.primary
@@ -1209,73 +1301,191 @@ private fun LearningMaterialCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                LinearProgressIndicator(
-                    progress = { item.progressPercent / 100f },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(7.dp)
-                        .clip(CircleShape)
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = "${item.safeCompletedCount} / ${item.safeTotalCount} $unitLabel",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colorScheme.onSurfaceVariant
-                    )
-                    if (item.hasProblemProgress) {
-                        Text(
-                            text = "${item.safeProblemCompletedCount}/${item.safeProblemTotalCount}${tr("문항", "Q")}",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = colorScheme.primary
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                if (item.hasMainCountProgress) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { item.progressPercent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isCompact) 6.dp else 7.dp)
+                                .clip(CircleShape)
                         )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${item.safeCompletedCount} / ${item.safeTotalCount} $unitLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${item.progressPercent}%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colorScheme.primary
+                            )
+                        }
+                    }
+                }
+
+                if (item.hasProblemProgress) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { item.problemProgressPercent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isCompact) 6.dp else 7.dp)
+                                .clip(CircleShape)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${tr("문제", "Q")} ${item.safeProblemCompletedCount} / ${item.safeProblemTotalCount}${tr("문제", "Q")}",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${item.problemProgressPercent}%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colorScheme.primary
+                            )
+                        }
+                    }
+                } else if (item.safeProblemCompletedCount > 0) {
+                    Text(
+                        text = "${tr("완료 문제", "Solved")} ${item.safeProblemCompletedCount}${tr("문제", "Q")}",
+                        style = MaterialTheme.typography.labelMedium,
+                        color = colorScheme.primary
+                    )
+                }
+
+                if (item.hasSeriesProgress && seriesCfg != null) {
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        LinearProgressIndicator(
+                            progress = { seriesCfg.seriesProgressPercent / 100f },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(if (isCompact) 6.dp else 7.dp)
+                                .clip(CircleShape)
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Text(
+                                text = "${seriesCfg.completedUnitsCount} / ${seriesCfg.totalUnitsCount}$seriesUnitLabel",
+                                style = MaterialTheme.typography.labelMedium,
+                                color = colorScheme.onSurfaceVariant
+                            )
+                            Text(
+                                text = "${seriesCfg.seriesProgressPercent}%",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = colorScheme.primary
+                            )
+                        }
                     }
                 }
             }
 
             if (isCompact) {
-                Button(
-                    onClick = onQuickIncrement,
-                    enabled = item.safeCompletedCount < item.safeTotalCount,
-                    shape = CircleShape,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(min = 48.dp)
-                        .testTag("progress_card_plus_btn_${item.id}")
-                ) {
-                    Text("+1 $unitLabel", maxLines = 1)
+                if (quickTargets.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        quickTargets.forEach { target ->
+                            when (target) {
+                                QuickProgressTarget.MAIN -> Button(
+                                    onClick = onQuickIncrement,
+                                    enabled = item.safeCompletedCount < item.safeTotalCount,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("progress_card_plus_btn_${item.id}")
+                                ) {
+                                    Text("+1 $unitLabel", maxLines = 1)
+                                }
+                                QuickProgressTarget.PROBLEM -> Button(
+                                    onClick = onQuickIncrementProblem,
+                                    enabled = !item.hasProblemProgress ||
+                                        item.safeProblemCompletedCount < item.safeProblemTotalCount,
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("progress_card_plus_problem_btn_${item.id}")
+                                ) {
+                                    Text(tr("+1 문제", "+1 Q"), maxLines = 1)
+                                }
+                                QuickProgressTarget.EPISODE -> Button(
+                                    onClick = onQuickIncrementSeries,
+                                    enabled = (seriesCfg?.completedUnitsCount ?: 0) < (seriesCfg?.totalUnitsCount ?: 0),
+                                    shape = CircleShape,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .testTag("progress_card_plus_episode_btn_${item.id}")
+                                ) {
+                                    Text("+1 $seriesUnitLabel", maxLines = 1)
+                                }
+                            }
+                        }
+                    }
                 }
             } else {
-                Row(
+                FlowRow(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     OutlinedButton(
                         onClick = onOpenAddLog,
                         shape = CircleShape,
                         border = BorderStroke(1.dp, colorScheme.outlineVariant.copy(alpha = 0.6f)),
                         modifier = Modifier
-                            .weight(1f)
                             .heightIn(min = 48.dp)
                             .testTag("progress_card_log_btn_${item.id}")
                     ) {
                         Icon(Icons.Filled.History, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("기록 추가", "Add Log"))
+                        Text(tr("기록 추가", "Add Log"), maxLines = 1)
                     }
-                    Button(
-                        onClick = onQuickIncrement,
-                        enabled = item.safeCompletedCount < item.safeTotalCount,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 48.dp)
-                            .testTag("progress_card_plus_btn_${item.id}")
-                    ) {
-                        Text("+1 $unitLabel")
+
+                    quickTargets.forEach { target ->
+                        when (target) {
+                            QuickProgressTarget.MAIN -> Button(
+                                onClick = onQuickIncrement,
+                                enabled = item.safeCompletedCount < item.safeTotalCount,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("progress_card_plus_btn_${item.id}")
+                            ) {
+                                Text("+1 $unitLabel", maxLines = 1)
+                            }
+                            QuickProgressTarget.PROBLEM -> Button(
+                                onClick = onQuickIncrementProblem,
+                                enabled = !item.hasProblemProgress ||
+                                    item.safeProblemCompletedCount < item.safeProblemTotalCount,
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("progress_card_plus_problem_btn_${item.id}")
+                            ) {
+                                Text(tr("+1 문제", "+1 Q"), maxLines = 1)
+                            }
+                            QuickProgressTarget.EPISODE -> Button(
+                                onClick = onQuickIncrementSeries,
+                                enabled = (seriesCfg?.completedUnitsCount ?: 0) < (seriesCfg?.totalUnitsCount ?: 0),
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("progress_card_plus_episode_btn_${item.id}")
+                            ) {
+                                Text("+1 $seriesUnitLabel", maxLines = 1)
+                            }
+                        }
                     }
                 }
             }

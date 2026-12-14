@@ -8,6 +8,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -60,7 +61,9 @@ import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
 import com.example.data.model.progress.LinkedMaterialDraft
 import com.example.data.model.progress.MaterialKindPreset
+import com.example.data.model.progress.MaterialSeriesConfig
 import com.example.data.model.progress.MaterialType
+import com.example.data.model.progress.QuickProgressTarget
 import com.example.ui.components.ClothLiftShape
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
@@ -87,6 +90,8 @@ internal fun ProgressMaterialFormSection(
     var instructorInput by rememberSaveable { mutableStateOf("") }
     var totalCountInput by rememberSaveable { mutableStateOf("") }
     var problemTotalCountInput by rememberSaveable { mutableStateOf("") }
+    var seriesConfig by remember { mutableStateOf(MaterialSeriesConfig()) }
+    var quickActionTargets by remember { mutableStateOf(setOf(QuickProgressTarget.MAIN)) }
     var selectedPresets by remember { mutableStateOf<Set<MaterialKindPreset>>(emptySet()) }
     var isCustomKindSelected by rememberSaveable { mutableStateOf(false) }
     var customKindInput by rememberSaveable { mutableStateOf("") }
@@ -104,6 +109,8 @@ internal fun ProgressMaterialFormSection(
         instructorInput = ""
         totalCountInput = ""
         problemTotalCountInput = ""
+        seriesConfig = MaterialSeriesConfig()
+        quickActionTargets = setOf(QuickProgressTarget.MAIN)
         selectedPresets = emptySet()
         isCustomKindSelected = false
         customKindInput = ""
@@ -123,6 +130,13 @@ internal fun ProgressMaterialFormSection(
             instructorInput = src.instructor
             totalCountInput = ""
             problemTotalCountInput = ""
+            seriesConfig = src.seriesConfig?.copy(
+                seasons = src.seriesConfig.seasons.map { it.copy(completedUnitIndices = emptySet()) }
+            ) ?: MaterialSeriesConfig()
+            quickActionTargets = buildSet {
+                add(QuickProgressTarget.MAIN)
+                if (src.seriesConfig?.enabled == true) add(QuickProgressTarget.EPISODE)
+            }
             selectedPresets = emptySet()
             isCustomKindSelected = false
             customKindInput = ""
@@ -144,7 +158,9 @@ internal fun ProgressMaterialFormSection(
     val showInstructorField = institutionInput.isNotBlank() || (linkedDraft != null && instructorInput.isNotBlank())
     val showProblemCountField = materialType == MaterialType.BOOK && (
         MaterialKindPreset.PAST_QUESTIONS in selectedPresets ||
-            MaterialKindPreset.N_JE in selectedPresets
+            MaterialKindPreset.N_JE in selectedPresets ||
+            MaterialKindPreset.MOCK_EXAM in selectedPresets ||
+            QuickProgressTarget.PROBLEM in quickActionTargets
         )
     val existingOppositeCandidates = remember(allMaterials, materialType, linkedDraft) {
         if (linkedDraft != null) emptyList()
@@ -240,6 +256,7 @@ internal fun ProgressMaterialFormSection(
                                     materialType = typeOption
                                     if (typeOption != MaterialType.BOOK) {
                                         problemTotalCountInput = ""
+                                        quickActionTargets = quickActionTargets - QuickProgressTarget.PROBLEM
                                     }
                                     validationMessage = null
                                 }
@@ -396,7 +413,7 @@ internal fun ProgressMaterialFormSection(
                 val countLabel = if (materialType == MaterialType.COURSE) {
                     tr("강의 수", "Total Lectures")
                 } else {
-                    tr("페이지 수", "Total Pages")
+                    tr("전체 페이지 수", "Total Pages")
                 }
                 val unitLabel = if (isKo) materialType.unitKo else materialType.unitEn
                 ClothPillTextField(
@@ -411,6 +428,25 @@ internal fun ProgressMaterialFormSection(
                     keyboardType = KeyboardType.Number,
                     modifier = Modifier.testTag("progress_form_total_count_input")
                 )
+
+                AnimatedVisibility(
+                    visible = showProblemCountField,
+                    enter = fadeIn() + expandVertically(),
+                    exit = fadeOut() + shrinkVertically()
+                ) {
+                    ClothPillTextField(
+                        id = "progress_form_problem_count_field",
+                        value = problemTotalCountInput,
+                        onValueChange = { raw ->
+                            problemTotalCountInput = raw.filter { ch -> ch.isDigit() }
+                            validationMessage = null
+                        },
+                        label = tr("전체 문제 수", "Total Problems"),
+                        suffixLabel = tr("문제", "Q"),
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.testTag("progress_form_problem_count_input")
+                    )
+                }
             }
         }
 
@@ -494,9 +530,12 @@ internal fun ProgressMaterialFormSection(
                             onClick = {
                                 val nextPresets = if (selected) selectedPresets - preset else selectedPresets + preset
                                 selectedPresets = nextPresets
-                                if (MaterialKindPreset.PAST_QUESTIONS !in nextPresets &&
-                                    MaterialKindPreset.N_JE !in nextPresets
-                                ) {
+                                val supportsProb = MaterialKindPreset.PAST_QUESTIONS in nextPresets ||
+                                    MaterialKindPreset.N_JE in nextPresets ||
+                                    MaterialKindPreset.MOCK_EXAM in nextPresets
+                                if (materialType == MaterialType.BOOK && supportsProb && QuickProgressTarget.PROBLEM !in quickActionTargets) {
+                                    quickActionTargets = quickActionTargets + QuickProgressTarget.PROBLEM
+                                } else if (!supportsProb && QuickProgressTarget.PROBLEM !in quickActionTargets) {
                                     problemTotalCountInput = ""
                                 }
                             },
@@ -533,24 +572,71 @@ internal fun ProgressMaterialFormSection(
                             .testTag("progress_form_custom_kind_input")
                     )
                 }
+            }
+        }
 
-                AnimatedVisibility(
-                    visible = showProblemCountField,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
+        // 시즌 · 호 설정
+        ProgressSeriesEditorCard(
+            idPrefix = "progress_form",
+            seriesConfig = seriesConfig,
+            onConfigChange = { updatedCfg ->
+                val wasEnabled = seriesConfig.enabled
+                seriesConfig = updatedCfg
+                if (!wasEnabled && updatedCfg.enabled) {
+                    quickActionTargets = quickActionTargets + QuickProgressTarget.EPISODE
+                } else if (!updatedCfg.enabled) {
+                    quickActionTargets = quickActionTargets - QuickProgressTarget.EPISODE
+                }
+                validationMessage = null
+            },
+            isKo = isKo,
+            cardShape = cardShape
+        )
+
+        // 개별 자료별 카드 빠른 +1 버튼 설정
+        val formHasMainCount = (totalCountInput.toIntOrNull() ?: 0) > 0 || !seriesConfig.enabled
+        val formHasSeries = seriesConfig.enabled && seriesConfig.totalUnitsCount > 0
+        SettingsClothCard(
+            id = "progress_form_quick_targets_card",
+            modifier = Modifier.fillMaxWidth(),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(32.dp),
+            lift = 0.96f,
+            verticalArrangement = Arrangement.Top
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(20.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                QuickProgressTargetsSelector(
+                    materialType = materialType,
+                    hasMainCount = formHasMainCount,
+                    supportsProblems = materialType == MaterialType.BOOK,
+                    hasSeries = formHasSeries,
+                    seriesUnitLabel = seriesConfig.quickButtonUnitLabel(isKo),
+                    selectedTargets = quickActionTargets,
+                    onToggleTarget = { target ->
+                        quickActionTargets = if (target in quickActionTargets) {
+                            quickActionTargets - target
+                        } else {
+                            quickActionTargets + target
+                        }
+                    },
+                    isKo = isKo
+                )
+                if (materialType == MaterialType.BOOK &&
+                    QuickProgressTarget.PROBLEM in quickActionTargets &&
+                    problemTotalCountInput.isBlank()
                 ) {
-                    ClothPillTextField(
-                        id = "progress_form_problem_count_field",
-                        value = problemTotalCountInput,
-                        onValueChange = { raw ->
-                            problemTotalCountInput = raw.filter { ch -> ch.isDigit() }
-                        },
-                        label = tr("문제 수", "Total Problems"),
-                        suffixLabel = tr("문항", "Q"),
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .testTag("progress_form_problem_count_input")
+                    Text(
+                        text = tr(
+                            "교재 정보에서 전체 문제 수를 입력하면 문제 진도율(%)도 함께 계산됩니다.",
+                            "Enter Total Problems above to track percentage."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant
                     )
                 }
             }
@@ -792,13 +878,19 @@ internal fun ProgressMaterialFormSection(
         Button(
             onClick = {
                 val parsedCount = totalCountInput.toIntOrNull() ?: 0
+                val parsedProblems = if (showProblemCountField) {
+                    (problemTotalCountInput.toIntOrNull() ?: 0).coerceAtLeast(0)
+                } else {
+                    0
+                }
+                val hasValidSeries = seriesConfig.enabled && seriesConfig.totalUnitsCount > 0
                 val missingMsg = when {
                     effectiveTitle.isBlank() -> context.tr(
                         "${materialType.titleKo} 제목을 입력해 주세요.",
                         "Please enter a title."
                     )
-                    parsedCount <= 0 -> context.tr(
-                        if (materialType == MaterialType.COURSE) "강의 수를 1 이상 입력해 주세요." else "페이지 수를 1 이상 입력해 주세요.",
+                    parsedCount <= 0 && parsedProblems <= 0 && !hasValidSeries -> context.tr(
+                        if (materialType == MaterialType.COURSE) "강의 수를 1 이상 입력해 주세요." else "전체 페이지 수, 전체 문제 수 또는 호 수를 입력해 주세요.",
                         "Please enter a count of 1 or more."
                     )
                     selectedAreas.isEmpty() -> context.tr(
@@ -818,12 +910,6 @@ internal fun ProgressMaterialFormSection(
                     return@Button
                 }
 
-                val parsedProblems = if (showProblemCountField) {
-                    (problemTotalCountInput.toIntOrNull() ?: 0).coerceAtLeast(0)
-                } else {
-                    0
-                }
-
                 val newItem = LearningMaterialItem(
                     id = "",
                     materialType = materialType,
@@ -835,6 +921,8 @@ internal fun ProgressMaterialFormSection(
                     completedCount = 0,
                     problemTotalCount = parsedProblems,
                     problemCompletedCount = 0,
+                    quickActionTargets = quickActionTargets,
+                    seriesConfig = if (hasValidSeries) seriesConfig else null,
                     presetKinds = selectedPresets,
                     customKind = if (isCustomKindSelected) customKindInput.trim() else "",
                     selectedAreas = selectedAreas,

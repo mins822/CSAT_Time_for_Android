@@ -1280,7 +1280,7 @@ private class ClothLiftElementNode(
             currentShape is ClothLiftShape.RoundedRect &&
             cardH * sc >= currentShape.cornerRadius.value * densityPx * sc * 2f - 1f
 
-        val bakeTargetH = if (useVerticalSplit && currentShape is ClothLiftShape.RoundedRect) {
+        val bakeTargetH = if (useVerticalSplit) {
             computeVerticalSplitRefHeightPx(
                 actualCardW = cardW,
                 sc = sc,
@@ -1330,7 +1330,7 @@ private class ClothLiftElementNode(
             spec.layerW in 2..MAX_GPU_CACHE_DIM_PX &&
             spec.layerH in 2..MAX_GPU_CACHE_DIM_PX
 
-        if (canUseSharedPool && pool != null) {
+        if (canUseSharedPool) {
             val key = spec.key
             val ctx = appContext
 

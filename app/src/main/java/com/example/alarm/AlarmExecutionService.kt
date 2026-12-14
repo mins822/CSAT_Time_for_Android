@@ -568,13 +568,12 @@ class AlarmExecutionService : Service() {
                 } else true
                 Triple(sched, gEnabled, sched?.relativeHour != null)
             }
-            val isScheduleEnabled = loadedSchedule?.isEnabled ?: false
-            if (!isScheduleEnabled || !isGroupEnabled) {
+            if (loadedSchedule == null || !loadedSchedule.isEnabled || !isGroupEnabled) {
                 // Skip playback if schedule or group is disabled
                 return
             }
 
-            if (loadedSchedule != null && loadedSchedule.normalizedReservationType() == "BELL") {
+            if (loadedSchedule.normalizedReservationType() == "BELL") {
                 val snoozeStr = if (isSnoozed) " (미룬 타종 예약 실행)" else ""
                 PlaybackLogger.logEventIfEnabled(
                     applicationContext,

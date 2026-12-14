@@ -1,11 +1,15 @@
 package com.example.update
 
 import com.example.data.model.progress.CurriculumCatalog
+import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
 import com.example.data.model.progress.MaterialKindPreset
+import com.example.data.model.progress.MaterialSeriesConfig
 import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.ProgressAllDisplayMode
+import com.example.data.model.progress.QuickProgressTarget
+import com.example.data.model.progress.SeriesSeasonSpec
 import com.example.data.repository.ProgressManagementRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -206,5 +210,93 @@ class ProgressManagementModelTest {
         )
         assertFalse(courseWithIgnoredProblems.hasProblemProgress)
         assertEquals(0, courseWithIgnoredProblems.problemTotalCount)
+    }
+
+    @Test
+    fun seriesConfig_supportsUnitNamingPresetsSeasonsToggleAndQuickTargetCustomization() {
+        // 1. 단위 명칭 프리셋 포맷 검증 (회, 회차, 호, 호차, 주차, 권, 없음+접두어, 사용자 자율)
+        val roundCfg = MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.ROUND)
+        assertEquals("1회", roundCfg.formatUnitLabel(1, isKo = true))
+
+        val issueCfg = MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.ISSUE)
+        assertEquals("2호", issueCfg.formatUnitLabel(2, isKo = true))
+
+        val issueStepCfg = MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.ISSUE_STEP)
+        assertEquals("3호차", issueStepCfg.formatUnitLabel(3, isKo = true))
+
+        val weekCfg = MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.WEEK)
+        assertEquals("4주차", weekCfg.formatUnitLabel(4, isKo = true))
+
+        val prefixNumberCfg = MaterialSeriesConfig(
+            enabled = true,
+            unitPreset = EpisodeUnitPreset.NUMBER_ONLY,
+            unitPrefix = "독서"
+        )
+        assertEquals("독서 1 · 독서 2 · 독서 3", prefixNumberCfg.samplePreview(isKo = true))
+
+        val customCfg = MaterialSeriesConfig(
+            enabled = true,
+            unitPreset = EpisodeUnitPreset.CUSTOM,
+            customUnitLabel = "편"
+        )
+        assertEquals("5편", customCfg.formatUnitLabel(5, isKo = true))
+
+        // 2. 시리즈(킬링캠프) -> 시즌 1, 2, 3 -> 각 6회차 등록 및 개별 회차/순차 +1 검증
+        val storeFile = tempFolder.newFile("series_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+
+        val killingCamp = repo.registerMaterial(
+            draft = LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.BOOK,
+                title = "킬링캠프 모의고사",
+                institution = "메가스터디",
+                instructor = "현우진",
+                totalCount = 0,
+                problemTotalCount = 540,
+                quickActionTargets = setOf(QuickProgressTarget.PROBLEM, QuickProgressTarget.EPISODE),
+                seriesConfig = MaterialSeriesConfig(
+                    enabled = true,
+                    seriesName = "킬링캠프",
+                    unitPreset = EpisodeUnitPreset.ROUND_STEP,
+                    seasons = listOf(
+                        SeriesSeasonSpec(id = "s1", name = "시즌 1", totalUnits = 6),
+                        SeriesSeasonSpec(id = "s2", name = "시즌 2", totalUnits = 6),
+                        SeriesSeasonSpec(id = "s3", name = "시즌 3", totalUnits = 6)
+                    )
+                ),
+                presetKinds = setOf(MaterialKindPreset.MOCK_EXAM),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_1", "math_2")
+            )
+        )
+
+        assertTrue(killingCamp.hasSeriesProgress)
+        assertEquals("킬링캠프 모의고사", killingCamp.seriesDisplayName)
+        assertEquals(18, killingCamp.seriesConfig?.totalUnitsCount)
+        assertEquals(
+            listOf(QuickProgressTarget.PROBLEM, QuickProgressTarget.EPISODE),
+            killingCamp.effectiveQuickActionTargets
+        )
+
+        // 개별 회차 토글 (시즌 1의 3회차 직접 체크)
+        repo.toggleSeriesUnit(killingCamp.id, "s1", 3)
+        // 순차 +1 (아직 미완료인 시즌 1의 1회차, 2회차 순으로 체크됨)
+        repo.incrementSeriesProgress(killingCamp.id, 2)
+        // 문제 +1
+        repo.incrementProblemProgress(killingCamp.id, 1)
+
+        val afterUpdates = repo.materials.value.first { it.id == killingCamp.id }
+        assertEquals(setOf(1, 2, 3), afterUpdates.seriesConfig?.seasons?.first()?.completedUnitIndices)
+        assertEquals(3, afterUpdates.seriesConfig?.completedUnitsCount)
+        assertEquals(1, afterUpdates.problemCompletedCount)
+
+        // 자료별 빠른 +1 버튼 설정 개별 변경
+        repo.updateQuickActionTargets(killingCamp.id, setOf(QuickProgressTarget.EPISODE))
+        val reopened = ProgressManagementRepository(customStorageFile = storeFile)
+        val persisted = reopened.materials.value.first { it.id == killingCamp.id }
+        assertEquals(setOf(QuickProgressTarget.EPISODE), persisted.quickActionTargets)
+        assertEquals(3, persisted.seriesConfig?.completedUnitsCount)
+        assertEquals(18, persisted.seriesConfig?.totalUnitsCount)
     }
 }

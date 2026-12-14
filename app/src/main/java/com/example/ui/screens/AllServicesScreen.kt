@@ -39,6 +39,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -76,6 +77,7 @@ import com.example.ui.viewmodel.NavigationViewModel
 import com.example.update.PlayUpdateUiState
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
+import kotlinx.coroutines.launch
 import kotlin.math.roundToInt
 
 /**
@@ -623,6 +625,7 @@ fun AllServicesScreen(
                                         }
                                         is AllServicesDestination.Learning -> {
                                             val detailScroll = rememberScrollState()
+                                            val scrollScope = rememberCoroutineScope()
                                             BindScrollToClothTracker(detailScroll.isScrollInProgress)
                                             Column(
                                                 modifier = Modifier
@@ -642,7 +645,10 @@ fun AllServicesScreen(
                                                     item = activeDest.item,
                                                     cardShape = cardShape,
                                                     progressAllDisplayMode = progressAllDisplayMode,
-                                                    progressPrimaryFirstType = progressPrimaryFirstType
+                                                    progressPrimaryFirstType = progressPrimaryFirstType,
+                                                    onRequestScrollToTop = {
+                                                        scrollScope.launch { detailScroll.scrollTo(0) }
+                                                    }
                                                 )
                                             }
                                         }
@@ -740,6 +746,7 @@ fun AllServicesScreen(
                             }
                             is AllServicesDestination.Learning -> {
                                 val mobileScroll = rememberScrollState()
+                                val scrollScope = rememberCoroutineScope()
                                 BindScrollToClothTracker(mobileScroll.isScrollInProgress)
                                 Column(
                                     modifier = Modifier
@@ -761,7 +768,10 @@ fun AllServicesScreen(
                                         item = activeDest.item,
                                         cardShape = cardShape,
                                         progressAllDisplayMode = progressAllDisplayMode,
-                                        progressPrimaryFirstType = progressPrimaryFirstType
+                                        progressPrimaryFirstType = progressPrimaryFirstType,
+                                        onRequestScrollToTop = {
+                                            scrollScope.launch { mobileScroll.scrollTo(0) }
+                                        }
                                     )
                                 }
                             }

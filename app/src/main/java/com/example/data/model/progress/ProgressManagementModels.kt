@@ -47,6 +47,199 @@ enum class ProgressAllDisplayMode(
 }
 
 /**
+ * 개별 자료별 빠른 진도(+1) 버튼 대상
+ */
+enum class QuickProgressTarget(
+    val titleKo: String,
+    val titleEn: String
+) {
+    MAIN("강의/쪽", "Lectures/Pages"),
+    PROBLEM("문제", "Problems"),
+    EPISODE("회차/호", "Episodes");
+
+    companion object {
+        fun fromKey(key: String?): QuickProgressTarget? =
+            entries.firstOrNull { it.name == key }
+    }
+}
+
+/**
+ * 시리즈/권 하위 회차·호 단위 명칭 프리셋
+ */
+enum class EpisodeUnitPreset(
+    val labelKo: String,
+    val labelEn: String,
+    val suffixKo: String,
+    val suffixEn: String,
+    val samplePreviewKo: String,
+    val samplePreviewEn: String
+) {
+    ROUND(
+        labelKo = "회",
+        labelEn = "Round",
+        suffixKo = "회",
+        suffixEn = "R",
+        samplePreviewKo = "1회 · 2회 · 3회",
+        samplePreviewEn = "R1 · R2 · R3"
+    ),
+    ROUND_STEP(
+        labelKo = "회차",
+        labelEn = "Session",
+        suffixKo = "회차",
+        suffixEn = "S",
+        samplePreviewKo = "1회차 · 2회차 · 3회차",
+        samplePreviewEn = "S1 · S2 · S3"
+    ),
+    ISSUE(
+        labelKo = "호",
+        labelEn = "Issue",
+        suffixKo = "호",
+        suffixEn = "No.",
+        samplePreviewKo = "1호 · 2호 · 3호",
+        samplePreviewEn = "No.1 · No.2 · No.3"
+    ),
+    ISSUE_STEP(
+        labelKo = "호차",
+        labelEn = "Issue #",
+        suffixKo = "호차",
+        suffixEn = "Issue",
+        samplePreviewKo = "1호차 · 2호차 · 3호차",
+        samplePreviewEn = "Issue 1 · Issue 2 · Issue 3"
+    ),
+    WEEK(
+        labelKo = "주차",
+        labelEn = "Week",
+        suffixKo = "주차",
+        suffixEn = "W",
+        samplePreviewKo = "1주차 · 2주차 · 3주차",
+        samplePreviewEn = "W1 · W2 · W3"
+    ),
+    VOLUME(
+        labelKo = "권",
+        labelEn = "Vol.",
+        suffixKo = "권",
+        suffixEn = "Vol.",
+        samplePreviewKo = "1권 · 2권 · 3권",
+        samplePreviewEn = "Vol.1 · Vol.2 · Vol.3"
+    ),
+    NUMBER_ONLY(
+        labelKo = "없음",
+        labelEn = "Number",
+        suffixKo = "",
+        suffixEn = "",
+        samplePreviewKo = "1 · 2 · 3 / 독서 1 · 독서 2",
+        samplePreviewEn = "1 · 2 · 3 / Set 1 · Set 2"
+    ),
+    CUSTOM(
+        labelKo = "사용자 자율",
+        labelEn = "Custom",
+        suffixKo = "",
+        suffixEn = "",
+        samplePreviewKo = "직접 입력한 단위명",
+        samplePreviewEn = "Custom unit label"
+    );
+
+    companion object {
+        fun fromKey(key: String?): EpisodeUnitPreset =
+            entries.firstOrNull { it.name == key } ?: ROUND_STEP
+    }
+}
+
+/**
+ * 시리즈 > 시즌 단위 구성 정보 (예: 시즌 1 아래 1~6회차)
+ */
+data class SeriesSeasonSpec(
+    val id: String,
+    val name: String = "",
+    val totalUnits: Int = 1,
+    val completedUnitIndices: Set<Int> = emptySet()
+) {
+    val safeTotalUnits: Int
+        get() = totalUnits.coerceAtLeast(1)
+
+    val safeCompletedIndices: Set<Int>
+        get() = completedUnitIndices.filterTo(linkedSetOf()) { it in 1..safeTotalUnits }
+
+    val completedCount: Int
+        get() = safeCompletedIndices.size
+
+    val progressPercent: Int
+        get() = if (safeTotalUnits > 0) {
+            ((completedCount.toDouble() / safeTotalUnits.toDouble()) * 100.0)
+                .toInt()
+                .coerceIn(0, 100)
+        } else {
+            0
+        }
+
+    val isCompleted: Boolean
+        get() = completedCount >= safeTotalUnits
+}
+
+/**
+ * 시리즈 · 시즌 · 회차/호 체계 설정
+ */
+data class MaterialSeriesConfig(
+    val enabled: Boolean = false,
+    val seriesName: String = "",
+    val unitPreset: EpisodeUnitPreset = EpisodeUnitPreset.ROUND_STEP,
+    val customUnitLabel: String = "",
+    val unitPrefix: String = "",
+    val seasons: List<SeriesSeasonSpec> = emptyList()
+) {
+    val activeSeasons: List<SeriesSeasonSpec>
+        get() = if (!enabled) emptyList() else seasons.filter { it.totalUnits > 0 }
+
+    val totalUnitsCount: Int
+        get() = activeSeasons.sumOf { it.safeTotalUnits }
+
+    val completedUnitsCount: Int
+        get() = activeSeasons.sumOf { it.completedCount }
+
+    val seriesProgressPercent: Int
+        get() = if (totalUnitsCount > 0) {
+            ((completedUnitsCount.toDouble() / totalUnitsCount.toDouble()) * 100.0)
+                .toInt()
+                .coerceIn(0, 100)
+        } else {
+            0
+        }
+
+    val isSeriesCompleted: Boolean
+        get() = totalUnitsCount > 0 && completedUnitsCount >= totalUnitsCount
+
+    fun resolvedUnitSuffix(isKo: Boolean = true): String {
+        return when (unitPreset) {
+            EpisodeUnitPreset.CUSTOM -> customUnitLabel.trim()
+            else -> if (isKo) unitPreset.suffixKo else unitPreset.suffixEn
+        }
+    }
+
+    fun quickButtonUnitLabel(isKo: Boolean = true): String {
+        val suffix = resolvedUnitSuffix(isKo)
+        if (suffix.isNotBlank()) return suffix
+        val prefix = unitPrefix.trim()
+        if (prefix.isNotBlank()) return prefix
+        return if (isKo) "회차" else "Unit"
+    }
+
+    fun formatUnitLabel(index: Int, isKo: Boolean = true): String {
+        val prefix = unitPrefix.trim()
+        val suffix = resolvedUnitSuffix(isKo)
+        return when {
+            prefix.isNotEmpty() && suffix.isNotEmpty() -> "$prefix $index$suffix"
+            prefix.isNotEmpty() -> "$prefix $index"
+            suffix.isNotEmpty() -> "$index$suffix"
+            else -> "$index"
+        }
+    }
+
+    fun samplePreview(isKo: Boolean = true): String {
+        return (1..3).joinToString(" · ") { formatUnitLabel(it, isKo) }
+    }
+}
+
+/**
  * Ⅲ. 자료 종류 기본 제공 선택지 (다중 선택)
  */
 enum class MaterialKindPreset(
@@ -126,6 +319,8 @@ data class LearningMaterialItem(
     val completedCount: Int = 0,
     val problemTotalCount: Int = 0,
     val problemCompletedCount: Int = 0,
+    val quickActionTargets: Set<QuickProgressTarget> = setOf(QuickProgressTarget.MAIN),
+    val seriesConfig: MaterialSeriesConfig? = null,
     val presetKinds: Set<MaterialKindPreset> = emptySet(),
     val customKind: String = "",
     val selectedAreas: Set<ExamAreaId> = emptySet(),
@@ -145,6 +340,9 @@ data class LearningMaterialItem(
     val remainingCount: Int
         get() = (safeTotalCount - safeCompletedCount).coerceAtLeast(0)
 
+    val hasMainCountProgress: Boolean
+        get() = safeTotalCount > 0
+
     val progressPercent: Int
         get() = if (safeTotalCount > 0) {
             ((safeCompletedCount.toDouble() / safeTotalCount.toDouble()) * 100.0).toInt().coerceIn(0, 100)
@@ -155,14 +353,21 @@ data class LearningMaterialItem(
     val supportsProblemCount: Boolean
         get() = materialType == MaterialType.BOOK && (
             MaterialKindPreset.PAST_QUESTIONS in presetKinds ||
-                MaterialKindPreset.N_JE in presetKinds
+                MaterialKindPreset.N_JE in presetKinds ||
+                MaterialKindPreset.MOCK_EXAM in presetKinds ||
+                problemTotalCount > 0 ||
+                QuickProgressTarget.PROBLEM in quickActionTargets
             )
 
     val safeProblemTotalCount: Int
         get() = problemTotalCount.coerceAtLeast(0)
 
     val safeProblemCompletedCount: Int
-        get() = problemCompletedCount.coerceIn(0, safeProblemTotalCount.coerceAtLeast(0))
+        get() = if (safeProblemTotalCount > 0) {
+            problemCompletedCount.coerceIn(0, safeProblemTotalCount)
+        } else {
+            problemCompletedCount.coerceAtLeast(0)
+        }
 
     val hasProblemProgress: Boolean
         get() = supportsProblemCount && safeProblemTotalCount > 0
@@ -176,8 +381,42 @@ data class LearningMaterialItem(
             0
         }
 
+    val hasSeriesProgress: Boolean
+        get() = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
+
+    val seriesDisplayName: String
+        get() = if (hasSeriesProgress) title.trim() else ""
+
+    val headlineProgressPercent: Int
+        get() = when {
+            hasMainCountProgress -> progressPercent
+            hasSeriesProgress -> seriesConfig?.seriesProgressPercent ?: 0
+            hasProblemProgress -> problemProgressPercent
+            else -> 0
+        }
+
+    val availableQuickActionTargets: List<QuickProgressTarget>
+        get() = buildList {
+            if (hasMainCountProgress) add(QuickProgressTarget.MAIN)
+            if (materialType == MaterialType.BOOK && (hasProblemProgress || supportsProblemCount)) {
+                add(QuickProgressTarget.PROBLEM)
+            }
+            if (hasSeriesProgress) add(QuickProgressTarget.EPISODE)
+        }
+
+    val effectiveQuickActionTargets: List<QuickProgressTarget>
+        get() {
+            val available = availableQuickActionTargets
+            return available.filter { it in quickActionTargets }
+        }
+
     val isCompleted: Boolean
-        get() = safeTotalCount > 0 && safeCompletedCount >= safeTotalCount
+        get() = when {
+            hasMainCountProgress -> safeCompletedCount >= safeTotalCount
+            hasSeriesProgress -> seriesConfig?.isSeriesCompleted == true
+            hasProblemProgress -> safeProblemCompletedCount >= safeProblemTotalCount
+            else -> false
+        }
 
     companion object {
         fun buildSyncedTitle(sourceTitle: String, targetType: MaterialType): String {

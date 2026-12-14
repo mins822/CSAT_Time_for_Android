@@ -2,10 +2,14 @@ package com.example.data.repository
 
 import android.content.Context
 import com.example.data.model.progress.CurriculumCatalog
+import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
 import com.example.data.model.progress.MaterialKindPreset
+import com.example.data.model.progress.MaterialSeriesConfig
 import com.example.data.model.progress.MaterialType
+import com.example.data.model.progress.QuickProgressTarget
+import com.example.data.model.progress.SeriesSeasonSpec
 import com.example.data.model.progress.StudyLogEntry
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -137,15 +141,29 @@ class ProgressManagementRepository(
                 rawSelectedChapterIdsBySubject = draft.selectedChapterIdsBySubject
             )
 
-            val safeTotal = draft.totalCount.coerceAtLeast(1)
-            val safeCompleted = draft.completedCount.coerceIn(0, safeTotal)
+            val normalizedSeries = sanitizeSeriesConfig(draft.seriesConfig)
+            val hasSeriesUnits = normalizedSeries?.enabled == true && normalizedSeries.totalUnitsCount > 0
             val supportsProblems = draft.supportsProblemCount
             val safeProblemTotal = if (supportsProblems) draft.problemTotalCount.coerceAtLeast(0) else 0
-            val safeProblemCompleted = if (safeProblemTotal > 0) {
-                draft.problemCompletedCount.coerceIn(0, safeProblemTotal)
-            } else {
-                0
+            val safeProblemCompleted = when {
+                !supportsProblems -> 0
+                safeProblemTotal > 0 -> draft.problemCompletedCount.coerceIn(0, safeProblemTotal)
+                else -> draft.problemCompletedCount.coerceAtLeast(0)
             }
+            val safeTotal = if (safeProblemTotal > 0 || hasSeriesUnits) {
+                draft.totalCount.coerceAtLeast(0)
+            } else {
+                draft.totalCount.coerceAtLeast(1)
+            }
+            val safeCompleted = draft.completedCount.coerceIn(0, safeTotal)
+
+            val safeQuickTargets = sanitizeQuickTargets(
+                raw = draft.quickActionTargets,
+                materialType = draft.materialType,
+                hasMain = safeTotal > 0,
+                supportsProblems = supportsProblems,
+                hasSeries = hasSeriesUnits
+            )
 
             val effectiveTitleLinkSourceId = if (
                 sourceItem != null && draft.titleLinkedSourceId == sourceItem.id
@@ -179,6 +197,8 @@ class ProgressManagementRepository(
                 completedCount = safeCompleted,
                 problemTotalCount = safeProblemTotal,
                 problemCompletedCount = safeProblemCompleted,
+                quickActionTargets = safeQuickTargets,
+                seriesConfig = normalizedSeries,
                 customKind = draft.customKind.trim(),
                 selectedChapterIdsBySubject = resolvedChapters,
                 linkedMaterialIds = initialLinkedIds,
@@ -221,15 +241,29 @@ class ProgressManagementRepository(
                 selectedSubjectIds = updated.selectedSubjectIds,
                 rawSelectedChapterIdsBySubject = updated.selectedChapterIdsBySubject
             )
-            val safeTotal = updated.totalCount.coerceAtLeast(1)
-            val safeCompleted = updated.completedCount.coerceIn(0, safeTotal)
+            val normalizedSeries = sanitizeSeriesConfig(updated.seriesConfig)
+            val hasSeriesUnits = normalizedSeries?.enabled == true && normalizedSeries.totalUnitsCount > 0
             val supportsProblems = updated.supportsProblemCount
             val safeProblemTotal = if (supportsProblems) updated.problemTotalCount.coerceAtLeast(0) else 0
-            val safeProblemCompleted = if (safeProblemTotal > 0) {
-                updated.problemCompletedCount.coerceIn(0, safeProblemTotal)
-            } else {
-                0
+            val safeProblemCompleted = when {
+                !supportsProblems -> 0
+                safeProblemTotal > 0 -> updated.problemCompletedCount.coerceIn(0, safeProblemTotal)
+                else -> updated.problemCompletedCount.coerceAtLeast(0)
             }
+            val safeTotal = if (safeProblemTotal > 0 || hasSeriesUnits) {
+                updated.totalCount.coerceAtLeast(0)
+            } else {
+                updated.totalCount.coerceAtLeast(1)
+            }
+            val safeCompleted = updated.completedCount.coerceIn(0, safeTotal)
+
+            val safeQuickTargets = sanitizeQuickTargets(
+                raw = updated.quickActionTargets,
+                materialType = updated.materialType,
+                hasMain = safeTotal > 0,
+                supportsProblems = supportsProblems,
+                hasSeries = hasSeriesUnits
+            )
 
             val titleSource = updated.titleLinkedSourceId?.let { srcId ->
                 currentList.firstOrNull { it.id == srcId }
@@ -256,6 +290,8 @@ class ProgressManagementRepository(
                 completedCount = safeCompleted,
                 problemTotalCount = safeProblemTotal,
                 problemCompletedCount = safeProblemCompleted,
+                quickActionTargets = safeQuickTargets,
+                seriesConfig = normalizedSeries,
                 customKind = updated.customKind.trim(),
                 selectedChapterIdsBySubject = resolvedChapters,
                 updatedAt = now
@@ -375,10 +411,116 @@ class ProgressManagementRepository(
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
             val updated = _materials.value.map { item ->
-                if (item.id == materialId && item.safeProblemTotalCount > 0) {
-                    val nextCompleted = (item.problemCompletedCount + delta)
-                        .coerceIn(0, item.safeProblemTotalCount)
+                if (item.id == materialId && item.supportsProblemCount) {
+                    val nextCompleted = if (item.safeProblemTotalCount > 0) {
+                        (item.problemCompletedCount + delta).coerceIn(0, item.safeProblemTotalCount)
+                    } else {
+                        (item.problemCompletedCount + delta).coerceAtLeast(0)
+                    }
                     item.copy(problemCompletedCount = nextCompleted, updatedAt = now)
+                } else {
+                    item
+                }
+            }
+            _materials.value = updated
+            schedulePersist(updated)
+        }
+    }
+
+    fun toggleSeriesUnit(materialId: String, seasonId: String, unitIndex: Int) {
+        synchronized(stateLock) {
+            val now = System.currentTimeMillis()
+            val updated = _materials.value.map { item ->
+                val cfg = item.seriesConfig
+                if (item.id == materialId && cfg != null && cfg.enabled) {
+                    val updatedSeasons = cfg.seasons.map { season ->
+                        if (season.id == seasonId && unitIndex in 1..season.safeTotalUnits) {
+                            val nextSet = season.safeCompletedIndices.toMutableSet()
+                            if (unitIndex in nextSet) nextSet.remove(unitIndex) else nextSet.add(unitIndex)
+                            season.copy(completedUnitIndices = nextSet)
+                        } else {
+                            season
+                        }
+                    }
+                    item.copy(seriesConfig = cfg.copy(seasons = updatedSeasons), updatedAt = now)
+                } else {
+                    item
+                }
+            }
+            _materials.value = updated
+            schedulePersist(updated)
+        }
+    }
+
+    fun incrementSeriesProgress(materialId: String, delta: Int = 1) {
+        if (delta == 0) return
+        synchronized(stateLock) {
+            val now = System.currentTimeMillis()
+            val updated = _materials.value.map { item ->
+                val cfg = item.seriesConfig
+                if (item.id == materialId && cfg != null && cfg.enabled && cfg.seasons.isNotEmpty()) {
+                    val mutableSeasons = cfg.seasons.toMutableList()
+                    var remainingSteps = kotlin.math.abs(delta)
+                    if (delta > 0) {
+                        while (remainingSteps > 0) {
+                            var advanced = false
+                            for (i in mutableSeasons.indices) {
+                                val season = mutableSeasons[i]
+                                val completed = season.safeCompletedIndices
+                                val nextMissing = (1..season.safeTotalUnits).firstOrNull { it !in completed }
+                                if (nextMissing != null) {
+                                    mutableSeasons[i] = season.copy(
+                                        completedUnitIndices = completed + nextMissing
+                                    )
+                                    advanced = true
+                                    break
+                                }
+                            }
+                            if (!advanced) break
+                            remainingSteps--
+                        }
+                    } else {
+                        while (remainingSteps > 0) {
+                            var reverted = false
+                            for (i in mutableSeasons.indices.reversed()) {
+                                val season = mutableSeasons[i]
+                                val completed = season.safeCompletedIndices
+                                val lastDone = completed.maxOrNull()
+                                if (lastDone != null) {
+                                    mutableSeasons[i] = season.copy(
+                                        completedUnitIndices = completed - lastDone
+                                    )
+                                    reverted = true
+                                    break
+                                }
+                            }
+                            if (!reverted) break
+                            remainingSteps--
+                        }
+                    }
+                    item.copy(seriesConfig = cfg.copy(seasons = mutableSeasons), updatedAt = now)
+                } else {
+                    item
+                }
+            }
+            _materials.value = updated
+            schedulePersist(updated)
+        }
+    }
+
+    fun updateQuickActionTargets(materialId: String, targets: Set<QuickProgressTarget>) {
+        synchronized(stateLock) {
+            val now = System.currentTimeMillis()
+            val updated = _materials.value.map { item ->
+                if (item.id == materialId) {
+                    val sanitizedTargets = sanitizeQuickTargets(
+                        raw = targets,
+                        materialType = item.materialType,
+                        hasMain = item.safeTotalCount > 0,
+                        supportsProblems = item.materialType == MaterialType.BOOK,
+                        hasSeries = item.hasSeriesProgress
+                    )
+                    item.copy(quickActionTargets = sanitizedTargets, updatedAt = now)
                 } else {
                     item
                 }
@@ -469,6 +611,48 @@ class ProgressManagementRepository(
         }
     }
 
+    private fun sanitizeQuickTargets(
+        raw: Set<QuickProgressTarget>,
+        materialType: MaterialType,
+        hasMain: Boolean,
+        supportsProblems: Boolean,
+        hasSeries: Boolean
+    ): Set<QuickProgressTarget> {
+        return raw.filterTo(linkedSetOf()) { target ->
+            when (target) {
+                QuickProgressTarget.MAIN -> hasMain
+                QuickProgressTarget.PROBLEM -> materialType == MaterialType.BOOK && supportsProblems
+                QuickProgressTarget.EPISODE -> hasSeries
+            }
+        }
+    }
+
+    private fun sanitizeSeriesConfig(raw: MaterialSeriesConfig?): MaterialSeriesConfig? {
+        if (raw == null) return null
+        val cleanedSeasons = raw.seasons
+            .filter { it.totalUnits > 0 }
+            .mapIndexed { idx, season ->
+                val safeId = season.id.takeIf { it.isNotBlank() } ?: "season_${idx + 1}"
+                val safeTotal = season.totalUnits.coerceAtLeast(1)
+                season.copy(
+                    id = safeId,
+                    name = season.name.trim(),
+                    totalUnits = safeTotal,
+                    completedUnitIndices = season.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..safeTotal }
+                )
+            }
+        if (!raw.enabled || cleanedSeasons.isEmpty()) {
+            return null
+        }
+        return raw.copy(
+            enabled = true,
+            seriesName = raw.seriesName.trim(),
+            customUnitLabel = raw.customUnitLabel.trim(),
+            unitPrefix = raw.unitPrefix.trim(),
+            seasons = cleanedSeasons
+        )
+    }
+
     // =========================================================================
     // JSON 직렬화 & 역직렬화
     // =========================================================================
@@ -484,6 +668,26 @@ class ProgressManagementRepository(
         put("completedCount", item.completedCount)
         put("problemTotalCount", item.problemTotalCount)
         put("problemCompletedCount", item.problemCompletedCount)
+        put("quickActionTargets", JSONArray(item.quickActionTargets.map { it.name }))
+        item.seriesConfig?.let { cfg ->
+            put("seriesConfig", JSONObject().apply {
+                put("enabled", cfg.enabled)
+                put("seriesName", cfg.seriesName)
+                put("unitPreset", cfg.unitPreset.name)
+                put("customUnitLabel", cfg.customUnitLabel)
+                put("unitPrefix", cfg.unitPrefix)
+                val seasonsArr = JSONArray()
+                cfg.seasons.forEach { season ->
+                    seasonsArr.put(JSONObject().apply {
+                        put("id", season.id)
+                        put("name", season.name)
+                        put("totalUnits", season.safeTotalUnits)
+                        put("completedUnitIndices", JSONArray(season.safeCompletedIndices.sorted()))
+                    })
+                }
+                put("seasons", seasonsArr)
+            })
+        }
         put("presetKinds", JSONArray(item.presetKinds.map { it.name }))
         put("customKind", item.customKind)
         put("selectedAreas", JSONArray(item.selectedAreas.map { it.name }))
@@ -587,6 +791,57 @@ class ProgressManagementRepository(
             null
         }
 
+        val quickTargets = if (obj.has("quickActionTargets")) {
+            val arr = obj.optJSONArray("quickActionTargets") ?: JSONArray()
+            val set = linkedSetOf<QuickProgressTarget>()
+            for (i in 0 until arr.length()) {
+                QuickProgressTarget.fromKey(arr.optString(i))?.let { set.add(it) }
+            }
+            set
+        } else {
+            setOf(QuickProgressTarget.MAIN)
+        }
+
+        val seriesObj = obj.optJSONObject("seriesConfig")
+        val seriesConfig = if (seriesObj != null && seriesObj.optBoolean("enabled", false)) {
+            val seasonsArr = seriesObj.optJSONArray("seasons") ?: JSONArray()
+            val seasons = mutableListOf<SeriesSeasonSpec>()
+            for (i in 0 until seasonsArr.length()) {
+                val sObj = seasonsArr.optJSONObject(i) ?: continue
+                val sId = sObj.optString("id").takeIf { it.isNotBlank() } ?: "season_${i + 1}"
+                val sTotal = sObj.optInt("totalUnits", 1).coerceAtLeast(1)
+                val compArr = sObj.optJSONArray("completedUnitIndices") ?: JSONArray()
+                val compSet = linkedSetOf<Int>()
+                for (j in 0 until compArr.length()) {
+                    val idx = compArr.optInt(j, -1)
+                    if (idx in 1..sTotal) compSet.add(idx)
+                }
+                seasons.add(
+                    SeriesSeasonSpec(
+                        id = sId,
+                        name = sObj.optString("name", ""),
+                        totalUnits = sTotal,
+                        completedUnitIndices = compSet
+                    )
+                )
+            }
+            MaterialSeriesConfig(
+                enabled = true,
+                seriesName = seriesObj.optString("seriesName", ""),
+                unitPreset = EpisodeUnitPreset.fromKey(seriesObj.optString("unitPreset")),
+                customUnitLabel = seriesObj.optString("customUnitLabel", ""),
+                unitPrefix = seriesObj.optString("unitPrefix", ""),
+                seasons = seasons
+            )
+        } else {
+            null
+        }
+
+        val hasSeries = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
+        val parsedProblemTotal = obj.optInt("problemTotalCount", 0).coerceAtLeast(0)
+        val parsedTotal = obj.optInt("totalCount", if (hasSeries || parsedProblemTotal > 0) 0 else 1)
+            .let { if (hasSeries || parsedProblemTotal > 0) it.coerceAtLeast(0) else it.coerceAtLeast(1) }
+
         return LearningMaterialItem(
             id = id,
             materialType = type,
@@ -594,10 +849,12 @@ class ProgressManagementRepository(
             titleLinkedSourceId = titleLinkedSourceId,
             institution = obj.optString("institution", ""),
             instructor = obj.optString("instructor", ""),
-            totalCount = obj.optInt("totalCount", 1).coerceAtLeast(1),
-            completedCount = obj.optInt("completedCount", 0).coerceAtLeast(0),
-            problemTotalCount = obj.optInt("problemTotalCount", 0).coerceAtLeast(0),
+            totalCount = parsedTotal,
+            completedCount = obj.optInt("completedCount", 0).coerceIn(0, parsedTotal),
+            problemTotalCount = parsedProblemTotal,
             problemCompletedCount = obj.optInt("problemCompletedCount", 0).coerceAtLeast(0),
+            quickActionTargets = quickTargets,
+            seriesConfig = seriesConfig,
             presetKinds = presetKinds,
             customKind = obj.optString("customKind", ""),
             selectedAreas = selectedAreas,
