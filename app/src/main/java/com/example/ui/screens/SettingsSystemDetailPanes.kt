@@ -100,7 +100,7 @@ internal fun ConvenienceSettingsDetailPane(
     onEnableTempSaveSettingsToggle: (Boolean) -> Unit,
     rememberGroupTimeoutMinutes: Int,
     onRememberGroupTimeoutChange: (Int) -> Unit,
-    progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.COMBINED,
+    progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.SIDE_BY_SIDE,
     onProgressAllDisplayModeChange: (ProgressAllDisplayMode) -> Unit = {},
     progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
     onProgressPrimaryFirstTypeChange: (MaterialType) -> Unit = {}

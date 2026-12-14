@@ -3,6 +3,10 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -154,6 +158,10 @@ internal fun ProgressMaterialDetailPane(
     var editSeriesConfig by remember(material.id) {
         mutableStateOf(material.seriesConfig ?: MaterialSeriesConfig())
     }
+    var editEpisodeCount by remember(material.id) {
+        val initial = material.seriesConfig?.takeIf { it.enabled && it.totalUnitsCount > 0 }?.totalUnitsCount
+        mutableStateOf(initial?.toString().orEmpty())
+    }
     var editPresets by remember(material.id) { mutableStateOf(material.presetKinds) }
     var editIsCustomKindSelected by remember(material.id) { mutableStateOf(material.customKind.isNotBlank()) }
     var editCustomKind by remember(material.id) { mutableStateOf(material.customKind) }
@@ -173,6 +181,11 @@ internal fun ProgressMaterialDetailPane(
             editProblemCompleted = material.problemCompletedCount.toString()
             editQuickTargets = material.quickActionTargets
             editSeriesConfig = material.seriesConfig ?: MaterialSeriesConfig()
+            editEpisodeCount = material.seriesConfig
+                ?.takeIf { it.enabled && it.totalUnitsCount > 0 }
+                ?.totalUnitsCount
+                ?.toString()
+                .orEmpty()
             editPresets = material.presetKinds
             editIsCustomKindSelected = material.customKind.isNotBlank()
             editCustomKind = material.customKind
@@ -182,18 +195,18 @@ internal fun ProgressMaterialDetailPane(
         }
     }
 
-    val activeSyncedTitle = editTitleLinkSourceId?.let { srcId ->
-        allMaterials.firstOrNull { it.id == srcId }?.let {
-            LearningMaterialItem.buildSyncedTitle(it.title, material.materialType)
-        }
-    }
     val initialTotalText = if (material.totalCount > 0) material.totalCount.toString() else ""
     val initialProbTotalText = if (material.problemTotalCount > 0) material.problemTotalCount.toString() else ""
+    val initialEpisodeCountText = material.seriesConfig
+        ?.takeIf { it.enabled && it.totalUnitsCount > 0 }
+        ?.totalUnitsCount
+        ?.toString()
+        .orEmpty()
     val initialSeriesNormalized = material.seriesConfig?.takeIf { it.enabled }
     val editedSeriesNormalized = editSeriesConfig.takeIf { it.enabled }
     val effectiveCustomKind = if (editIsCustomKindSelected) editCustomKind else ""
     val hasEditChanges = isEditMode && (
-        (activeSyncedTitle ?: editTitle) != material.title ||
+        editTitle != material.title ||
             editTitleLinkSourceId != material.titleLinkedSourceId ||
             editInstitution != material.institution ||
             editInstructor != material.instructor ||
@@ -201,6 +214,7 @@ internal fun ProgressMaterialDetailPane(
             editCompletedCount != material.completedCount.toString() ||
             editProblemTotal != initialProbTotalText ||
             editProblemCompleted != material.problemCompletedCount.toString() ||
+            editEpisodeCount != initialEpisodeCountText ||
             editQuickTargets != material.quickActionTargets ||
             editedSeriesNormalized != initialSeriesNormalized ||
             editPresets != material.presetKinds ||
@@ -212,10 +226,30 @@ internal fun ProgressMaterialDetailPane(
         )
 
     fun saveEditedMaterial() {
-        val finalTitle = (activeSyncedTitle ?: editTitle).trim()
-        val parsedTotal = editTotalCount.toIntOrNull() ?: 0
-        val parsedProbTotal = editProblemTotal.toIntOrNull() ?: 0
+        val finalTitle = editTitle.trim()
+        val parsedEpisodes = if (material.materialType == MaterialType.BOOK && MaterialKindPreset.MOCK_EXAM in editPresets) {
+            editEpisodeCount.toIntOrNull() ?: 0
+        } else {
+            0
+        }
         val hasValidSeries = editSeriesConfig.enabled && editSeriesConfig.totalUnitsCount > 0
+        val finalSeries = when {
+            hasValidSeries -> editSeriesConfig
+            !editSeriesConfig.enabled && parsedEpisodes > 0 -> {
+                MaterialSeriesConfig(enabled = true).withSingleSeasonTotal(
+                    parsedEpisodes,
+                    if (isKo) "시즌 1" else "Season 1"
+                )
+            }
+            else -> null
+        }
+        val rawTotal = editTotalCount.toIntOrNull() ?: 0
+        val parsedTotal = if (material.materialType == MaterialType.COURSE && finalSeries != null) {
+            0
+        } else {
+            rawTotal
+        }
+        val parsedProbTotal = editProblemTotal.toIntOrNull() ?: 0
         if (finalTitle.isBlank()) {
             Toast.makeText(
                 context,
@@ -224,10 +258,14 @@ internal fun ProgressMaterialDetailPane(
             ).show()
             return
         }
-        if (parsedTotal <= 0 && parsedProbTotal <= 0 && !hasValidSeries) {
+        if (parsedTotal <= 0 && parsedProbTotal <= 0 && finalSeries == null) {
             Toast.makeText(
                 context,
-                context.tr("전체 분량, 전체 문제 수 또는 호 수를 입력해 주세요.", "Enter a total count."),
+                if (material.materialType == MaterialType.COURSE) {
+                    context.tr("강의 수 또는 시즌별 강의 수를 1 이상 입력해 주세요.", "Enter at least 1 lecture.")
+                } else {
+                    context.tr("전체 분량, 전체 문제 수 또는 회차 수를 입력해 주세요.", "Enter a total count.")
+                },
                 Toast.LENGTH_SHORT
             ).show()
             return
@@ -254,7 +292,7 @@ internal fun ProgressMaterialDetailPane(
                 problemTotalCount = parsedProbTotal,
                 problemCompletedCount = parsedProbCompleted,
                 quickActionTargets = editQuickTargets,
-                seriesConfig = if (editSeriesConfig.enabled) editSeriesConfig else null,
+                seriesConfig = finalSeries,
                 presetKinds = editPresets,
                 customKind = if (editIsCustomKindSelected) editCustomKind.trim() else "",
                 selectedAreas = editAreas,
@@ -404,7 +442,25 @@ internal fun ProgressMaterialDetailPane(
                         }
                         val headerSeriesCfg = material.seriesConfig
                         if (material.hasSeriesProgress && headerSeriesCfg != null) {
-                            val epUnit = headerSeriesCfg.quickButtonUnitLabel(isKo)
+                            val totalFormatted = headerSeriesCfg.formatTotalCountText(
+                                isKo = isKo,
+                                materialType = material.materialType
+                            )
+                            val activeSeasonName = headerSeriesCfg.currentActiveSeason()?.name?.trim().orEmpty()
+                            val headerSeriesBadge = when {
+                                headerSeriesCfg.activeSeasons.size > 1 && activeSeasonName.isNotEmpty() ->
+                                    tr(
+                                        "시즌 ${headerSeriesCfg.activeSeasons.size} ($activeSeasonName) · $totalFormatted",
+                                        "${headerSeriesCfg.activeSeasons.size}S ($activeSeasonName) · $totalFormatted"
+                                    )
+                                headerSeriesCfg.activeSeasons.size > 1 ->
+                                    tr(
+                                        "시즌 ${headerSeriesCfg.activeSeasons.size} · $totalFormatted",
+                                        "${headerSeriesCfg.activeSeasons.size}S · $totalFormatted"
+                                    )
+                                activeSeasonName.isNotEmpty() -> "$activeSeasonName · $totalFormatted"
+                                else -> totalFormatted
+                            }
                             Surface(
                                 shape = CircleShape,
                                 color = colorScheme.tertiaryContainer.copy(alpha = 0.72f)
@@ -421,14 +477,7 @@ internal fun ProgressMaterialDetailPane(
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = if (headerSeriesCfg.activeSeasons.size > 1) {
-                                            tr(
-                                                "시즌 ${headerSeriesCfg.activeSeasons.size} · ${headerSeriesCfg.totalUnitsCount}$epUnit",
-                                                "${headerSeriesCfg.activeSeasons.size}S · ${headerSeriesCfg.totalUnitsCount}$epUnit"
-                                            )
-                                        } else {
-                                            "${headerSeriesCfg.totalUnitsCount}$epUnit"
-                                        },
+                                        text = headerSeriesBadge,
                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
                                         color = colorScheme.onTertiaryContainer
                                     )
@@ -456,22 +505,6 @@ internal fun ProgressMaterialDetailPane(
                             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                             color = colorScheme.onSurface
                         )
-                        if (titleSyncSource != null) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    imageVector = Icons.Filled.Link,
-                                    contentDescription = null,
-                                    tint = colorScheme.primary,
-                                    modifier = Modifier.size(14.dp)
-                                )
-                                Spacer(modifier = Modifier.width(4.dp))
-                                Text(
-                                    text = titleSyncSource.title,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.primary
-                                )
-                            }
-                        }
                         val metaText = listOf(material.institution, material.instructor)
                             .filter { it.isNotBlank() }
                             .joinToString(" · ")
@@ -653,7 +686,8 @@ internal fun ProgressMaterialDetailPane(
 
                     // 개별 교재/강좌별 빠른 +1 버튼 커스터마이징
                     val canConfigureProblems = material.materialType == MaterialType.BOOK
-                    val seriesUnitText = material.seriesConfig?.quickButtonUnitLabel(isKo) ?: tr("회차", "Unit")
+                    val seriesUnitText = material.seriesConfig?.quickButtonUnitLabel(isKo, material.materialType)
+                        ?: if (material.materialType == MaterialType.COURSE) tr("강", "Lec") else tr("회차", "Unit")
                     if (material.hasMainCountProgress || canConfigureProblems || material.hasSeriesProgress) {
                         HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.3f))
                         QuickProgressTargetsSelector(
@@ -677,10 +711,10 @@ internal fun ProgressMaterialDetailPane(
                 }
             }
 
-            // 시리즈 · 시즌 · 회차/호 진도 카드
+            // 시리즈 · 시즌 · 강의/회차/호 진도 카드
             val seriesCfg = material.seriesConfig
             if (seriesCfg != null && seriesCfg.enabled && seriesCfg.totalUnitsCount > 0) {
-                val epUnit = seriesCfg.quickButtonUnitLabel(isKo)
+                val epUnit = seriesCfg.quickButtonUnitLabel(isKo, material.materialType)
                 SettingsClothCard(
                     id = "progress_detail_series_card",
                     modifier = Modifier.fillMaxWidth(),
@@ -702,12 +736,29 @@ internal fun ProgressMaterialDetailPane(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = material.title.ifBlank { tr("시즌 · 호 진도", "Season & Issue Progress") },
+                                    text = material.title.ifBlank {
+                                        if (material.materialType == MaterialType.COURSE) {
+                                            tr("시즌별 진도", "Season Progress")
+                                        } else {
+                                            tr("시즌 · 호 진도", "Season & Issue Progress")
+                                        }
+                                    },
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = colorScheme.onSurface
                                 )
+                                val overallRatio = seriesCfg.formatProgressRatio(
+                                    completed = seriesCfg.completedUnitsCount,
+                                    total = seriesCfg.totalUnitsCount,
+                                    isKo = isKo,
+                                    materialType = material.materialType
+                                )
+                                val currentSeasonName = seriesCfg.currentActiveSeason()?.name?.trim().orEmpty()
                                 Text(
-                                    text = "${seriesCfg.completedUnitsCount} / ${seriesCfg.totalUnitsCount}$epUnit",
+                                    text = if (currentSeasonName.isNotEmpty() && seriesCfg.activeSeasons.size == 1) {
+                                        "$currentSeasonName · $overallRatio"
+                                    } else {
+                                        overallRatio
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colorScheme.onSurfaceVariant
                                 )
@@ -773,12 +824,18 @@ internal fun ProgressMaterialDetailPane(
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
                                         Text(
-                                            text = season.name.ifBlank { tr("전체 목록", "Episodes") },
+                                            text = season.name.ifBlank {
+                                                if (material.materialType == MaterialType.COURSE) {
+                                                    tr("강의 목록", "Lectures")
+                                                } else {
+                                                    tr("전체 목록", "Episodes")
+                                                }
+                                            },
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = colorScheme.onSurface
                                         )
                                         Text(
-                                            text = "${season.completedCount} / ${season.safeTotalUnits}$epUnit · ${season.progressPercent}%",
+                                            text = "${seriesCfg.formatProgressRatio(season.completedCount, season.safeTotalUnits, isKo, material.materialType)} · ${season.progressPercent}%",
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                             color = colorScheme.primary
                                         )
@@ -793,7 +850,7 @@ internal fun ProgressMaterialDetailPane(
                                             val isDone = unitIdx in season.safeCompletedIndices
                                             ClothPillChip(
                                                 id = "series_unit_${season.id}_$unitIdx",
-                                                text = seriesCfg.formatUnitLabel(unitIdx, isKo),
+                                                text = seriesCfg.formatUnitLabel(unitIdx, isKo, material.materialType),
                                                 selected = isDone,
                                                 onClick = {
                                                     onToggleSeriesUnit(material.id, season.id, unitIdx)
@@ -1145,9 +1202,14 @@ internal fun ProgressMaterialDetailPane(
                                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                             color = colorScheme.primary
                                         )
+                                        val logUnitLabel = if (!material.hasMainCountProgress && material.hasSeriesProgress) {
+                                            material.seriesConfig?.quickButtonUnitLabel(isKo, material.materialType) ?: unitLabel
+                                        } else {
+                                            unitLabel
+                                        }
                                         Text(
                                             text = buildString {
-                                                if (log.amountStudied > 0) append("+${log.amountStudied}$unitLabel ")
+                                                if (log.amountStudied > 0) append("+${log.amountStudied}$logUnitLabel ")
                                                 if (log.studyDurationMinutes > 0) append("${log.studyDurationMinutes}분")
                                             }.trim(),
                                             style = MaterialTheme.typography.labelMedium,
@@ -1205,54 +1267,12 @@ internal fun ProgressMaterialDetailPane(
                         .padding(20.dp),
                     verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
-                    val availableTitleSource = editTitleLinkSourceId?.let { srcId ->
-                        allMaterials.firstOrNull { it.id == srcId }
-                    } ?: linkedItems.firstOrNull()
-
-                    if (availableTitleSource != null) {
-                        val isLinkedTitle = editTitleLinkSourceId == availableTitleSource.id
-                        Surface(
-                            shape = CircleShape,
-                            color = colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            modifier = Modifier.fillMaxWidth()
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = tr("원본 제목 연동", "Sync Source Title"),
-                                    style = MaterialTheme.typography.labelLarge,
-                                    color = colorScheme.onSurface
-                                )
-                                Switch(
-                                    checked = isLinkedTitle,
-                                    onCheckedChange = { checked ->
-                                        if (checked) {
-                                            editTitleLinkSourceId = availableTitleSource.id
-                                            editTitle = LearningMaterialItem.buildSyncedTitle(
-                                                availableTitleSource.title,
-                                                material.materialType
-                                            )
-                                        } else {
-                                            editTitleLinkSourceId = null
-                                        }
-                                    }
-                                )
-                            }
-                        }
-                    }
-
                     ClothPillTextField(
                         id = "progress_detail_edit_title",
-                        value = activeSyncedTitle ?: editTitle,
-                        onValueChange = { if (activeSyncedTitle == null) editTitle = it },
-                        readOnly = activeSyncedTitle != null,
+                        value = editTitle,
+                        onValueChange = { editTitle = it },
+                        readOnly = false,
                         label = tr("${typeLabel} 제목", "$typeLabel Title"),
-                        badgeLabel = if (activeSyncedTitle != null) tr("연동 중", "Synced") else null,
                         modifier = Modifier.testTag("progress_detail_edit_title_input")
                     )
 
@@ -1272,121 +1292,12 @@ internal fun ProgressMaterialDetailPane(
                         )
                     }
 
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        ClothPillTextField(
-                            id = "progress_detail_edit_completed",
-                            value = editCompletedCount,
-                            onValueChange = { raw -> editCompletedCount = raw.filter { it.isDigit() } },
-                            label = tr("완료 수량", "Completed"),
-                            suffixLabel = unitLabel,
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier.weight(1f)
-                        )
-                        ClothPillTextField(
-                            id = "progress_detail_edit_total",
-                            value = editTotalCount,
-                            onValueChange = { raw -> editTotalCount = raw.filter { it.isDigit() } },
-                            label = if (material.materialType == MaterialType.COURSE) {
-                                tr("강의 수", "Lectures")
-                            } else {
-                                tr("전체 페이지 수", "Total Pages")
-                            },
-                            suffixLabel = unitLabel,
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
+                    HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.3f))
 
-                    val showEditProblems = material.materialType == MaterialType.BOOK && (
-                        MaterialKindPreset.PAST_QUESTIONS in editPresets ||
-                            MaterialKindPreset.N_JE in editPresets ||
-                            MaterialKindPreset.MOCK_EXAM in editPresets ||
-                            QuickProgressTarget.PROBLEM in editQuickTargets ||
-                            (editProblemTotal.toIntOrNull() ?: 0) > 0
-                        )
-                    AnimatedVisibility(visible = showEditProblems) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            ClothPillTextField(
-                                id = "progress_detail_edit_prob_completed",
-                                value = editProblemCompleted,
-                                onValueChange = { raw -> editProblemCompleted = raw.filter { it.isDigit() } },
-                                label = tr("완료 문제", "Solved"),
-                                suffixLabel = tr("문제", "Q"),
-                                keyboardType = KeyboardType.Number,
-                                modifier = Modifier.weight(1f)
-                            )
-                            ClothPillTextField(
-                                id = "progress_detail_edit_prob_total",
-                                value = editProblemTotal,
-                                onValueChange = { raw -> editProblemTotal = raw.filter { it.isDigit() } },
-                                label = tr("전체 문제 수", "Total Problems"),
-                                suffixLabel = tr("문제", "Q"),
-                                keyboardType = KeyboardType.Number,
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-
-                    val editHasMain = (editTotalCount.toIntOrNull() ?: 0) > 0
-                    val editHasSeries = editSeriesConfig.enabled && editSeriesConfig.totalUnitsCount > 0
-                    QuickProgressTargetsSelector(
-                        materialType = material.materialType,
-                        hasMainCount = editHasMain,
-                        supportsProblems = material.materialType == MaterialType.BOOK,
-                        hasSeries = editHasSeries,
-                        seriesUnitLabel = editSeriesConfig.quickButtonUnitLabel(isKo),
-                        selectedTargets = editQuickTargets,
-                        onToggleTarget = { target ->
-                            editQuickTargets = if (target in editQuickTargets) {
-                                editQuickTargets - target
-                            } else {
-                                editQuickTargets + target
-                            }
-                        },
-                        isKo = isKo
-                    )
-                }
-            }
-
-            // 편집: 시즌 · 호 설정 카드
-            ProgressSeriesEditorCard(
-                idPrefix = "progress_detail_edit",
-                seriesConfig = editSeriesConfig,
-                onConfigChange = { updatedCfg ->
-                    val prevEnabled = editSeriesConfig.enabled
-                    editSeriesConfig = updatedCfg
-                    if (!prevEnabled && updatedCfg.enabled) {
-                        editQuickTargets = editQuickTargets + QuickProgressTarget.EPISODE
-                    }
-                },
-                isKo = isKo,
-                cardShape = cardShape
-            )
-
-            // 편집: 종류 및 과목 범위 카드
-            SettingsClothCard(
-                id = "progress_detail_edit_scope_card",
-                modifier = Modifier.fillMaxWidth(),
-                shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(32.dp),
-                lift = 0.96f,
-                verticalArrangement = Arrangement.Top
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
-                ) {
+                    // 입시 기관 아래에 강좌 / 교재 종류 통합
                     Text(
                         text = tr("${typeLabel} 종류", "$typeLabel Kinds"),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                         color = colorScheme.onSurface
                     )
                     FlowRow(
@@ -1400,7 +1311,23 @@ internal fun ProgressMaterialDetailPane(
                                 text = if (isKo) preset.titleKo else preset.titleEn,
                                 selected = selected,
                                 onClick = {
-                                    editPresets = if (selected) editPresets - preset else editPresets + preset
+                                    val nextPresets = if (selected) editPresets - preset else editPresets + preset
+                                    editPresets = nextPresets
+                                    if (material.materialType == MaterialType.BOOK) {
+                                        val supportsProb = MaterialKindPreset.PAST_QUESTIONS in nextPresets ||
+                                            MaterialKindPreset.N_JE in nextPresets
+                                        if (supportsProb) {
+                                            editQuickTargets = editQuickTargets + QuickProgressTarget.PROBLEM
+                                        } else if (editProblemTotal.isBlank() && (editProblemCompleted.toIntOrNull() ?: 0) == 0) {
+                                            editQuickTargets = editQuickTargets - QuickProgressTarget.PROBLEM
+                                        }
+
+                                        if (preset == MaterialKindPreset.MOCK_EXAM && !selected) {
+                                            if (editEpisodeCount.isNotBlank()) {
+                                                editQuickTargets = editQuickTargets + QuickProgressTarget.EPISODE
+                                            }
+                                        }
+                                    }
                                 }
                             )
                         }
@@ -1425,6 +1352,193 @@ internal fun ProgressMaterialDetailPane(
                     }
 
                     HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.3f))
+
+                    if (material.materialType == MaterialType.BOOK) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            ClothPillTextField(
+                                id = "progress_detail_edit_completed",
+                                value = editCompletedCount,
+                                onValueChange = { raw -> editCompletedCount = raw.filter { it.isDigit() } },
+                                label = tr("완료 페이지", "Completed"),
+                                suffixLabel = unitLabel,
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier.weight(1f)
+                            )
+                            ClothPillTextField(
+                                id = "progress_detail_edit_total",
+                                value = editTotalCount,
+                                onValueChange = { raw -> editTotalCount = raw.filter { it.isDigit() } },
+                                label = tr("전체 페이지 수", "Total Pages"),
+                                suffixLabel = unitLabel,
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier.weight(1f)
+                            )
+                        }
+
+                        val showEditProblems = MaterialKindPreset.PAST_QUESTIONS in editPresets ||
+                            MaterialKindPreset.N_JE in editPresets ||
+                            QuickProgressTarget.PROBLEM in editQuickTargets ||
+                            (editProblemTotal.toIntOrNull() ?: 0) > 0
+                        AnimatedVisibility(visible = showEditProblems) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                ClothPillTextField(
+                                    id = "progress_detail_edit_prob_completed",
+                                    value = editProblemCompleted,
+                                    onValueChange = { raw -> editProblemCompleted = raw.filter { it.isDigit() } },
+                                    label = tr("완료 문제", "Solved"),
+                                    suffixLabel = tr("문제", "Q"),
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                ClothPillTextField(
+                                    id = "progress_detail_edit_prob_total",
+                                    value = editProblemTotal,
+                                    onValueChange = { raw -> editProblemTotal = raw.filter { it.isDigit() } },
+                                    label = tr("전체 문제 수", "Total Problems"),
+                                    suffixLabel = tr("문제", "Q"),
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier.weight(1f)
+                                )
+                            }
+                        }
+                    }
+
+                    val showEditEpisodes = material.materialType == MaterialType.BOOK &&
+                        MaterialKindPreset.MOCK_EXAM in editPresets
+
+                    // 강의 수 / 회차 수 + 시즌 설정 (가로 너비 전환 모션, 스위치는 항상 카드 맨 아래 고정)
+                    ProgressCountAndSeriesSection(
+                        idPrefix = "progress_detail_edit",
+                        materialType = material.materialType,
+                        showSingleCountField = if (material.materialType == MaterialType.COURSE) true else showEditEpisodes,
+                        singleCountValue = if (material.materialType == MaterialType.COURSE) editTotalCount else editEpisodeCount,
+                        onSingleCountChange = { digits ->
+                            if (material.materialType == MaterialType.COURSE) {
+                                editTotalCount = digits
+                            } else {
+                                editEpisodeCount = digits
+                                if (digits.isNotBlank()) {
+                                    editQuickTargets = editQuickTargets + QuickProgressTarget.EPISODE
+                                }
+                            }
+                        },
+                        singleCountTestTag = if (material.materialType == MaterialType.COURSE) {
+                            "progress_detail_edit_total_input"
+                        } else {
+                            "progress_detail_edit_episode_input"
+                        },
+                        seriesConfig = editSeriesConfig,
+                        onSeriesConfigChange = { nextCfg ->
+                            val wasEnabled = editSeriesConfig.enabled
+                            editSeriesConfig = nextCfg
+                            if (!wasEnabled && nextCfg.enabled) {
+                                editQuickTargets = if (material.materialType == MaterialType.COURSE) {
+                                    if (QuickProgressTarget.MAIN in editQuickTargets) {
+                                        (editQuickTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
+                                    } else {
+                                        editQuickTargets
+                                    }
+                                } else {
+                                    editQuickTargets + QuickProgressTarget.EPISODE
+                                }
+                            } else if (wasEnabled && !nextCfg.enabled) {
+                                if (material.materialType == MaterialType.COURSE) {
+                                    if (nextCfg.totalUnitsCount > 0) {
+                                        editTotalCount = nextCfg.totalUnitsCount.toString()
+                                    }
+                                    if ((editCompletedCount.toIntOrNull() ?: 0) == 0 && nextCfg.completedUnitsCount > 0) {
+                                        editCompletedCount = nextCfg.completedUnitsCount.toString()
+                                    }
+                                    if (QuickProgressTarget.EPISODE in editQuickTargets) {
+                                        editQuickTargets = (editQuickTargets - QuickProgressTarget.EPISODE) + QuickProgressTarget.MAIN
+                                    }
+                                } else {
+                                    if (showEditEpisodes) {
+                                        if (nextCfg.totalUnitsCount > 0) {
+                                            editEpisodeCount = nextCfg.totalUnitsCount.toString()
+                                        }
+                                        if (editEpisodeCount.isBlank() || editEpisodeCount.toIntOrNull() == 0) {
+                                            editQuickTargets = editQuickTargets - QuickProgressTarget.EPISODE
+                                        }
+                                    } else {
+                                        editEpisodeCount = ""
+                                        editQuickTargets = editQuickTargets - QuickProgressTarget.EPISODE
+                                    }
+                                }
+                            }
+                        },
+                        isKo = isKo,
+                        completedCountValue = if (material.materialType == MaterialType.COURSE) editCompletedCount else null,
+                        onCompletedCountChange = if (material.materialType == MaterialType.COURSE) {
+                            { editCompletedCount = it }
+                        } else {
+                            null
+                        }
+                    )
+                }
+            }
+
+            // 편집: 카드 빠른 +1 버튼 설정 (기본 정보 카드 하단 스위치 아래 별도 카드)
+            val editHasMain = if (material.materialType == MaterialType.COURSE && editSeriesConfig.enabled) {
+                false
+            } else {
+                (editTotalCount.toIntOrNull() ?: 0) > 0 || !editSeriesConfig.enabled
+            }
+            val editHasSeries = editSeriesConfig.enabled && editSeriesConfig.totalUnitsCount > 0
+            SettingsClothCard(
+                id = "progress_detail_edit_quick_targets_card",
+                modifier = Modifier.fillMaxWidth(),
+                shape = cardShape,
+                clothShape = ClothLiftShape.RoundedRect(32.dp),
+                lift = 0.96f,
+                verticalArrangement = Arrangement.Top
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    QuickProgressTargetsSelector(
+                        materialType = material.materialType,
+                        hasMainCount = editHasMain,
+                        supportsProblems = material.materialType == MaterialType.BOOK,
+                        hasSeries = editHasSeries,
+                        seriesUnitLabel = editSeriesConfig.quickButtonUnitLabel(isKo, material.materialType),
+                        selectedTargets = editQuickTargets,
+                        onToggleTarget = { target ->
+                            editQuickTargets = if (target in editQuickTargets) {
+                                editQuickTargets - target
+                            } else {
+                                editQuickTargets + target
+                            }
+                        },
+                        isKo = isKo
+                    )
+                }
+            }
+
+            // 편집: 과목 범위 카드
+            SettingsClothCard(
+                id = "progress_detail_edit_scope_card",
+                modifier = Modifier.fillMaxWidth(),
+                shape = cardShape,
+                clothShape = ClothLiftShape.RoundedRect(32.dp),
+                lift = 0.96f,
+                verticalArrangement = Arrangement.Top
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(20.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
 
                     Text(
                         text = tr("과목 및 학습 범위", "Curriculum Scope"),

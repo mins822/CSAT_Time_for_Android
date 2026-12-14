@@ -150,7 +150,9 @@ class ProgressManagementRepository(
                 safeProblemTotal > 0 -> draft.problemCompletedCount.coerceIn(0, safeProblemTotal)
                 else -> draft.problemCompletedCount.coerceAtLeast(0)
             }
-            val safeTotal = if (safeProblemTotal > 0 || hasSeriesUnits) {
+            val safeTotal = if (draft.materialType == MaterialType.COURSE && hasSeriesUnits) {
+                0
+            } else if (safeProblemTotal > 0 || hasSeriesUnits) {
                 draft.totalCount.coerceAtLeast(0)
             } else {
                 draft.totalCount.coerceAtLeast(1)
@@ -173,10 +175,12 @@ class ProgressManagementRepository(
                 null
             }
 
-            val resolvedTitle = if (effectiveTitleLinkSourceId != null && sourceItem != null) {
-                LearningMaterialItem.buildSyncedTitle(sourceItem.title, draft.materialType)
-            } else {
-                draft.title.trim()
+            val resolvedTitle = when {
+                draft.title.isNotBlank() -> draft.title.trim()
+                effectiveTitleLinkSourceId != null && sourceItem != null -> {
+                    LearningMaterialItem.buildSyncedTitle(sourceItem.title, draft.materialType)
+                }
+                else -> ""
             }
 
             val initialLinkedIds = buildList {
@@ -250,7 +254,9 @@ class ProgressManagementRepository(
                 safeProblemTotal > 0 -> updated.problemCompletedCount.coerceIn(0, safeProblemTotal)
                 else -> updated.problemCompletedCount.coerceAtLeast(0)
             }
-            val safeTotal = if (safeProblemTotal > 0 || hasSeriesUnits) {
+            val safeTotal = if (updated.materialType == MaterialType.COURSE && hasSeriesUnits) {
+                0
+            } else if (safeProblemTotal > 0 || hasSeriesUnits) {
                 updated.totalCount.coerceAtLeast(0)
             } else {
                 updated.totalCount.coerceAtLeast(1)
@@ -275,10 +281,12 @@ class ProgressManagementRepository(
             } else {
                 null
             }
-            val resolvedTitle = if (effectiveTitleLinkSourceId != null && titleSource != null) {
-                LearningMaterialItem.buildSyncedTitle(titleSource.title, updated.materialType)
-            } else {
-                updated.title.trim()
+            val resolvedTitle = when {
+                updated.title.isNotBlank() -> updated.title.trim()
+                effectiveTitleLinkSourceId != null && titleSource != null -> {
+                    LearningMaterialItem.buildSyncedTitle(titleSource.title, updated.materialType)
+                }
+                else -> ""
             }
 
             val savedItem = updated.copy(
@@ -299,12 +307,31 @@ class ProgressManagementRepository(
 
             currentList[targetIdx] = savedItem
 
-            // 제목 연동을 켠 연계 항목들의 제목을 원본 변경에 맞춰 자동 동기화 (타 필드 무간섭)
+            // 제목 연동을 켠 연계 항목들의 제목 및 시즌명·호 설정을 원본 변경에 맞춰 자동 동기화 (진도·완료 체크는 독립 유지)
             for (i in currentList.indices) {
                 val other = currentList[i]
                 if (other.id != savedItem.id && other.titleLinkedSourceId == savedItem.id) {
+                    val srcSeries = savedItem.seriesConfig
+                    val otherSeries = other.seriesConfig
+                    val syncedSeries = if (
+                        srcSeries != null && srcSeries.enabled &&
+                        otherSeries != null && otherSeries.enabled
+                    ) {
+                        val srcSeasonsById = srcSeries.seasons.associateBy { it.id }
+                        otherSeries.copy(
+                            unitPreset = srcSeries.unitPreset,
+                            customUnitLabel = srcSeries.customUnitLabel,
+                            unitPrefix = srcSeries.unitPrefix,
+                            seasons = otherSeries.seasons.map { os ->
+                                srcSeasonsById[os.id]?.let { ss -> os.copy(name = ss.name) } ?: os
+                            }
+                        )
+                    } else {
+                        otherSeries
+                    }
                     currentList[i] = other.copy(
                         title = LearningMaterialItem.buildSyncedTitle(savedItem.title, other.materialType),
+                        seriesConfig = syncedSeries,
                         updatedAt = now
                     )
                 }
@@ -572,16 +599,42 @@ class ProgressManagementRepository(
 
             val updated = _materials.value.map { item ->
                 if (item.id == materialId) {
-                    val nextCompleted = if (applyToProgress) {
-                        (item.completedCount + safeAmount).coerceIn(0, item.safeTotalCount)
+                    if (!item.hasMainCountProgress && item.hasSeriesProgress && applyToProgress && safeAmount > 0) {
+                        val cfg = item.seriesConfig!!
+                        val mutableSeasons = cfg.seasons.toMutableList()
+                        var remaining = safeAmount
+                        while (remaining > 0) {
+                            var advanced = false
+                            for (i in mutableSeasons.indices) {
+                                val season = mutableSeasons[i]
+                                val completed = season.safeCompletedIndices
+                                val nextMissing = (1..season.safeTotalUnits).firstOrNull { it !in completed }
+                                if (nextMissing != null) {
+                                    mutableSeasons[i] = season.copy(completedUnitIndices = completed + nextMissing)
+                                    advanced = true
+                                    break
+                                }
+                            }
+                            if (!advanced) break
+                            remaining--
+                        }
+                        item.copy(
+                            seriesConfig = cfg.copy(seasons = mutableSeasons),
+                            studyLogs = item.studyLogs + newLog,
+                            updatedAt = now
+                        )
                     } else {
-                        item.completedCount
+                        val nextCompleted = if (applyToProgress) {
+                            (item.completedCount + safeAmount).coerceIn(0, item.safeTotalCount)
+                        } else {
+                            item.completedCount
+                        }
+                        item.copy(
+                            completedCount = nextCompleted,
+                            studyLogs = item.studyLogs + newLog,
+                            updatedAt = now
+                        )
                     }
-                    item.copy(
-                        completedCount = nextCompleted,
-                        studyLogs = item.studyLogs + newLog,
-                        updatedAt = now
-                    )
                 } else {
                     item
                 }

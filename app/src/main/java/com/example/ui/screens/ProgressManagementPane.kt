@@ -77,6 +77,7 @@ import com.example.data.model.progress.LinkedMaterialDraft
 import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.ProgressAllDisplayMode
 import com.example.data.model.progress.QuickProgressTarget
+import com.example.data.model.progress.buildSideBySidePairedRows
 import com.example.data.repository.ProgressManagementRepository
 import com.example.ui.components.ClothLiftShape
 import com.example.utils.isKoreanLocale
@@ -85,12 +86,12 @@ import com.example.utils.tr
 /**
  * 학습 관리 > 진도 관리(PROGRESS_MANAGEMENT) 통합 화면:
  * - 탭 0: 학습 진도 현황 (전체 보기 모드 연동, 카드 길게 눌러 빠른 상세 옵션, +1 체크, 학습 기록)
- * - 탭 1: 강의 추가
+ * - 탭 1: 강좌/교재 추가
  */
 @Composable
 internal fun ProgressManagementPane(
     cardShape: Shape,
-    progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.COMBINED,
+    progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.SIDE_BY_SIDE,
     progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
     onRequestScrollToTop: () -> Unit = {},
     modifier: Modifier = Modifier
@@ -287,7 +288,7 @@ internal fun ProgressManagementPane(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = tr("강의 추가", "Add Course"),
+                                    text = tr("강좌/교재 추가", "Add Course/Book"),
                                     style = MaterialTheme.typography.labelLarge.copy(
                                         fontWeight = if (activeTabMode == 1) FontWeight.Bold else FontWeight.Medium
                                     ),
@@ -791,7 +792,7 @@ private fun ProgressStatusOverviewSection(
                     ) {
                         Icon(Icons.Filled.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("강의 추가하기", "Add Course"))
+                        Text(tr("강좌/교재 추가하기", "Add Course/Book"))
                     }
                 }
             }
@@ -856,67 +857,136 @@ private fun ProgressStatusOverviewSection(
                     onOpenAddLog = onOpenAddLog
                 )
             } else {
-                // SIDE_BY_SIDE: 좌우 병렬 배치
-                Row(
+                // SIDE_BY_SIDE: 좌우 병렬 배치 (연계된 강좌와 교재는 동일 행 양 옆에 정렬)
+                val pairedRows = remember(materials, firstType) {
+                    buildSideBySidePairedRows(materials, firstType)
+                }
+                Column(
                     modifier = Modifier
                         .fillMaxWidth()
                         .testTag("progress_side_by_side_row"),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp),
-                    verticalAlignment = Alignment.Top
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(10.dp),
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
-                        SectionTitlePill(
-                            type = firstType,
-                            count = firstItems.size,
-                            isKo = isKo
-                        )
-                        if (firstItems.isEmpty()) {
-                            EmptyColumnPlaceholder(type = firstType, isKo = isKo)
-                        } else {
-                            firstItems.forEach { item ->
-                                LearningMaterialCard(
-                                    item = item,
-                                    isKo = isKo,
-                                    cardShape = cardShape,
-                                    isCompact = true,
-                                    onClick = { onOpenDetail(item) },
-                                    onLongClick = { onLongPressItem(item) },
-                                    onQuickIncrement = { onQuickIncrement(item) },
-                                    onQuickIncrementProblem = { onQuickIncrementProblem(item) },
-                                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
-                                    onOpenAddLog = { onOpenAddLog(item) }
-                                )
-                            }
+                        Box(modifier = Modifier.weight(1f)) {
+                            SectionTitlePill(
+                                type = firstType,
+                                count = firstItems.size,
+                                isKo = isKo
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
+                            SectionTitlePill(
+                                type = secondType,
+                                count = secondItems.size,
+                                isKo = isKo
+                            )
                         }
                     }
-                    Column(
-                        modifier = Modifier.weight(1f),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
-                    ) {
-                        SectionTitlePill(
-                            type = secondType,
-                            count = secondItems.size,
-                            isKo = isKo
-                        )
-                        if (secondItems.isEmpty()) {
-                            EmptyColumnPlaceholder(type = secondType, isKo = isKo)
-                        } else {
-                            secondItems.forEach { item ->
-                                LearningMaterialCard(
-                                    item = item,
-                                    isKo = isKo,
-                                    cardShape = cardShape,
-                                    isCompact = true,
-                                    onClick = { onOpenDetail(item) },
-                                    onLongClick = { onLongPressItem(item) },
-                                    onQuickIncrement = { onQuickIncrement(item) },
-                                    onQuickIncrementProblem = { onQuickIncrementProblem(item) },
-                                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
-                                    onOpenAddLog = { onOpenAddLog(item) }
-                                )
+
+                    if (firstItems.isEmpty() || secondItems.isEmpty()) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(10.dp),
+                            verticalAlignment = Alignment.Top
+                        ) {
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (firstItems.isEmpty()) {
+                                    EmptyColumnPlaceholder(type = firstType, isKo = isKo)
+                                } else {
+                                    firstItems.forEach { item ->
+                                        LearningMaterialCard(
+                                            item = item,
+                                            isKo = isKo,
+                                            cardShape = cardShape,
+                                            isCompact = true,
+                                            onClick = { onOpenDetail(item) },
+                                            onLongClick = { onLongPressItem(item) },
+                                            onQuickIncrement = { onQuickIncrement(item) },
+                                            onQuickIncrementProblem = { onQuickIncrementProblem(item) },
+                                            onQuickIncrementSeries = { onQuickIncrementSeries(item) },
+                                            onOpenAddLog = { onOpenAddLog(item) }
+                                        )
+                                    }
+                                }
+                            }
+                            Column(
+                                modifier = Modifier.weight(1f),
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
+                            ) {
+                                if (secondItems.isEmpty()) {
+                                    EmptyColumnPlaceholder(type = secondType, isKo = isKo)
+                                } else {
+                                    secondItems.forEach { item ->
+                                        LearningMaterialCard(
+                                            item = item,
+                                            isKo = isKo,
+                                            cardShape = cardShape,
+                                            isCompact = true,
+                                            onClick = { onOpenDetail(item) },
+                                            onLongClick = { onLongPressItem(item) },
+                                            onQuickIncrement = { onQuickIncrement(item) },
+                                            onQuickIncrementProblem = { onQuickIncrementProblem(item) },
+                                            onQuickIncrementSeries = { onQuickIncrementSeries(item) },
+                                            onOpenAddLog = { onOpenAddLog(item) }
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    } else {
+                        pairedRows.forEachIndexed { rowIdx, pairRow ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("progress_side_by_side_pair_$rowIdx"),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                verticalAlignment = Alignment.Top
+                            ) {
+                                val leftItem = pairRow.left
+                                val rightItem = pairRow.right
+                                if (leftItem != null) {
+                                    LearningMaterialCard(
+                                        item = leftItem,
+                                        isKo = isKo,
+                                        cardShape = cardShape,
+                                        isCompact = true,
+                                        onClick = { onOpenDetail(leftItem) },
+                                        onLongClick = { onLongPressItem(leftItem) },
+                                        onQuickIncrement = { onQuickIncrement(leftItem) },
+                                        onQuickIncrementProblem = { onQuickIncrementProblem(leftItem) },
+                                        onQuickIncrementSeries = { onQuickIncrementSeries(leftItem) },
+                                        onOpenAddLog = { onOpenAddLog(leftItem) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
+
+                                if (rightItem != null) {
+                                    LearningMaterialCard(
+                                        item = rightItem,
+                                        isKo = isKo,
+                                        cardShape = cardShape,
+                                        isCompact = true,
+                                        onClick = { onOpenDetail(rightItem) },
+                                        onLongClick = { onLongPressItem(rightItem) },
+                                        onQuickIncrement = { onQuickIncrement(rightItem) },
+                                        onQuickIncrementProblem = { onQuickIncrementProblem(rightItem) },
+                                        onQuickIncrementSeries = { onQuickIncrementSeries(rightItem) },
+                                        onOpenAddLog = { onOpenAddLog(rightItem) },
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                } else {
+                                    Spacer(modifier = Modifier.weight(1f))
+                                }
                             }
                         }
                     }
@@ -1086,7 +1156,8 @@ private fun LearningMaterialCard(
     onQuickIncrement: () -> Unit,
     onQuickIncrementProblem: () -> Unit,
     onQuickIncrementSeries: () -> Unit,
-    onOpenAddLog: () -> Unit
+    onOpenAddLog: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val typeLabel = if (isKo) item.materialType.titleKo else item.materialType.titleEn
@@ -1101,14 +1172,15 @@ private fun LearningMaterialCard(
         }.joinToString(", ")
     }
     val seriesCfg = item.seriesConfig
-    val seriesUnitLabel = seriesCfg?.quickButtonUnitLabel(isKo) ?: tr("회차", "Unit")
+    val seriesUnitLabel = seriesCfg?.quickButtonUnitLabel(isKo, item.materialType)
+        ?: if (item.materialType == MaterialType.COURSE) tr("강", "Lec") else tr("회차", "Unit")
     val quickTargets = item.effectiveQuickActionTargets
 
     SettingsClothCard(
         id = "progress_material_card_${item.id}",
         onClick = onClick,
         onLongClick = onLongClick,
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .testTag("progress_item_card_${item.id}"),
         shape = if (isCompact) RoundedCornerShape(26.dp) else cardShape,
@@ -1175,13 +1247,24 @@ private fun LearningMaterialCard(
                                     modifier = Modifier.size(12.dp)
                                 )
                                 Spacer(modifier = Modifier.width(3.dp))
-                                val seriesBadge = if (seriesCfg.activeSeasons.size > 1) {
-                                    tr(
-                                        "시즌 ${seriesCfg.activeSeasons.size} · ${seriesCfg.totalUnitsCount}$seriesUnitLabel",
-                                        "${seriesCfg.activeSeasons.size}S · ${seriesCfg.totalUnitsCount}$seriesUnitLabel"
-                                    )
-                                } else {
-                                    "${seriesCfg.totalUnitsCount}$seriesUnitLabel"
+                                val activeSeasonName = seriesCfg.currentActiveSeason()?.name?.trim().orEmpty()
+                                val totalText = seriesCfg.formatTotalCountText(
+                                    isKo = isKo,
+                                    materialType = item.materialType
+                                )
+                                val seriesBadge = when {
+                                    seriesCfg.activeSeasons.size > 1 && activeSeasonName.isNotEmpty() ->
+                                        tr(
+                                            "시즌 ${seriesCfg.activeSeasons.size} ($activeSeasonName) · $totalText",
+                                            "${seriesCfg.activeSeasons.size}S ($activeSeasonName) · $totalText"
+                                        )
+                                    seriesCfg.activeSeasons.size > 1 ->
+                                        tr(
+                                            "시즌 ${seriesCfg.activeSeasons.size} · $totalText",
+                                            "${seriesCfg.activeSeasons.size}S · $totalText"
+                                        )
+                                    activeSeasonName.isNotEmpty() -> "$activeSeasonName · $totalText"
+                                    else -> totalText
                                 }
                                 Text(
                                     text = seriesBadge,
@@ -1194,27 +1277,29 @@ private fun LearningMaterialCard(
                         }
                     }
 
-                    if (!isCompact && item.linkedMaterialIds.isNotEmpty()) {
+                    if (item.linkedMaterialIds.isNotEmpty()) {
                         Surface(
                             shape = CircleShape,
                             color = colorScheme.secondaryContainer
                         ) {
                             Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.padding(horizontal = if (isCompact) 7.dp else 8.dp, vertical = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Icon(
                                     imageVector = Icons.Filled.Link,
-                                    contentDescription = null,
+                                    contentDescription = if (isCompact) tr("연계 자료", "Linked") else null,
                                     tint = colorScheme.onSecondaryContainer,
                                     modifier = Modifier.size(12.dp)
                                 )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                Text(
-                                    text = tr("연계 ${item.linkedMaterialIds.size}", "Linked ${item.linkedMaterialIds.size}"),
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onSecondaryContainer
-                                )
+                                if (!isCompact) {
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = tr("연계 ${item.linkedMaterialIds.size}", "Linked ${item.linkedMaterialIds.size}"),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onSecondaryContainer
+                                    )
+                                }
                             }
                         }
                     }
@@ -1376,7 +1461,12 @@ private fun LearningMaterialCard(
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
                             Text(
-                                text = "${seriesCfg.completedUnitsCount} / ${seriesCfg.totalUnitsCount}$seriesUnitLabel",
+                                text = seriesCfg.formatProgressRatio(
+                                    completed = seriesCfg.completedUnitsCount,
+                                    total = seriesCfg.totalUnitsCount,
+                                    isKo = isKo,
+                                    materialType = item.materialType
+                                ),
                                 style = MaterialTheme.typography.labelMedium,
                                 color = colorScheme.onSurfaceVariant
                             )
@@ -1500,7 +1590,16 @@ private fun AddMaterialStudyLogDialog(
     onDismiss: () -> Unit,
     onConfirm: (amount: Int, durationMinutes: Int, content: String, memo: String, applyToProgress: Boolean) -> Unit
 ) {
-    val unitLabel = if (isKo) material.materialType.unitKo else material.materialType.unitEn
+    val unitLabel = if (!material.hasMainCountProgress && material.hasSeriesProgress) {
+        material.seriesConfig?.quickButtonUnitLabel(isKo, material.materialType)
+            ?: if (material.materialType == MaterialType.COURSE) {
+                if (isKo) "강" else "Lec"
+            } else {
+                if (isKo) "회차" else "Unit"
+            }
+    } else {
+        if (isKo) material.materialType.unitKo else material.materialType.unitEn
+    }
     var amountInput by remember { mutableStateOf("1") }
     var durationInput by remember { mutableStateOf("50") }
     var contentInput by remember { mutableStateOf("") }

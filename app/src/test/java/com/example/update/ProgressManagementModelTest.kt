@@ -10,6 +10,7 @@ import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.ProgressAllDisplayMode
 import com.example.data.model.progress.QuickProgressTarget
 import com.example.data.model.progress.SeriesSeasonSpec
+import com.example.data.model.progress.buildSideBySidePairedRows
 import com.example.data.repository.ProgressManagementRepository
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -23,7 +24,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 진도 관리(강의 추가 & 강좌·교재 양방향 연계 동기화) 모델 및 저장소 검증 단위 테스트.
+ * 진도 관리(강좌/교재 추가 & 강좌·교재 양방향 연계 동기화) 모델 및 저장소 검증 단위 테스트.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -168,7 +169,8 @@ class ProgressManagementModelTest {
 
     @Test
     fun repository_tracksProblemCountsOnlyForBookPastQuestionsOrNJeAndResolvesDisplayMode() {
-        assertEquals(ProgressAllDisplayMode.COMBINED, ProgressAllDisplayMode.fromKey("UNKNOWN"))
+        assertEquals(ProgressAllDisplayMode.SIDE_BY_SIDE, ProgressAllDisplayMode.fromKey("UNKNOWN"))
+        assertEquals(ProgressAllDisplayMode.COMBINED, ProgressAllDisplayMode.fromKey("COMBINED"))
         assertEquals(ProgressAllDisplayMode.VERTICAL_SPLIT, ProgressAllDisplayMode.fromKey("VERTICAL_SPLIT"))
         assertEquals(ProgressAllDisplayMode.SIDE_BY_SIDE, ProgressAllDisplayMode.fromKey("SIDE_BY_SIDE"))
 
@@ -298,5 +300,244 @@ class ProgressManagementModelTest {
         assertEquals(setOf(QuickProgressTarget.EPISODE), persisted.quickActionTargets)
         assertEquals(3, persisted.seriesConfig?.completedUnitsCount)
         assertEquals(18, persisted.seriesConfig?.totalUnitsCount)
+    }
+
+    @Test
+    fun buildSideBySidePairedRows_pairsLinkedCourseAndBookInSameRowWithoutDisplacing() {
+        val c1 = LearningMaterialItem(
+            id = "c1",
+            materialType = MaterialType.COURSE,
+            title = "강좌 1",
+            linkedMaterialIds = emptyList()
+        )
+        val c2 = LearningMaterialItem(
+            id = "c2",
+            materialType = MaterialType.COURSE,
+            title = "강좌 2 (연계)",
+            linkedMaterialIds = listOf("b2", "b3")
+        )
+        val b1 = LearningMaterialItem(
+            id = "b1",
+            materialType = MaterialType.BOOK,
+            title = "독립 교재",
+            linkedMaterialIds = emptyList()
+        )
+        val b2 = LearningMaterialItem(
+            id = "b2",
+            materialType = MaterialType.BOOK,
+            title = "연계 교재 2-A",
+            linkedMaterialIds = listOf("c2")
+        )
+        val b3 = LearningMaterialItem(
+            id = "b3",
+            materialType = MaterialType.BOOK,
+            title = "연계 교재 2-B",
+            linkedMaterialIds = listOf("c2")
+        )
+
+        val rows = buildSideBySidePairedRows(
+            materials = listOf(c1, c2, b1, b2, b3),
+            primaryFirstType = MaterialType.COURSE
+        )
+
+        assertEquals(3, rows.size)
+        // 첫 행: 비연계 강좌 c1은 비연계 교재 b1과 짝을 이루며, 예약된 b2를 가로채지 않음
+        assertEquals("c1", rows[0].left?.id)
+        assertEquals("b1", rows[0].right?.id)
+        assertFalse(rows[0].isLinkedPair)
+
+        // 둘째 행: c2와 연계 교재 b2가 나란히 같은 행에 배치됨
+        assertEquals("c2", rows[1].left?.id)
+        assertEquals("b2", rows[1].right?.id)
+        assertTrue(rows[1].isLinkedPair)
+
+        // 셋째 행: 1:N 추가 연계 교재 b3가 오른쪽에 배치됨
+        assertNull(rows[2].left)
+        assertEquals("b3", rows[2].right?.id)
+        assertTrue(rows[2].isLinkedPair)
+    }
+
+    @Test
+    fun bookKindsAndSeriesSync_preserveMockExamAndSyncLinkedSeasonsAndLogs() {
+        val mockBook = LearningMaterialItem(
+            id = "mock_1",
+            materialType = MaterialType.BOOK,
+            title = "실모 모음",
+            presetKinds = setOf(MaterialKindPreset.MOCK_EXAM),
+            totalCount = 0,
+            problemTotalCount = 0,
+            quickActionTargets = setOf(QuickProgressTarget.EPISODE),
+            seriesConfig = MaterialSeriesConfig(
+                enabled = true,
+                unitPreset = EpisodeUnitPreset.NUMBER_ONLY,
+                unitPrefix = "독서",
+                seasons = listOf(SeriesSeasonSpec(id = "s1", name = "파이널 시즌", totalUnits = 4, completedUnitIndices = setOf(1)))
+            )
+        )
+        assertFalse(mockBook.supportsProblemCount)
+        assertEquals("독서 4", mockBook.seriesConfig?.formatTotalCountText(isKo = true))
+        assertEquals("독서 1 / 4", mockBook.seriesConfig?.formatProgressRatio(1, 4, isKo = true))
+        assertEquals("파이널 시즌", mockBook.seriesConfig?.currentActiveSeason()?.name)
+
+        val updatedSingle = mockBook.seriesConfig!!.withSingleSeasonTotal(8, "시즌 1")
+        assertEquals(8, updatedSingle.totalUnitsCount)
+        assertEquals(setOf(1), updatedSingle.seasons.first().completedUnitIndices)
+
+        val storeFile = tempFolder.newFile("series_sync_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+        val sourceCourse = repo.registerMaterial(
+            LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.COURSE,
+                title = "서바이벌 강좌",
+                totalCount = 0,
+                quickActionTargets = setOf(QuickProgressTarget.EPISODE),
+                seriesConfig = MaterialSeriesConfig(
+                    enabled = true,
+                    unitPreset = EpisodeUnitPreset.ROUND_STEP,
+                    seasons = listOf(SeriesSeasonSpec(id = "season_1", name = "시즌 1", totalUnits = 6))
+                ),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_1")
+            )
+        )
+        val linkedBook = repo.registerMaterial(
+            LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.BOOK,
+                title = "",
+                titleLinkedSourceId = sourceCourse.id,
+                totalCount = 0,
+                quickActionTargets = setOf(QuickProgressTarget.EPISODE),
+                seriesConfig = MaterialSeriesConfig(
+                    enabled = true,
+                    unitPreset = EpisodeUnitPreset.ROUND_STEP,
+                    seasons = listOf(SeriesSeasonSpec(id = "season_1", name = "시즌 1", totalUnits = 6))
+                ),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_1")
+            ),
+            linkToSourceId = sourceCourse.id
+        )
+
+        // 원본의 시즌명 & 호 설정 변경 -> titleLinkedSourceId로 연결된 자료의 시즌명·호 설정도 함께 동기화
+        val latestCourse = repo.materials.value.first { it.id == sourceCourse.id }
+        repo.updateMaterial(
+            latestCourse.copy(
+                seriesConfig = latestCourse.seriesConfig?.copy(
+                    unitPreset = EpisodeUnitPreset.WEEK,
+                    unitPrefix = "파이널",
+                    seasons = listOf(SeriesSeasonSpec(id = "season_1", name = "시즌 Alpha", totalUnits = 8))
+                )
+            )
+        )
+        val syncedBook = repo.materials.value.first { it.id == linkedBook.id }
+        assertEquals(EpisodeUnitPreset.WEEK, syncedBook.seriesConfig?.unitPreset)
+        assertEquals("파이널", syncedBook.seriesConfig?.unitPrefix)
+        assertEquals("시즌 Alpha", syncedBook.seriesConfig?.seasons?.first()?.name)
+        assertEquals(6, syncedBook.seriesConfig?.seasons?.first()?.totalUnits)
+
+        // 회차 기반 자료에 학습 기록 추가 시 진도에 회차 진행 반영 확인
+        repo.addStudyLog(syncedBook.id, amountStudied = 2, durationMinutes = 80, content = "1~2주차 풀이", memo = "")
+        val loggedBook = repo.materials.value.first { it.id == syncedBook.id }
+        assertEquals(2, loggedBook.seriesConfig?.completedUnitsCount)
+    }
+
+    @Test
+    fun linkedMaterialDraft_inheritsPresetsAndCustomKindAndAllowsUserOverride() {
+        val course = LearningMaterialItem(
+            id = "c_custom",
+            materialType = MaterialType.COURSE,
+            title = "강기원 심화 미적분",
+            institution = "시대인재",
+            instructor = "강기원",
+            presetKinds = setOf(MaterialKindPreset.N_JE, MaterialKindPreset.CONCEPT_COURSE),
+            customKind = "서바이벌 제로",
+            selectedAreas = setOf(ExamAreaId.MATH),
+            selectedSubjectIds = setOf("math_calculus")
+        )
+
+        val draft = com.example.data.model.progress.LinkedMaterialDraft(sourceItem = course)
+        assertEquals(MaterialType.BOOK, draft.targetType)
+        val autoKinds = draft.suggestedKinds.ifEmpty { course.presetKinds }
+        assertTrue(MaterialKindPreset.N_JE in autoKinds)
+        assertTrue(MaterialKindPreset.CONCEPT_COURSE in autoKinds)
+        assertEquals("서바이벌 제로", course.customKind)
+
+        // 연계로 생성 시 사용자가 제목이나 종류를 직접 수정한 경우에도 온전히 반영됨
+        val storeFile = tempFolder.newFile("custom_override_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+        val savedCourse = repo.registerMaterial(course)
+
+        val customBook = repo.registerMaterial(
+            draft = LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.BOOK,
+                title = "강기원 심화 워크북 (사용자 지정 제목)",
+                titleLinkedSourceId = savedCourse.id,
+                institution = savedCourse.institution,
+                instructor = savedCourse.instructor,
+                totalCount = 180,
+                problemTotalCount = 240,
+                presetKinds = autoKinds - MaterialKindPreset.CONCEPT_COURSE, // 사용자가 하나 해제
+                customKind = "파이널 워크북", // 사용자 설정 변경
+                selectedAreas = savedCourse.selectedAreas,
+                selectedSubjectIds = savedCourse.selectedSubjectIds
+            ),
+            linkToSourceId = savedCourse.id
+        )
+
+        assertEquals("강기원 심화 워크북 (사용자 지정 제목)", customBook.title)
+        assertEquals(setOf(MaterialKindPreset.N_JE), customBook.presetKinds)
+        assertEquals("파이널 워크북", customBook.customKind)
+        assertTrue(savedCourse.id in customBook.linkedMaterialIds)
+        val reloadedCourse = repo.materials.value.first { it.id == savedCourse.id }
+        assertTrue(customBook.id in reloadedCourse.linkedMaterialIds)
+    }
+
+    @Test
+    fun courseSeasons_useLectureUnitsOnlyWithoutEpisodeWordingAndKeepSingleProgress() {
+        val seriesCfg = MaterialSeriesConfig(
+            enabled = true,
+            unitPreset = EpisodeUnitPreset.ISSUE_STEP,
+            unitPrefix = "테스트",
+            seasons = listOf(
+                SeriesSeasonSpec(id = "s1", name = "시즌 1", totalUnits = 10),
+                SeriesSeasonSpec(id = "s2", name = "시즌 2", totalUnits = 15)
+            )
+        )
+
+        // 강좌(COURSE) 포맷팅은 교재용 프리셋/접두어('호차', '회차', '테스트')를 무시하고 '강'만 사용함
+        assertEquals("강", seriesCfg.resolvedUnitSuffix(isKo = true, materialType = MaterialType.COURSE))
+        assertEquals("강", seriesCfg.quickButtonUnitLabel(isKo = true, materialType = MaterialType.COURSE))
+        assertEquals("1강", seriesCfg.formatUnitLabel(1, isKo = true, materialType = MaterialType.COURSE))
+        assertEquals("25강", seriesCfg.formatTotalCountText(isKo = true, materialType = MaterialType.COURSE))
+        assertEquals("3 / 25강", seriesCfg.formatProgressRatio(3, 25, isKo = true, materialType = MaterialType.COURSE))
+
+        // 저장소에 시즌별 강좌 등록 시 totalCount 중복 없이 시즌 진도만 단독 유지됨
+        val storeFile = tempFolder.newFile("course_season_only_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+        val savedCourse = repo.registerMaterial(
+            LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.COURSE,
+                title = "시발점 수1",
+                totalCount = 25,
+                quickActionTargets = setOf(QuickProgressTarget.EPISODE),
+                seriesConfig = seriesCfg,
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_1")
+            )
+        )
+
+        assertEquals(0, savedCourse.totalCount)
+        assertFalse(savedCourse.hasMainCountProgress)
+        assertTrue(savedCourse.hasSeriesProgress)
+        assertEquals(listOf(QuickProgressTarget.EPISODE), savedCourse.effectiveQuickActionTargets)
+
+        repo.incrementSeriesProgress(savedCourse.id, 4)
+        val updated = repo.materials.value.first { it.id == savedCourse.id }
+        assertEquals(4, updated.seriesConfig?.completedUnitsCount)
+        assertEquals(16, updated.headlineProgressPercent)
     }
 }

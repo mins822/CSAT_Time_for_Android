@@ -90,6 +90,7 @@ internal fun ProgressMaterialFormSection(
     var instructorInput by rememberSaveable { mutableStateOf("") }
     var totalCountInput by rememberSaveable { mutableStateOf("") }
     var problemTotalCountInput by rememberSaveable { mutableStateOf("") }
+    var episodeCountInput by rememberSaveable { mutableStateOf("") }
     var seriesConfig by remember { mutableStateOf(MaterialSeriesConfig()) }
     var quickActionTargets by remember { mutableStateOf(setOf(QuickProgressTarget.MAIN)) }
     var selectedPresets by remember { mutableStateOf<Set<MaterialKindPreset>>(emptySet()) }
@@ -103,12 +104,12 @@ internal fun ProgressMaterialFormSection(
 
     fun resetStandaloneForm() {
         materialType = MaterialType.COURSE
-        syncTitleWithSource = false
         titleInput = ""
         institutionInput = ""
         instructorInput = ""
         totalCountInput = ""
         problemTotalCountInput = ""
+        episodeCountInput = ""
         seriesConfig = MaterialSeriesConfig()
         quickActionTargets = setOf(QuickProgressTarget.MAIN)
         selectedPresets = emptySet()
@@ -124,22 +125,47 @@ internal fun ProgressMaterialFormSection(
         if (linkedDraft != null) {
             val src = linkedDraft.sourceItem
             materialType = linkedDraft.targetType
-            syncTitleWithSource = true
             titleInput = LearningMaterialItem.buildSyncedTitle(src.title, linkedDraft.targetType)
             institutionInput = src.institution
             instructorInput = src.instructor
             totalCountInput = ""
             problemTotalCountInput = ""
-            seriesConfig = src.seriesConfig?.copy(
+
+            // 연계 시 원본의 종류(기본 프리셋 및 사용자 설정 종류)가 즉시 자동으로 선택되어 반영됨
+            val autoPresets = linkedDraft.suggestedKinds.ifEmpty { src.presetKinds }
+            selectedPresets = autoPresets
+            isCustomKindSelected = src.customKind.isNotBlank()
+            customKindInput = src.customKind
+
+            val copiedSeries = src.seriesConfig?.copy(
                 seasons = src.seriesConfig.seasons.map { it.copy(completedUnitIndices = emptySet()) }
             ) ?: MaterialSeriesConfig()
-            quickActionTargets = buildSet {
-                add(QuickProgressTarget.MAIN)
-                if (src.seriesConfig?.enabled == true) add(QuickProgressTarget.EPISODE)
+
+            seriesConfig = copiedSeries
+            episodeCountInput = if (copiedSeries.enabled && copiedSeries.totalUnitsCount > 0) {
+                copiedSeries.totalUnitsCount.toString()
+            } else {
+                ""
             }
-            selectedPresets = emptySet()
-            isCustomKindSelected = false
-            customKindInput = ""
+
+            quickActionTargets = buildSet {
+                if (linkedDraft.targetType == MaterialType.BOOK) {
+                    add(QuickProgressTarget.MAIN)
+                    if (MaterialKindPreset.PAST_QUESTIONS in autoPresets || MaterialKindPreset.N_JE in autoPresets) {
+                        add(QuickProgressTarget.PROBLEM)
+                    }
+                    if (copiedSeries.enabled) {
+                        add(QuickProgressTarget.EPISODE)
+                    }
+                } else {
+                    if (copiedSeries.enabled) {
+                        add(QuickProgressTarget.EPISODE)
+                    } else {
+                        add(QuickProgressTarget.MAIN)
+                    }
+                }
+            }
+
             selectedAreas = src.selectedAreas
             selectedSubjectIds = src.selectedSubjectIds
             selectedChaptersBySubject = src.selectedChapterIdsBySubject
@@ -147,21 +173,14 @@ internal fun ProgressMaterialFormSection(
         }
     }
 
-    val syncedTitlePreview = remember(linkedDraft, materialType) {
-        linkedDraft?.let {
-            LearningMaterialItem.buildSyncedTitle(it.sourceItem.title, materialType)
-        }.orEmpty()
-    }
-
-    val isTitleLinked = linkedDraft != null && syncTitleWithSource
-    val effectiveTitle = if (isTitleLinked) syncedTitlePreview else titleInput
     val showInstructorField = institutionInput.isNotBlank() || (linkedDraft != null && instructorInput.isNotBlank())
     val showProblemCountField = materialType == MaterialType.BOOK && (
         MaterialKindPreset.PAST_QUESTIONS in selectedPresets ||
             MaterialKindPreset.N_JE in selectedPresets ||
-            MaterialKindPreset.MOCK_EXAM in selectedPresets ||
             QuickProgressTarget.PROBLEM in quickActionTargets
         )
+    val showEpisodeCountField = materialType == MaterialType.BOOK &&
+        MaterialKindPreset.MOCK_EXAM in selectedPresets
     val existingOppositeCandidates = remember(allMaterials, materialType, linkedDraft) {
         if (linkedDraft != null) emptyList()
         else allMaterials.filter { it.materialType == materialType.opposite }
@@ -257,6 +276,11 @@ internal fun ProgressMaterialFormSection(
                                     if (typeOption != MaterialType.BOOK) {
                                         problemTotalCountInput = ""
                                         quickActionTargets = quickActionTargets - QuickProgressTarget.PROBLEM
+                                        if (seriesConfig.enabled && QuickProgressTarget.MAIN in quickActionTargets) {
+                                            quickActionTargets = (quickActionTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
+                                        }
+                                    } else if (QuickProgressTarget.MAIN !in quickActionTargets) {
+                                        quickActionTargets = quickActionTargets + QuickProgressTarget.MAIN
                                     }
                                     validationMessage = null
                                 }
@@ -336,38 +360,6 @@ internal fun ProgressMaterialFormSection(
                     color = colorScheme.onSurface
                 )
 
-                if (linkedDraft != null) {
-                    Surface(
-                        shape = CircleShape,
-                        color = colorScheme.surfaceVariant.copy(alpha = 0.46f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 18.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = tr("원본 제목 연동", "Sync Source Title"),
-                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                                color = colorScheme.onSurface
-                            )
-                            Switch(
-                                checked = syncTitleWithSource,
-                                onCheckedChange = { checked ->
-                                    syncTitleWithSource = checked
-                                    if (!checked && titleInput == syncedTitlePreview) {
-                                        titleInput = syncedTitlePreview
-                                    }
-                                },
-                                modifier = Modifier.testTag("progress_form_title_link_switch")
-                            )
-                        }
-                    }
-                }
-
                 val titleLabel = if (materialType == MaterialType.COURSE) {
                     tr("강좌 제목", "Course Title")
                 } else {
@@ -375,16 +367,13 @@ internal fun ProgressMaterialFormSection(
                 }
                 ClothPillTextField(
                     id = "progress_form_title_field",
-                    value = effectiveTitle,
+                    value = titleInput,
                     onValueChange = {
-                        if (!isTitleLinked) {
-                            titleInput = it
-                            validationMessage = null
-                        }
+                        titleInput = it
+                        validationMessage = null
                     },
-                    readOnly = isTitleLinked,
+                    readOnly = false,
                     label = titleLabel,
-                    badgeLabel = if (isTitleLinked) tr("실시간 연동", "Synced") else null,
                     modifier = Modifier.testTag("progress_form_title_input")
                 )
 
@@ -410,111 +399,18 @@ internal fun ProgressMaterialFormSection(
                     )
                 }
 
-                val countLabel = if (materialType == MaterialType.COURSE) {
-                    tr("강의 수", "Total Lectures")
-                } else {
-                    tr("전체 페이지 수", "Total Pages")
-                }
-                val unitLabel = if (isKo) materialType.unitKo else materialType.unitEn
-                ClothPillTextField(
-                    id = "progress_form_total_count_field",
-                    value = totalCountInput,
-                    onValueChange = { raw ->
-                        totalCountInput = raw.filter { ch -> ch.isDigit() }
-                        validationMessage = null
-                    },
-                    label = countLabel,
-                    suffixLabel = unitLabel,
-                    keyboardType = KeyboardType.Number,
-                    modifier = Modifier.testTag("progress_form_total_count_input")
-                )
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                AnimatedVisibility(
-                    visible = showProblemCountField,
-                    enter = fadeIn() + expandVertically(),
-                    exit = fadeOut() + shrinkVertically()
-                ) {
-                    ClothPillTextField(
-                        id = "progress_form_problem_count_field",
-                        value = problemTotalCountInput,
-                        onValueChange = { raw ->
-                            problemTotalCountInput = raw.filter { ch -> ch.isDigit() }
-                            validationMessage = null
-                        },
-                        label = tr("전체 문제 수", "Total Problems"),
-                        suffixLabel = tr("문제", "Q"),
-                        keyboardType = KeyboardType.Number,
-                        modifier = Modifier.testTag("progress_form_problem_count_input")
-                    )
-                }
-            }
-        }
-
-        // 자료 종류 선택 + 사용자 설정 칩 선택 시에만 입력창 표시 + 교재(기출/N제) 선택 시 문제 수 입력
-        SettingsClothCard(
-            id = "progress_form_step3_card",
-            modifier = Modifier.fillMaxWidth(),
-            shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(32.dp),
-            lift = 0.96f,
-            verticalArrangement = Arrangement.Top
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(20.dp),
-                verticalArrangement = Arrangement.spacedBy(12.dp)
-            ) {
+                // 입시 기관 아래에 강좌 / 교재 종류 통합
                 Text(
                     text = if (materialType == MaterialType.COURSE) {
                         tr("강좌 종류", "Course Kinds")
                     } else {
                         tr("교재 종류", "Textbook Kinds")
                     },
-                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                     color = colorScheme.onSurface
                 )
-
-                if (linkedDraft != null && (linkedDraft.sourceItem.presetKinds.isNotEmpty() || linkedDraft.sourceItem.customKind.isNotBlank())) {
-                    val refSummary = buildList {
-                        linkedDraft.sourceItem.presetKinds.forEach { add(if (isKo) it.titleKo else it.titleEn) }
-                        if (linkedDraft.sourceItem.customKind.isNotBlank()) add(linkedDraft.sourceItem.customKind)
-                    }.joinToString(", ")
-
-                    Surface(
-                        shape = RoundedCornerShape(20.dp),
-                        color = colorScheme.primaryContainer.copy(alpha = 0.36f),
-                        modifier = Modifier.fillMaxWidth()
-                    ) {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 14.dp, vertical = 10.dp),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = refSummary,
-                                style = MaterialTheme.typography.bodySmall,
-                                color = colorScheme.onSurfaceVariant,
-                                maxLines = 2,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.weight(1f)
-                            )
-                            TextButton(
-                                onClick = {
-                                    selectedPresets = linkedDraft.suggestedKinds
-                                    val srcCustom = linkedDraft.sourceItem.customKind
-                                    isCustomKindSelected = srcCustom.isNotBlank()
-                                    customKindInput = srcCustom
-                                },
-                                shape = CircleShape
-                            ) {
-                                Text(tr("참고 적용", "Apply"))
-                            }
-                        }
-                    }
-                }
 
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
@@ -530,14 +426,22 @@ internal fun ProgressMaterialFormSection(
                             onClick = {
                                 val nextPresets = if (selected) selectedPresets - preset else selectedPresets + preset
                                 selectedPresets = nextPresets
-                                val supportsProb = MaterialKindPreset.PAST_QUESTIONS in nextPresets ||
-                                    MaterialKindPreset.N_JE in nextPresets ||
-                                    MaterialKindPreset.MOCK_EXAM in nextPresets
-                                if (materialType == MaterialType.BOOK && supportsProb && QuickProgressTarget.PROBLEM !in quickActionTargets) {
-                                    quickActionTargets = quickActionTargets + QuickProgressTarget.PROBLEM
-                                } else if (!supportsProb && QuickProgressTarget.PROBLEM !in quickActionTargets) {
-                                    problemTotalCountInput = ""
+                                if (materialType == MaterialType.BOOK) {
+                                    val supportsProb = MaterialKindPreset.PAST_QUESTIONS in nextPresets ||
+                                        MaterialKindPreset.N_JE in nextPresets
+                                    if (supportsProb) {
+                                        quickActionTargets = quickActionTargets + QuickProgressTarget.PROBLEM
+                                    } else if (problemTotalCountInput.isBlank()) {
+                                        quickActionTargets = quickActionTargets - QuickProgressTarget.PROBLEM
+                                    }
+
+                                    if (preset == MaterialKindPreset.MOCK_EXAM && !selected) {
+                                        if (episodeCountInput.isNotBlank()) {
+                                            quickActionTargets = quickActionTargets + QuickProgressTarget.EPISODE
+                                        }
+                                    }
                                 }
+                                validationMessage = null
                             },
                             modifier = Modifier.testTag("progress_kind_chip_${preset.name.lowercase()}")
                         )
@@ -567,34 +471,119 @@ internal fun ProgressMaterialFormSection(
                         value = customKindInput,
                         onValueChange = { customKindInput = it },
                         label = tr("사용자 설정", "Custom"),
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .testTag("progress_form_custom_kind_input")
+                        modifier = Modifier.testTag("progress_form_custom_kind_input")
                     )
                 }
+
+                HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
+
+                if (materialType == MaterialType.BOOK) {
+                    // 교재: 전체 페이지 수
+                    ClothPillTextField(
+                        id = "progress_form_total_count_field",
+                        value = totalCountInput,
+                        onValueChange = { raw ->
+                            totalCountInput = raw.filter { ch -> ch.isDigit() }
+                            validationMessage = null
+                        },
+                        label = tr("전체 페이지 수", "Total Pages"),
+                        suffixLabel = if (isKo) materialType.unitKo else materialType.unitEn,
+                        keyboardType = KeyboardType.Number,
+                        modifier = Modifier.testTag("progress_form_total_count_input")
+                    )
+
+                    // 교재: 기출문제 / N제 -> 전체 문제 수
+                    AnimatedVisibility(
+                        visible = showProblemCountField,
+                        enter = fadeIn() + expandVertically(),
+                        exit = fadeOut() + shrinkVertically()
+                    ) {
+                        ClothPillTextField(
+                            id = "progress_form_problem_count_field",
+                            value = problemTotalCountInput,
+                            onValueChange = { raw ->
+                                problemTotalCountInput = raw.filter { ch -> ch.isDigit() }
+                                validationMessage = null
+                            },
+                            label = tr("전체 문제 수", "Total Problems"),
+                            suffixLabel = tr("문제", "Q"),
+                            keyboardType = KeyboardType.Number,
+                            modifier = Modifier.testTag("progress_form_problem_count_input")
+                        )
+                    }
+                }
+
+                // 강의 수 / 회차 수 + 시즌 설정 (가로 너비 전환 모션, 스위치는 항상 맨 아래 고정)
+                ProgressCountAndSeriesSection(
+                    idPrefix = "progress_form",
+                    materialType = materialType,
+                    showSingleCountField = if (materialType == MaterialType.COURSE) true else showEpisodeCountField,
+                    singleCountValue = if (materialType == MaterialType.COURSE) totalCountInput else episodeCountInput,
+                    onSingleCountChange = { digits ->
+                        if (materialType == MaterialType.COURSE) {
+                            totalCountInput = digits
+                        } else {
+                            episodeCountInput = digits
+                            if (digits.isNotBlank()) {
+                                quickActionTargets = quickActionTargets + QuickProgressTarget.EPISODE
+                            }
+                        }
+                        validationMessage = null
+                    },
+                    singleCountTestTag = if (materialType == MaterialType.COURSE) {
+                        "progress_form_total_count_input"
+                    } else {
+                        "progress_form_episode_count_input"
+                    },
+                    seriesConfig = seriesConfig,
+                    onSeriesConfigChange = { nextCfg ->
+                        val wasEnabled = seriesConfig.enabled
+                        seriesConfig = nextCfg
+                        if (!wasEnabled && nextCfg.enabled) {
+                            quickActionTargets = if (materialType == MaterialType.COURSE) {
+                                if (QuickProgressTarget.MAIN in quickActionTargets) {
+                                    (quickActionTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
+                                } else {
+                                    quickActionTargets
+                                }
+                            } else {
+                                quickActionTargets + QuickProgressTarget.EPISODE
+                            }
+                        } else if (wasEnabled && !nextCfg.enabled) {
+                            if (materialType == MaterialType.COURSE) {
+                                if (nextCfg.totalUnitsCount > 0) {
+                                    totalCountInput = nextCfg.totalUnitsCount.toString()
+                                }
+                                if (QuickProgressTarget.EPISODE in quickActionTargets) {
+                                    quickActionTargets = (quickActionTargets - QuickProgressTarget.EPISODE) + QuickProgressTarget.MAIN
+                                }
+                            } else {
+                                if (showEpisodeCountField) {
+                                    if (nextCfg.totalUnitsCount > 0) {
+                                        episodeCountInput = nextCfg.totalUnitsCount.toString()
+                                    }
+                                    if (episodeCountInput.isBlank() || episodeCountInput.toIntOrNull() == 0) {
+                                        quickActionTargets = quickActionTargets - QuickProgressTarget.EPISODE
+                                    }
+                                } else {
+                                    episodeCountInput = ""
+                                    quickActionTargets = quickActionTargets - QuickProgressTarget.EPISODE
+                                }
+                            }
+                        }
+                        validationMessage = null
+                    },
+                    isKo = isKo
+                )
             }
         }
 
-        // 시즌 · 호 설정
-        ProgressSeriesEditorCard(
-            idPrefix = "progress_form",
-            seriesConfig = seriesConfig,
-            onConfigChange = { updatedCfg ->
-                val wasEnabled = seriesConfig.enabled
-                seriesConfig = updatedCfg
-                if (!wasEnabled && updatedCfg.enabled) {
-                    quickActionTargets = quickActionTargets + QuickProgressTarget.EPISODE
-                } else if (!updatedCfg.enabled) {
-                    quickActionTargets = quickActionTargets - QuickProgressTarget.EPISODE
-                }
-                validationMessage = null
-            },
-            isKo = isKo,
-            cardShape = cardShape
-        )
-
         // 개별 자료별 카드 빠른 +1 버튼 설정
-        val formHasMainCount = (totalCountInput.toIntOrNull() ?: 0) > 0 || !seriesConfig.enabled
+        val formHasMainCount = if (materialType == MaterialType.COURSE && seriesConfig.enabled) {
+            false
+        } else {
+            (totalCountInput.toIntOrNull() ?: 0) > 0 || !seriesConfig.enabled
+        }
         val formHasSeries = seriesConfig.enabled && seriesConfig.totalUnitsCount > 0
         SettingsClothCard(
             id = "progress_form_quick_targets_card",
@@ -615,7 +604,7 @@ internal fun ProgressMaterialFormSection(
                     hasMainCount = formHasMainCount,
                     supportsProblems = materialType == MaterialType.BOOK,
                     hasSeries = formHasSeries,
-                    seriesUnitLabel = seriesConfig.quickButtonUnitLabel(isKo),
+                    seriesUnitLabel = seriesConfig.quickButtonUnitLabel(isKo, materialType),
                     selectedTargets = quickActionTargets,
                     onToggleTarget = { target ->
                         quickActionTargets = if (target in quickActionTargets) {
@@ -883,14 +872,35 @@ internal fun ProgressMaterialFormSection(
                 } else {
                     0
                 }
+                val parsedEpisodes = if (showEpisodeCountField) {
+                    (episodeCountInput.toIntOrNull() ?: 0).coerceAtLeast(0)
+                } else {
+                    0
+                }
                 val hasValidSeries = seriesConfig.enabled && seriesConfig.totalUnitsCount > 0
+                val finalSeries = when {
+                    hasValidSeries -> seriesConfig
+                    !seriesConfig.enabled && parsedEpisodes > 0 -> {
+                        MaterialSeriesConfig(enabled = true).withSingleSeasonTotal(
+                            parsedEpisodes,
+                            if (isKo) "시즌 1" else "Season 1"
+                        )
+                    }
+                    else -> null
+                }
+                val finalTotalCount = if (materialType == MaterialType.COURSE && finalSeries != null) {
+                    0
+                } else {
+                    parsedCount
+                }
+                val hasAnyValidCount = finalTotalCount > 0 || parsedProblems > 0 || finalSeries != null
                 val missingMsg = when {
-                    effectiveTitle.isBlank() -> context.tr(
+                    titleInput.isBlank() -> context.tr(
                         "${materialType.titleKo} 제목을 입력해 주세요.",
                         "Please enter a title."
                     )
-                    parsedCount <= 0 && parsedProblems <= 0 && !hasValidSeries -> context.tr(
-                        if (materialType == MaterialType.COURSE) "강의 수를 1 이상 입력해 주세요." else "전체 페이지 수, 전체 문제 수 또는 호 수를 입력해 주세요.",
+                    !hasAnyValidCount -> context.tr(
+                        if (materialType == MaterialType.COURSE) "강의 수 또는 시즌별 강의 수를 1 이상 입력해 주세요." else "전체 페이지 수, 전체 문제 수 또는 회차 수를 입력해 주세요.",
                         "Please enter a count of 1 or more."
                     )
                     selectedAreas.isEmpty() -> context.tr(
@@ -913,16 +923,16 @@ internal fun ProgressMaterialFormSection(
                 val newItem = LearningMaterialItem(
                     id = "",
                     materialType = materialType,
-                    title = effectiveTitle.trim(),
-                    titleLinkedSourceId = if (isTitleLinked) linkedDraft?.sourceItem?.id else null,
+                    title = titleInput.trim(),
+                    titleLinkedSourceId = linkedDraft?.sourceItem?.id,
                     institution = institutionInput.trim(),
                     instructor = if (showInstructorField) instructorInput.trim() else "",
-                    totalCount = parsedCount,
+                    totalCount = finalTotalCount,
                     completedCount = 0,
                     problemTotalCount = parsedProblems,
                     problemCompletedCount = 0,
                     quickActionTargets = quickActionTargets,
-                    seriesConfig = if (hasValidSeries) seriesConfig else null,
+                    seriesConfig = finalSeries,
                     presetKinds = selectedPresets,
                     customKind = if (isCustomKindSelected) customKindInput.trim() else "",
                     selectedAreas = selectedAreas,
@@ -947,11 +957,7 @@ internal fun ProgressMaterialFormSection(
             )
             Spacer(modifier = Modifier.width(8.dp))
             Text(
-                text = if (linkedDraft != null) {
-                    tr("연계 ${materialType.titleKo} 등록하기", "Register Linked ${materialType.titleEn}")
-                } else {
-                    tr("${materialType.titleKo} 등록하기", "Register ${materialType.titleEn}")
-                },
+                text = tr("${materialType.titleKo} 등록하기", "Register ${materialType.titleEn}"),
                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
             )
         }

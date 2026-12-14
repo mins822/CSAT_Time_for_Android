@@ -126,7 +126,7 @@ fun SettingsScreen(
     onGlobalSearchToggle: (Boolean) -> Unit = {},
     gestureSearchEnabled: Boolean = true,
     onGestureSearchToggle: (Boolean) -> Unit = {},
-    progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.COMBINED,
+    progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.SIDE_BY_SIDE,
     onProgressAllDisplayModeChange: (com.example.data.model.progress.ProgressAllDisplayMode) -> Unit = {},
     progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE,
     onProgressPrimaryFirstTypeChange: (com.example.data.model.progress.MaterialType) -> Unit = {},

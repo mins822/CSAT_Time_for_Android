@@ -500,7 +500,7 @@ internal fun AllServicesChildTile(
 internal fun LearningManagementPlaceholderPane(
     item: LearningManagementItemId,
     cardShape: Shape,
-    progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.COMBINED,
+    progressAllDisplayMode: com.example.data.model.progress.ProgressAllDisplayMode = com.example.data.model.progress.ProgressAllDisplayMode.SIDE_BY_SIDE,
     progressPrimaryFirstType: com.example.data.model.progress.MaterialType = com.example.data.model.progress.MaterialType.COURSE,
     onRequestScrollToTop: () -> Unit = {}
 ) {

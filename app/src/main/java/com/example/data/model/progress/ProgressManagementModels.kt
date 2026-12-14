@@ -42,7 +42,7 @@ enum class ProgressAllDisplayMode(
 
     companion object {
         fun fromKey(key: String?): ProgressAllDisplayMode =
-            entries.firstOrNull { it.name == key } ?: COMBINED
+            entries.firstOrNull { it.name == key } ?: SIDE_BY_SIDE
     }
 }
 
@@ -208,24 +208,43 @@ data class MaterialSeriesConfig(
     val isSeriesCompleted: Boolean
         get() = totalUnitsCount > 0 && completedUnitsCount >= totalUnitsCount
 
-    fun resolvedUnitSuffix(isKo: Boolean = true): String {
+    fun resolvedUnitSuffix(
+        isKo: Boolean = true,
+        materialType: MaterialType = MaterialType.BOOK
+    ): String {
+        if (materialType == MaterialType.COURSE) {
+            return if (isKo) "강" else "Lec"
+        }
         return when (unitPreset) {
             EpisodeUnitPreset.CUSTOM -> customUnitLabel.trim()
             else -> if (isKo) unitPreset.suffixKo else unitPreset.suffixEn
         }
     }
 
-    fun quickButtonUnitLabel(isKo: Boolean = true): String {
-        val suffix = resolvedUnitSuffix(isKo)
+    fun quickButtonUnitLabel(
+        isKo: Boolean = true,
+        materialType: MaterialType = MaterialType.BOOK
+    ): String {
+        if (materialType == MaterialType.COURSE) {
+            return if (isKo) "강" else "Lec"
+        }
+        val suffix = resolvedUnitSuffix(isKo, materialType)
         if (suffix.isNotBlank()) return suffix
         val prefix = unitPrefix.trim()
         if (prefix.isNotBlank()) return prefix
         return if (isKo) "회차" else "Unit"
     }
 
-    fun formatUnitLabel(index: Int, isKo: Boolean = true): String {
+    fun formatUnitLabel(
+        index: Int,
+        isKo: Boolean = true,
+        materialType: MaterialType = MaterialType.BOOK
+    ): String {
+        if (materialType == MaterialType.COURSE) {
+            return if (isKo) "${index}강" else "Lec $index"
+        }
         val prefix = unitPrefix.trim()
-        val suffix = resolvedUnitSuffix(isKo)
+        val suffix = resolvedUnitSuffix(isKo, materialType)
         return when {
             prefix.isNotEmpty() && suffix.isNotEmpty() -> "$prefix $index$suffix"
             prefix.isNotEmpty() -> "$prefix $index"
@@ -234,8 +253,76 @@ data class MaterialSeriesConfig(
         }
     }
 
-    fun samplePreview(isKo: Boolean = true): String {
-        return (1..3).joinToString(" · ") { formatUnitLabel(it, isKo) }
+    fun samplePreview(
+        isKo: Boolean = true,
+        materialType: MaterialType = MaterialType.BOOK
+    ): String {
+        return (1..3).joinToString(" · ") { formatUnitLabel(it, isKo, materialType) }
+    }
+
+    fun formatTotalCountText(
+        total: Int = totalUnitsCount,
+        isKo: Boolean = true,
+        materialType: MaterialType = MaterialType.BOOK
+    ): String {
+        if (materialType == MaterialType.COURSE) {
+            return if (isKo) "${total}강" else "$total Lec"
+        }
+        val prefix = unitPrefix.trim()
+        val suffix = resolvedUnitSuffix(isKo, materialType)
+        return when {
+            prefix.isNotEmpty() && suffix.isNotEmpty() -> "$prefix $total$suffix"
+            prefix.isNotEmpty() -> "$prefix $total"
+            suffix.isNotEmpty() -> "$total$suffix"
+            else -> "$total"
+        }
+    }
+
+    fun formatProgressRatio(
+        completed: Int,
+        total: Int,
+        isKo: Boolean = true,
+        materialType: MaterialType = MaterialType.BOOK
+    ): String {
+        if (materialType == MaterialType.COURSE) {
+            return if (isKo) "$completed / ${total}강" else "$completed / $total Lec"
+        }
+        val prefix = unitPrefix.trim()
+        val suffix = resolvedUnitSuffix(isKo, materialType)
+        return when {
+            prefix.isNotEmpty() && suffix.isNotEmpty() -> "$prefix $completed / $total$suffix"
+            prefix.isNotEmpty() -> "$prefix $completed / $total"
+            suffix.isNotEmpty() -> "$completed / $total$suffix"
+            else -> "$completed / $total"
+        }
+    }
+
+    fun currentActiveSeason(): SeriesSeasonSpec? =
+        activeSeasons.firstOrNull { !it.isCompleted } ?: activeSeasons.lastOrNull()
+
+    fun withSingleSeasonTotal(newTotal: Int, defaultSeasonName: String): MaterialSeriesConfig {
+        val safeTotal = newTotal.coerceAtLeast(0)
+        val nextSeasons = when {
+            seasons.isEmpty() -> listOf(
+                SeriesSeasonSpec(
+                    id = "season_1",
+                    name = defaultSeasonName,
+                    totalUnits = safeTotal
+                )
+            )
+            seasons.size == 1 -> listOf(
+                seasons[0].copy(
+                    totalUnits = safeTotal,
+                    completedUnitIndices = if (safeTotal > 0) {
+                        seasons[0].completedUnitIndices.filterTo(linkedSetOf()) { it in 1..safeTotal }
+                    } else {
+                        emptySet()
+                    }
+                )
+            )
+            else -> seasons
+        }
+        return copy(enabled = true, seasons = nextSeasons)
     }
 }
 
@@ -354,7 +441,6 @@ data class LearningMaterialItem(
         get() = materialType == MaterialType.BOOK && (
             MaterialKindPreset.PAST_QUESTIONS in presetKinds ||
                 MaterialKindPreset.N_JE in presetKinds ||
-                MaterialKindPreset.MOCK_EXAM in presetKinds ||
                 problemTotalCount > 0 ||
                 QuickProgressTarget.PROBLEM in quickActionTargets
             )
@@ -425,6 +511,70 @@ data class LearningMaterialItem(
             return "$cleaned · ${targetType.titleKo}"
         }
     }
+}
+
+/**
+ * 좌우 병렬 표시 모드에서 연계 강좌·교재를 동일 행 양 옆에 배치하기 위한 행 모델
+ */
+data class SideBySideMaterialRow(
+    val left: LearningMaterialItem? = null,
+    val right: LearningMaterialItem? = null,
+    val isLinkedPair: Boolean = false
+)
+
+fun buildSideBySidePairedRows(
+    materials: List<LearningMaterialItem>,
+    primaryFirstType: MaterialType = MaterialType.COURSE
+): List<SideBySideMaterialRow> {
+    val leftType = primaryFirstType
+    val rightType = primaryFirstType.opposite
+    val leftItems = materials.filter { it.materialType == leftType }
+    val rightItems = materials.filter { it.materialType == rightType }
+
+    if (leftItems.isEmpty() && rightItems.isEmpty()) return emptyList()
+    if (leftItems.isEmpty()) return rightItems.map { SideBySideMaterialRow(left = null, right = it) }
+    if (rightItems.isEmpty()) return leftItems.map { SideBySideMaterialRow(left = it, right = null) }
+
+    fun areLinked(a: LearningMaterialItem, b: LearningMaterialItem): Boolean =
+        b.id in a.linkedMaterialIds || a.id in b.linkedMaterialIds
+
+    val reservedRightIds = rightItems
+        .filter { r -> leftItems.any { l -> areLinked(l, r) } }
+        .mapTo(hashSetOf()) { it.id }
+
+    val unreservedRightsQueue = ArrayDeque(rightItems.filter { it.id !in reservedRightIds })
+    val placedRightIds = hashSetOf<String>()
+    val rows = mutableListOf<SideBySideMaterialRow>()
+
+    for (left in leftItems) {
+        val linkedRights = rightItems.filter { r ->
+            r.id !in placedRightIds && areLinked(left, r)
+        }
+        if (linkedRights.isNotEmpty()) {
+            val primaryRight = linkedRights.first()
+            placedRightIds.add(primaryRight.id)
+            rows.add(SideBySideMaterialRow(left = left, right = primaryRight, isLinkedPair = true))
+            for (extra in linkedRights.drop(1)) {
+                placedRightIds.add(extra.id)
+                rows.add(SideBySideMaterialRow(left = null, right = extra, isLinkedPair = true))
+            }
+        } else {
+            val freeRight = if (unreservedRightsQueue.isNotEmpty()) {
+                unreservedRightsQueue.removeFirst().also { placedRightIds.add(it.id) }
+            } else {
+                null
+            }
+            rows.add(SideBySideMaterialRow(left = left, right = freeRight, isLinkedPair = false))
+        }
+    }
+
+    for (right in rightItems) {
+        if (right.id !in placedRightIds) {
+            rows.add(SideBySideMaterialRow(left = null, right = right, isLinkedPair = false))
+        }
+    }
+
+    return rows
 }
 
 /**

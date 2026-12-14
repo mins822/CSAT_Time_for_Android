@@ -294,7 +294,7 @@ class SoundViewModel(
 
     private val _progressAllDisplayMode = MutableStateFlow(
         com.example.data.model.progress.ProgressAllDisplayMode.fromKey(
-            prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.COMBINED.name)
+            prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.SIDE_BY_SIDE.name)
         )
     )
     val progressAllDisplayMode: StateFlow<com.example.data.model.progress.ProgressAllDisplayMode> =
@@ -1541,7 +1541,7 @@ class SoundViewModel(
             _globalSearchEnabled.value = runCatching { prefs.getBoolean("globalSearchEnabled", false) }.getOrDefault(false)
             _gestureSearchEnabled.value = runCatching { prefs.getBoolean("gestureSearchEnabled", true) }.getOrDefault(true)
             _progressAllDisplayMode.value = com.example.data.model.progress.ProgressAllDisplayMode.fromKey(
-                runCatching { prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.COMBINED.name) }.getOrNull()
+                runCatching { prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.SIDE_BY_SIDE.name) }.getOrNull()
             )
             _progressPrimaryFirstType.value = runCatching {
                 com.example.data.model.progress.MaterialType.valueOf(
