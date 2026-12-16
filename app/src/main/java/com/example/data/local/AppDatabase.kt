@@ -14,17 +14,21 @@ import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSubjectEntity
+import com.example.data.model.subject.MigrationQuarantineEntity
 import com.example.data.model.subject.MigrationStateEntity
+import com.example.data.model.subject.MigrationStateStatus
 import com.example.data.model.subject.StudyPlanEntity
+import com.example.data.model.subject.StudyPlanItemEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectGoalEntity
+import com.example.data.model.subject.TimerSessionEntity
 import com.example.data.model.subject.UserSubjectEntity
-import com.example.data.model.subject.formatLearningKstDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import org.json.JSONArray
+import org.json.JSONObject
 
 @Database(
     entities = [
@@ -40,9 +44,12 @@ import org.json.JSONArray
         LearningRecordSubjectEntity::class,
         LearningMaterialEntity::class,
         StudyPlanEntity::class,
-        MigrationStateEntity::class
+        StudyPlanItemEntity::class,
+        MigrationStateEntity::class,
+        MigrationQuarantineEntity::class,
+        TimerSessionEntity::class
     ],
-    version = 18,
+    version = 19,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -52,6 +59,101 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun subjectManagementDao(): SubjectManagementDao
 
     companion object {
+        val MIGRATION_18_19 = object : Migration(18, 19) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `study_plan_items` (
+                        `id` TEXT NOT NULL,
+                        `planId` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `subjectId` TEXT,
+                        `materialId` TEXT,
+                        `chapterId` TEXT,
+                        `targetAmount` INTEGER NOT NULL,
+                        `targetUnit` TEXT NOT NULL,
+                        `plannedDurationMinutes` INTEGER NOT NULL,
+                        `memo` TEXT,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`planId`) REFERENCES `study_plans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plan_items_planId_sortOrder` ON `study_plan_items` (`planId`, `sortOrder`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plan_items_subjectId` ON `study_plan_items` (`subjectId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plan_items_materialId` ON `study_plan_items` (`materialId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plan_items_chapterId` ON `study_plan_items` (`chapterId`)")
+
+                // 기존 study_plans의 단일 연결(subjectId/materialId/chapterId)을 세부 항목 1건으로 무손실 변환
+                database.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `study_plan_items` (
+                        `id`, `planId`, `sortOrder`, `subjectId`, `materialId`, `chapterId`,
+                        `targetAmount`, `targetUnit`, `plannedDurationMinutes`, `memo`
+                    )
+                    SELECT
+                        'item_' || `id`,
+                        `id`,
+                        0,
+                        `subjectId`,
+                        `materialId`,
+                        `chapterId`,
+                        `plannedAmount`,
+                        'COUNT',
+                        `plannedDurationMinutes`,
+                        NULL
+                    FROM `study_plans`
+                    WHERE `subjectId` IS NOT NULL OR `materialId` IS NOT NULL OR `chapterId` IS NOT NULL
+                    """.trimIndent()
+                )
+
+                database.execSQL("ALTER TABLE `learning_records` ADD COLUMN `planItemId` TEXT DEFAULT NULL")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_planItemId` ON `learning_records` (`planItemId`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `migration_quarantine` (
+                        `id` TEXT NOT NULL,
+                        `migrationKey` TEXT NOT NULL,
+                        `sourceType` TEXT NOT NULL,
+                        `sourceId` TEXT NOT NULL,
+                        `sourcePayload` TEXT NOT NULL,
+                        `errorCode` TEXT NOT NULL,
+                        `errorMessage` TEXT NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `resolvedAt` INTEGER,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_migration_quarantine_migrationKey` ON `migration_quarantine` (`migrationKey`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_migration_quarantine_resolvedAt` ON `migration_quarantine` (`resolvedAt`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_migration_quarantine_sourceType_sourceId` ON `migration_quarantine` (`sourceType`, `sourceId`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `timer_sessions` (
+                        `id` TEXT NOT NULL,
+                        `sessionType` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `startedAtEpochMs` INTEGER NOT NULL,
+                        `startedAtElapsedMs` INTEGER NOT NULL,
+                        `accumulatedMs` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        `planId` TEXT,
+                        `planItemId` TEXT,
+                        `subjectId` TEXT,
+                        `materialId` TEXT,
+                        `chapterId` TEXT,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_timer_sessions_status` ON `timer_sessions` (`status`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_timer_sessions_planItemId` ON `timer_sessions` (`planItemId`)")
+            }
+        }
+
         val MIGRATION_17_18 = object : Migration(17, 18) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
@@ -80,11 +182,19 @@ abstract class AppDatabase : RoomDatabase() {
                     """.trimIndent()
                 )
 
-                // v17 learning_materials.studyLogsJson -> learning_records 단일 원본 통합 (원본 log.date 우선)
+                // v17 learning_materials.studyLogsJson -> learning_records 단일 원본 안전 통합
+                var processedMaterials = 0
+                var clearedMaterials = 0
+                var preservedMaterials = 0
+                var migratedLogs = 0
+                var quarantinedParseCount = 0
+                var conflictCount = 0
+
                 database.query(
-                    "SELECT `id`, `title`, `selectedSubjectIdsJson`, `studyLogsJson`, `createdAt` FROM `learning_materials` WHERE `studyLogsJson` IS NOT NULL AND `studyLogsJson` != '' AND `studyLogsJson` != '[]'"
+                    "SELECT `id`, `title`, `selectedSubjectIdsJson`, `studyLogsJson`, `createdAt` FROM `learning_materials` WHERE `studyLogsJson` IS NOT NULL AND TRIM(`studyLogsJson`) != '' AND TRIM(`studyLogsJson`) != '[]'"
                 ).use { cursor ->
                     while (cursor.moveToNext()) {
+                        processedMaterials++
                         val materialId = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
                         val materialTitle = cursor.getString(1) ?: ""
                         val subjectsJson = cursor.getString(2) ?: "[]"
@@ -92,7 +202,7 @@ abstract class AppDatabase : RoomDatabase() {
                         val matCreatedAt = cursor.getLong(4)
 
                         val subjectIds = mutableListOf<String>()
-                        runCatching {
+                        val subjectParseResult = runCatching {
                             val sArr = JSONArray(subjectsJson)
                             for (i in 0 until sArr.length()) {
                                 sArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { subjectIds.add(it) }
@@ -102,24 +212,64 @@ abstract class AppDatabase : RoomDatabase() {
                         val primarySubject = distinctSubjects.firstOrNull()
                         val subjectsCsv = distinctSubjects.joinToString(",")
 
-                        runCatching {
-                            val lArr = JSONArray(studyLogsJson)
-                            for (i in 0 until lArr.length()) {
-                                val obj = lArr.optJSONObject(i) ?: continue
-                                val logId = obj.optString("id").trim().takeIf { it.isNotEmpty() } ?: continue
-                                val createdAt = obj.optLong("createdAt", matCreatedAt).let {
-                                    if (it > 0L) it else matCreatedAt
-                                }
-                                val rawDate = obj.optString("date", "").trim()
-                                val logDate = rawDate.ifEmpty {
-                                    if (createdAt > 0L) formatLearningKstDate(createdAt) else ""
-                                }
-                                val amountStudied = obj.optInt("amountStudied", 0).coerceAtLeast(0)
-                                val durationMin = obj.optInt("studyDurationMinutes", 0).coerceAtLeast(0)
-                                val memo = obj.optString("memo", "").trim().takeIf { it.isNotEmpty() }
-                                val rawContent = obj.optString("studyContent", "").trim()
-                                val content = rawContent.ifBlank { memo.orEmpty() }.takeIf { it.isNotBlank() }
+                        val parseResult = LegacyStudyLogParser.parse(
+                            rawStudyLogsJson = studyLogsJson,
+                            materialId = materialId,
+                            fallbackCreatedAt = matCreatedAt
+                        )
+                        quarantinedParseCount += parseResult.quarantined.size
 
+                        var materialConflicts = 0
+                        val expectedRecordIds = mutableListOf<String>()
+
+                        for (parsed in parseResult.valid) {
+                            val entry = parsed.entry
+                            expectedRecordIds.add(entry.id)
+                            val createdAt = entry.createdAt.let { if (it > 0L) it else matCreatedAt }
+                            val logDate = entry.date.trim().ifEmpty {
+                                if (createdAt > 0L) com.example.data.model.subject.formatLearningKstDate(createdAt) else ""
+                            }
+                            val memo = entry.memo.trim().takeIf { it.isNotEmpty() }
+                            val content = entry.studyContent.trim().ifBlank { memo.orEmpty() }.takeIf { it.isNotBlank() }
+                            val durationSec = entry.studyDurationMinutes.coerceAtLeast(0) * 60L
+                            val amount = entry.amountStudied.coerceAtLeast(0)
+
+                            var existingFound = false
+                            var rowHasConflict = false
+                            database.query(
+                                """
+                                SELECT `materialTitleSnapshot`, `subjectId`, `linkedSubjectIdsCsv`, `durationSeconds`, `amountStudied`, `content`, `logDate`, `memo`
+                                FROM `learning_records`
+                                WHERE `id` = ?
+                                LIMIT 1
+                                """.trimIndent(),
+                                arrayOf<Any>(entry.id)
+                            ).use { existingCursor ->
+                                if (existingCursor.moveToFirst()) {
+                                    existingFound = true
+                                    val exTitle = existingCursor.getString(0)?.trim().orEmpty()
+                                    val exDuration = existingCursor.getLong(3)
+                                    val exAmount = existingCursor.getInt(4)
+                                    val exContent = existingCursor.getString(5)?.trim().orEmpty()
+                                    val exDate = existingCursor.getString(6)?.trim().orEmpty()
+                                    val exMemo = existingCursor.getString(7)?.trim().orEmpty()
+
+                                    val incomingContent = content.orEmpty()
+                                    val incomingMemo = memo.orEmpty()
+                                    if (
+                                        (exDate.isNotEmpty() && logDate.isNotEmpty() && exDate != logDate) ||
+                                        (exMemo.isNotEmpty() && incomingMemo.isNotEmpty() && exMemo != incomingMemo) ||
+                                        (exContent.isNotEmpty() && incomingContent.isNotEmpty() && exContent != incomingContent) ||
+                                        (exDuration > 0L && durationSec > 0L && exDuration != durationSec) ||
+                                        (exAmount > 0 && amount > 0 && exAmount != amount) ||
+                                        (exTitle.isNotEmpty() && materialTitle.trim().isNotEmpty() && exTitle != materialTitle.trim())
+                                    ) {
+                                        rowHasConflict = true
+                                    }
+                                }
+                            }
+
+                            if (!existingFound) {
                                 database.execSQL(
                                     """
                                     INSERT OR IGNORE INTO `learning_records` (
@@ -129,31 +279,119 @@ abstract class AppDatabase : RoomDatabase() {
                                     ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 'MATERIAL_LOG', NULL)
                                     """.trimIndent(),
                                     arrayOf<Any?>(
-                                        logId,
+                                        entry.id,
                                         materialId,
                                         materialTitle,
                                         primarySubject,
                                         subjectsCsv,
                                         createdAt,
-                                        durationMin * 60L,
-                                        amountStudied,
+                                        durationSec,
+                                        amount,
                                         content,
                                         createdAt,
                                         logDate,
                                         memo
                                     )
                                 )
-                                for (sid in distinctSubjects) {
-                                    database.execSQL(
-                                        "INSERT OR IGNORE INTO `record_subjects` (`recordId`, `subjectId`) VALUES (?, ?)",
-                                        arrayOf<Any>(logId, sid)
+                                migratedLogs++
+                            } else {
+                                if (rowHasConflict) {
+                                    materialConflicts++
+                                    conflictCount++
+                                }
+                                // 동일 ID 기존 행이 있을 때는 비어 있는 필드만 보완(기존 비공백 값 덮어쓰기 금지)
+                                database.execSQL(
+                                    """
+                                    UPDATE `learning_records`
+                                    SET `logDate` = CASE WHEN TRIM(`logDate`) = '' AND ? != '' THEN ? ELSE `logDate` END,
+                                        `memo` = CASE WHEN (`memo` IS NULL OR TRIM(`memo`) = '') AND ? IS NOT NULL AND TRIM(?) != '' THEN ? ELSE `memo` END,
+                                        `content` = CASE WHEN (`content` IS NULL OR TRIM(`content`) = '') AND ? IS NOT NULL AND TRIM(?) != '' THEN ? ELSE `content` END,
+                                        `materialTitleSnapshot` = CASE WHEN TRIM(`materialTitleSnapshot`) = '' AND TRIM(?) != '' THEN ? ELSE `materialTitleSnapshot` END,
+                                        `subjectId` = CASE WHEN (`subjectId` IS NULL OR TRIM(`subjectId`) = '') AND ? IS NOT NULL AND TRIM(?) != '' THEN ? ELSE `subjectId` END,
+                                        `linkedSubjectIdsCsv` = CASE WHEN TRIM(`linkedSubjectIdsCsv`) = '' AND TRIM(?) != '' THEN ? ELSE `linkedSubjectIdsCsv` END
+                                    WHERE `id` = ?
+                                    """.trimIndent(),
+                                    arrayOf<Any?>(
+                                        logDate, logDate,
+                                        memo, memo ?: "", memo,
+                                        content, content ?: "", content,
+                                        materialTitle, materialTitle,
+                                        primarySubject, primarySubject ?: "", primarySubject,
+                                        subjectsCsv, subjectsCsv,
+                                        entry.id
                                     )
+                                )
+                            }
+
+                            for (sid in distinctSubjects) {
+                                database.execSQL(
+                                    "INSERT OR IGNORE INTO `record_subjects` (`recordId`, `subjectId`) VALUES (?, ?)",
+                                    arrayOf<Any>(entry.id, sid)
+                                )
+                            }
+                        }
+
+                        // 자료별 검증 통과 시에만 studyLogsJson 비우기(파싱 오류/충돌/검증 실패 시 원본 보존)
+                        var verifiedPresent = 0
+                        for (recId in expectedRecordIds) {
+                            database.query(
+                                "SELECT 1 FROM `learning_records` WHERE `id` = ? LIMIT 1",
+                                arrayOf<Any>(recId)
+                            ).use { verifyCursor ->
+                                if (verifyCursor.moveToFirst()) {
+                                    verifiedPresent++
                                 }
                             }
                         }
+
+                        val canClearMaterial =
+                            subjectParseResult.isSuccess &&
+                                parseResult.quarantined.isEmpty() &&
+                                materialConflicts == 0 &&
+                                verifiedPresent == expectedRecordIds.size
+
+                        if (canClearMaterial) {
+                            database.execSQL(
+                                "UPDATE `learning_materials` SET `studyLogsJson` = '[]' WHERE `id` = ?",
+                                arrayOf<Any>(materialId)
+                            )
+                            clearedMaterials++
+                        } else {
+                            preservedMaterials++
+                        }
                     }
                 }
-                database.execSQL("UPDATE `learning_materials` SET `studyLogsJson` = '[]' WHERE `studyLogsJson` != '[]'")
+
+                if (processedMaterials > 0) {
+                    val totalQuarantined = quarantinedParseCount + conflictCount
+                    val status = if (totalQuarantined == 0 && preservedMaterials == 0) {
+                        MigrationStateStatus.COMPLETED
+                    } else {
+                        MigrationStateStatus.COMPLETED_WITH_ISSUES
+                    }
+                    val details = JSONObject().apply {
+                        put("processedMaterials", processedMaterials)
+                        put("clearedMaterials", clearedMaterials)
+                        put("preservedMaterials", preservedMaterials)
+                        put("migratedLogs", migratedLogs)
+                        put("parseErrors", quarantinedParseCount)
+                        put("conflicts", conflictCount)
+                    }.toString()
+                    database.execSQL(
+                        """
+                        INSERT OR REPLACE INTO `migration_state` (`key`, `status`, `migratedCount`, `quarantinedCount`, `detailsJson`, `updatedAt`)
+                        VALUES (?, ?, ?, ?, ?, ?)
+                        """.trimIndent(),
+                        arrayOf<Any>(
+                            "v17_18_study_logs",
+                            status,
+                            migratedLogs,
+                            totalQuarantined,
+                            details,
+                            System.currentTimeMillis()
+                        )
+                    )
+                }
             }
         }
 
@@ -501,7 +739,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_14_15,
                     MIGRATION_15_16,
                     MIGRATION_16_17,
-                    MIGRATION_17_18
+                    MIGRATION_17_18,
+                    MIGRATION_18_19
                 )
                 // 초기 미배포·개발 구버전(v1~v5) DB만 안전하게 재성성하고 v6 이상 모든 실데이터는 마이그레이션으로 보존
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5)

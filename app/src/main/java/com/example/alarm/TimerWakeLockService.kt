@@ -146,6 +146,7 @@ class TimerWakeLockService : Service() {
         const val EXTRA_IS_SEC_MODE = "extra_is_sec_mode"
         const val EXTRA_IS_STOPWATCH_MODE = "extra_is_stopwatch_mode"
         const val EXTRA_SESSION_ID = "extra_session_id"
+        const val EXTRA_FORCE_RELEASE = "extra_force_release"
 
         const val EXTRA_OPEN_TAB = "extra_open_tab"
 
@@ -342,10 +343,14 @@ class TimerWakeLockService : Service() {
             )
         }
 
-        fun release(context: Context) {
+        fun release(context: Context, force: Boolean = false) {
+            if (!force && TimerCoordinator.hasAnyActiveSession()) {
+                return
+            }
             val appCtx = context.applicationContext
             val intent = Intent(appCtx, TimerWakeLockService::class.java).apply {
                 action = ACTION_RELEASE
+                putExtra(EXTRA_FORCE_RELEASE, force)
             }
             runCatching {
                 appCtx.stopService(intent)
@@ -415,7 +420,9 @@ class TimerWakeLockService : Service() {
         if (stopAudio) {
             backgroundAudioController?.stopAll()
             TimerCoordinator.updateBackgroundBellSnapshot(null)
-            TimerCoordinator.setCsatTimerActive(false)
+            if (!TimerCoordinator.hasRuntimeSessionActive.value) {
+                TimerCoordinator.setCsatTimerActive(false)
+            }
         }
     }
 
@@ -847,6 +854,11 @@ class TimerWakeLockService : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
+            if (TimerCoordinator.hasAnyActiveSession()) {
+                syncWakeLocks()
+                postOrStartNotification(forcePost = false)
+                return START_STICKY
+            }
             stopStandaloneBackgroundBellSequence(stopAudio = true)
             releaseAllWakeLocks()
             stopForegroundCompat()
@@ -861,6 +873,11 @@ class TimerWakeLockService : Service() {
             }
 
             ACTION_RELEASE -> {
+                val forceRelease = intent.getBooleanExtra(EXTRA_FORCE_RELEASE, false)
+                if (!forceRelease && TimerCoordinator.hasAnyActiveSession()) {
+                    postOrStartNotification(forcePost = false)
+                    return START_STICKY
+                }
                 stopStandaloneBackgroundBellSequence(stopAudio = true)
                 releaseAllWakeLocks()
                 stopForegroundCompat()
@@ -870,6 +887,14 @@ class TimerWakeLockService : Service() {
 
             ACTION_NOTIF_CANCEL -> {
                 stopStandaloneBackgroundBellSequence(stopAudio = true)
+                if (currentIsStopwatchMode) {
+                    runCatching {
+                        com.example.data.local.AppContainer.get(applicationContext)
+                            .timerRuntimeController
+                            .launchCancelStopwatch()
+                    }
+                }
+                TimerCoordinator.setCsatTimerActive(false)
                 TimerCoordinator.dispatchCsatTimerCommand(this, "CANCEL", currentStageLabel)
                 releaseAllWakeLocks()
                 stopForegroundCompat()

@@ -514,8 +514,8 @@ class MainActivity : ComponentActivity() {
     }
 
     fun openPromotedNotificationSettings() {
-        val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-        val blockRedirect = prefs.getBoolean("block_notification_settings_redirect", false)
+        val settingsRepo = com.example.data.local.AppContainer.get(this).appSettingsRepository
+        val blockRedirect = settingsRepo.blockNotificationSettingsRedirect.value
         if (blockRedirect) {
             PlaybackLogger.logEventIfEnabled(
                 this,
@@ -556,10 +556,10 @@ class MainActivity : ComponentActivity() {
     }
 
     fun maybePromptPromotedNotificationAccess() {
-        val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-        val liveNotificationsUserEnabled = prefs.getBoolean("live_notifications_enabled", true)
-        val devDisableLive = prefs.getBoolean("dev_disable_live_notifications", false)
-        val blockRedirect = prefs.getBoolean("block_notification_settings_redirect", false)
+        val settingsRepo = com.example.data.local.AppContainer.get(this).appSettingsRepository
+        val liveNotificationsUserEnabled = settingsRepo.liveNotificationsEnabled.value
+        val devDisableLive = settingsRepo.devDisableLiveNotifications.value
+        val blockRedirect = settingsRepo.blockNotificationSettingsRedirect.value
 
         if (!liveNotificationsUserEnabled) {
             PlaybackLogger.logEventIfEnabled(

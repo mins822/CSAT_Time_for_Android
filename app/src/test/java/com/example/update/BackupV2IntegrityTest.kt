@@ -132,6 +132,30 @@ class BackupV2IntegrityTest {
                     plannedDurationMinutes = 45,
                     plannedAmount = 10
                 )
+            ),
+            studyPlanItems = listOf(
+                com.example.data.model.subject.StudyPlanItemEntity(
+                    id = "item_plan_1",
+                    planId = "plan_1",
+                    sortOrder = 0,
+                    subjectId = "math_1",
+                    materialId = "mat_1",
+                    targetAmount = 10,
+                    targetUnit = "PROBLEM",
+                    plannedDurationMinutes = 45
+                )
+            ),
+            migrationQuarantines = listOf(
+                com.example.data.model.subject.MigrationQuarantineEntity(
+                    id = "q_1",
+                    migrationKey = "progress_json_v2",
+                    sourceType = "LEGACY_JSON_MATERIAL",
+                    sourceId = "mat_bad",
+                    sourcePayload = "{}",
+                    errorCode = "MISSING_ID",
+                    errorMessage = "missing id",
+                    createdAt = 1765324800000L
+                )
             )
         )
 
@@ -160,7 +184,10 @@ class BackupV2IntegrityTest {
         assertTrue("data/subjects.json" in entryBytes)
         assertTrue("data/materials.json" in entryBytes)
         assertTrue("data/study_plans.json" in entryBytes)
+        assertTrue("data/study_plan_items.json" in entryBytes)
+        assertTrue("data/migration_quarantines.json" in entryBytes)
         assertTrue("csv/learning_records.csv" in entryBytes)
+        assertTrue("csv/study_plan_items.csv" in entryBytes)
 
         val materialsCsv = entryBytes.getValue("csv/materials.csv")
         assertEquals(0xEF.toByte(), materialsCsv[0])
@@ -174,13 +201,19 @@ class BackupV2IntegrityTest {
         assertNotNull(peeked)
         assertNotNull(peeked!!.manifest)
         assertEquals(2, peeked.manifest!!.schemaVersion)
+        assertEquals(3, peeked.manifest!!.backupFormatVersion)
+        assertEquals(19, peeked.manifest!!.roomDbVersion)
         assertEquals(1, peeked.learningData?.subjects?.size)
         assertEquals("plan_1", peeked.learningData?.studyPlans?.firstOrNull()?.id)
+        assertEquals("item_plan_1", peeked.learningData?.studyPlanItems?.firstOrNull()?.id)
+        assertEquals("q_1", peeked.learningData?.migrationQuarantines?.firstOrNull()?.id)
 
         val imported = BackupHelper.importData(context, zipUri)
         assertNotNull(imported)
         assertEquals("2026-12-10", imported!!.learningData?.records?.firstOrNull()?.logDate)
         assertEquals("복습 필요", imported.learningData?.records?.firstOrNull()?.memo)
+        assertEquals(1, imported.learningData?.studyPlanItems?.size)
+        assertEquals(1, imported.learningData?.migrationQuarantines?.size)
 
         // data/*.json 이나 csv/*.csv 파일이 음원 폴더에 추출되지 않았는지 확인
         val soundTargetDir = File(context.getExternalFilesDir(Environment.DIRECTORY_MUSIC), "SoundAlarmSounds")
@@ -360,5 +393,149 @@ class BackupV2IntegrityTest {
         assertTrue(snapshotFile.readText().contains("sub_snap_1"))
 
         inMemoryDb.close()
+    }
+
+    @Test
+    fun backupV3_autoConvertsLegacyPlans_quarantinesCorruptLogsAndOrphans_andExcludesTransientTimerAndDraft() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. schedule_draft_v1 등 임시 키가 settings 백업에서 제외되는지 검증
+        val normalizedSettings = BackupHelper.normalizeAppSettings(
+            raw = mapOf(
+                "themeMode" to 2,
+                com.example.data.repository.ScheduleDraftRepository.KEY_SCHEDULE_DRAFT_V1 to """{"hour":8,"minute":30}"""
+            )
+        )
+        assertNotNull(normalizedSettings)
+        assertEquals(2, normalizedSettings!!["themeMode"])
+        assertFalse(normalizedSettings.containsKey(com.example.data.repository.ScheduleDraftRepository.KEY_SCHEDULE_DRAFT_V1))
+
+        // 2. 레거시 단일 연결 계획 -> studyPlanItems 자동 변환 & 고아 참조·손상 로그 격리 검증
+        val sanitized = BackupHelper.sanitizeLearningBackupBundle(
+            LearningBackupBundle(
+                subjects = listOf(
+                    UserSubjectEntity(
+                        id = "math_1",
+                        curriculumSubjectId = "math_1",
+                        areaId = "MATH",
+                        name = "수학 I",
+                        sortOrder = 0
+                    )
+                ),
+                materials = listOf(
+                    LearningMaterialEntity(
+                        id = "mat_bad_log",
+                        materialType = "BOOK",
+                        title = "손상 로그 교재",
+                        totalCount = 10,
+                        studyLogsJson = "broken-json"
+                    )
+                ),
+                studyPlans = listOf(
+                    StudyPlanEntity(
+                        id = "plan_legacy_single",
+                        title = "단일연결 구버전 계획",
+                        subjectId = "math_1",
+                        materialId = "mat_bad_log",
+                        plannedDurationMinutes = 40,
+                        plannedAmount = 5
+                    )
+                ),
+                studyPlanItems = listOf(
+                    com.example.data.model.subject.StudyPlanItemEntity(
+                        id = "item_orphan_1",
+                        planId = "missing_plan",
+                        subjectId = "math_1"
+                    )
+                ),
+                records = listOf(
+                    LearningRecordEntity(
+                        id = "rec_dangling_plan",
+                        materialId = "mat_bad_log",
+                        materialTitleSnapshot = "손상 로그 교재",
+                        subjectId = "math_1",
+                        linkedSubjectIdsCsv = "math_1",
+                        durationSeconds = 2400L,
+                        amountStudied = 3,
+                        logDate = "2026-12-12",
+                        planId = "missing_plan"
+                    )
+                )
+            )
+        )
+
+        // 레거시 계획이 세부 항목 item_plan_legacy_single 로 자동 변환되고 고아 item_orphan_1은 제외·격리됨
+        assertEquals(1, sanitized.studyPlanItems.size)
+        assertEquals("item_plan_legacy_single", sanitized.studyPlanItems.first().id)
+        assertEquals("plan_legacy_single", sanitized.studyPlanItems.first().planId)
+
+        // 손상 studyLogsJson 은 보존되고 학습 시간(2400초)은 유지된 채 dangling planId 만 null 해제
+        assertEquals("broken-json", sanitized.materials.first().studyLogsJson)
+        val cleanedRec = sanitized.records.first { it.id == "rec_dangling_plan" }
+        assertEquals(2400L, cleanedRec.durationSeconds)
+        assertNull(cleanedRec.planId)
+
+        // 격리 테이블에 3종 이상 사유가 기록되었는지 확인
+        assertTrue(sanitized.migrationQuarantines.any { it.sourceId == "mat_bad_log" })
+        assertTrue(sanitized.migrationQuarantines.any { it.sourceId == "item_orphan_1" })
+        assertTrue(sanitized.migrationQuarantines.any { it.sourceId == "rec_dangling_plan" })
+
+        // 3. 실제 파일 기반 DB export 시 snapshot/app.db 에서 timer_sessions 행이 제외되는지 확인
+        val dbFile = tempFolder.newFile("backup_snapshot_test.db")
+        if (dbFile.exists()) dbFile.delete()
+        val roomDb = androidx.room.Room.databaseBuilder(context, com.example.data.local.AppDatabase::class.java, dbFile.absolutePath)
+            .allowMainThreadQueries()
+            .build()
+        roomDb.subjectManagementDao().upsertTimerSession(
+            com.example.data.model.subject.TimerSessionEntity(
+                id = "sw_transient_1",
+                sessionType = "STOPWATCH",
+                status = "RUNNING",
+                startedAtEpochMs = 1000L,
+                startedAtElapsedMs = 500L,
+                accumulatedMs = 100L,
+                updatedAt = 1000L
+            )
+        )
+        val snapshotZip = tempFolder.newFile("backup_with_snapshot.zip")
+        val exportOk = BackupHelper.exportBackupSelective(
+            context = context,
+            groups = emptyList(),
+            schedules = emptyList(),
+            customSounds = emptyList(),
+            customUriStr = Uri.fromFile(snapshotZip).toString(),
+            writableDatabase = roomDb.openHelper.writableDatabase
+        )
+        assertTrue(exportOk.success)
+
+        // 원본 DB의 timer_sessions는 그대로 살아있는지 + ZIP 내부 snapshot/app.db의 timer_sessions는 0건인지 검증
+        assertEquals(1, roomDb.subjectManagementDao().getActiveTimerSessionsOnce().size)
+        roomDb.close()
+
+        val extractedSnapshot = tempFolder.newFile("extracted_snapshot.db")
+        var foundSnapshotEntry = false
+        ZipInputStream(FileInputStream(snapshotZip)).use { zis ->
+            var entry = zis.nextEntry
+            while (entry != null) {
+                if (entry.name == "snapshot/app.db") {
+                    foundSnapshotEntry = true
+                    extractedSnapshot.writeBytes(zis.readBytes())
+                }
+                zis.closeEntry()
+                entry = zis.nextEntry
+            }
+        }
+        if (foundSnapshotEntry) {
+            val snapDb = android.database.sqlite.SQLiteDatabase.openDatabase(
+                extractedSnapshot.absolutePath,
+                null,
+                android.database.sqlite.SQLiteDatabase.OPEN_READONLY
+            )
+            snapDb.rawQuery("SELECT COUNT(*) FROM timer_sessions", null).use { c ->
+                assertTrue(c.moveToFirst())
+                assertEquals(0, c.getInt(0))
+            }
+            snapDb.close()
+        }
     }
 }

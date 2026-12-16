@@ -21,6 +21,8 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.AppContainer
 import com.example.ui.components.AMBIENT_VULKAN_SHADER_SOURCE
 import com.example.ui.components.CLOTH_LIFT_VULKAN_SHADER_SOURCE
 import com.example.ui.components.prewarmAmbientVulkanShaderAsync
@@ -44,11 +46,9 @@ fun FeatureActivityHost(
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val appPrefs = remember {
-        context.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
-    }
-    var themeMode by remember { mutableIntStateOf(appPrefs.getInt("themeMode", 0)) }
-    var dynamicColorEnabled by remember { mutableStateOf(appPrefs.getBoolean("dynamicColorEnabled", true)) }
+    val settingsRepo = remember(context) { AppContainer.get(context).appSettingsRepository }
+    val themeMode by settingsRepo.themeMode.collectAsStateWithLifecycle()
+    val dynamicColorEnabled by settingsRepo.dynamicColorEnabled.collectAsStateWithLifecycle()
 
     val initialCaps = remember { VulkanRenderEngine.peekCapabilities() }
     var vulkanCapabilities by remember { mutableStateOf(initialCaps) }
@@ -76,15 +76,7 @@ fun FeatureActivityHost(
         }
     }
 
-    DisposableEffect(lifecycleOwner, framePacingController, appPrefs) {
-        val prefListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
-            when (key) {
-                "themeMode" -> themeMode = appPrefs.getInt("themeMode", 0)
-                "dynamicColorEnabled" -> dynamicColorEnabled = appPrefs.getBoolean("dynamicColorEnabled", true)
-            }
-        }
-        appPrefs.registerOnSharedPreferenceChangeListener(prefListener)
-
+    DisposableEffect(lifecycleOwner, framePacingController) {
         val observer = LifecycleEventObserver { _, event ->
             when (event) {
                 Lifecycle.Event.ON_START -> {
@@ -99,7 +91,6 @@ fun FeatureActivityHost(
         lifecycleOwner.lifecycle.addObserver(observer)
 
         onDispose {
-            appPrefs.unregisterOnSharedPreferenceChangeListener(prefListener)
             lifecycleOwner.lifecycle.removeObserver(observer)
             runCatching { framePacingController.stop() }
         }

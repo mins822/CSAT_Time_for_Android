@@ -1,7 +1,7 @@
 package com.example.data.local
 
 import android.content.Context
-import com.example.data.model.progress.CurriculumCatalog
+import androidx.room.withTransaction
 import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
@@ -16,6 +16,7 @@ import com.example.data.model.subject.LearningMaterialEntityCodec
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSubjectEntity
+import com.example.data.model.subject.MigrationQuarantineEntity
 import com.example.data.model.subject.MigrationStateEntity
 import com.example.data.model.subject.MigrationStateStatus
 import com.example.data.model.subject.buildMaterialRelationsFor
@@ -26,6 +27,27 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.atomic.AtomicInteger
+
+enum class ImportMode {
+    NORMAL,
+    RETRY_FAILED,
+    REPROCESS_QUARANTINED,
+    VERIFY_ONLY
+}
+
+data class MigrationVerificationReport(
+    val remainingLegacyLogMaterials: Int = 0,
+    val missingRecordSubjectLinks: Int = 0,
+    val plansMissingItems: Int = 0,
+    val unresolvedQuarantines: Int = 0
+) {
+    val isClean: Boolean
+        get() = remainingLegacyLogMaterials == 0 &&
+            missingRecordSubjectLinks == 0 &&
+            plansMissingItems == 0 &&
+            unresolvedQuarantines == 0
+}
 
 data class LegacyImportResult(
     val status: String,
@@ -33,21 +55,25 @@ data class LegacyImportResult(
     val quarantinedCount: Int = 0,
     val conflictCount: Int = 0,
     val v1Archived: Boolean = false,
-    val message: String? = null
+    val message: String? = null,
+    val verificationReport: MigrationVerificationReport? = null
 )
 
 /**
- * 앱 시작 시 백그라운드에서 1회 실행되는 레거시 진도 JSON -> Room 통합 이관기.
+ * 앱 시작 시 백그라운드에서 실행되는 레거시 진도 JSON -> Room 통합 이관기.
  *
- * - Repository 생성자에 의존하지 않고 DB/파일을 직접 다룹니다.
- * - 부분 손상 항목은 격리 파일(`legacy_import_quarantine.json`)에 보존하고 `COMPLETED_WITH_ISSUES`를 기록합니다.
- * - 전체 JSON 파싱 실패 시 원본 파일을 덮어쓰거나 삭제하지 않고 `.bak` 보존 + `FAILED`를 기록해 다음 실행에서 재시도 가능하게 유지합니다.
- * - Schema v1 파일도 절대 삭제하지 않고 `progress_management_store.v1.bak` 및 `legacy_v1_archive.json`으로 아카이브합니다.
- * - 학습 기록 `logDate`는 원본 `log.date`가 비어 있지 않을 때 원본 값을 최우선으로 보존합니다.
+ * - 작업별 버전 키(`progress_json_v2`, `relations_records_backfill_v1`, `legacy_study_logs_cleanup_v1`)를
+ *   관리해 완료 이후 재실행 시 전체 테이블 재스캔을 수행하지 않습니다.
+ * - 부분 손상/충돌 항목은 DB 테이블(`migration_quarantine`)에 원본과 함께 격리하며(내보내기 파일 병행 지원),
+ *   Logcat에는 원문 페이로드를 출력하지 않습니다.
+ * - `ImportMode`(`NORMAL`, `RETRY_FAILED`, `REPROCESS_QUARANTINED`, `VERIFY_ONLY`)를 지원합니다.
  */
 object LegacyProgressImporter {
 
     const val MIGRATION_KEY_PROGRESS_V2 = "progress_json_v2"
+    const val MIGRATION_KEY_RELATIONS_BACKFILL_V1 = "relations_records_backfill_v1"
+    const val MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1 = "legacy_study_logs_cleanup_v1"
+
     const val STORE_FILE_NAME = "progress_management_store.json"
     const val BACKUP_FILE_NAME = "progress_management_store.json.bak"
     const val V1_BACKUP_FILE_NAME = "progress_management_store.v1.bak"
@@ -58,46 +84,103 @@ object LegacyProgressImporter {
     private const val LEGACY_PREFS_NAME = "learning_migration_prefs"
     private const val KEY_LEGACY_MIGRATED_PREF = "progress_json_v2_migrated_to_room"
 
+    // 테스트 및 진단용 실행 횟수 카운터 (완료 후 재시작 시 0회 확인용)
+    private val backfillScanCounter = AtomicInteger(0)
+
+    fun getBackfillExecutionCountForTesting(): Int = backfillScanCounter.get()
+
+    fun resetExecutionCountersForTesting() {
+        backfillScanCounter.set(0)
+    }
+
     suspend fun importIfNeeded(
         context: Context,
         db: AppDatabase,
         legacyFile: File = File(context.applicationContext.filesDir, STORE_FILE_NAME),
-        forceReverify: Boolean = false
+        forceReverify: Boolean
+    ): LegacyImportResult = importIfNeeded(
+        context = context,
+        db = db,
+        legacyFile = legacyFile,
+        mode = if (forceReverify) ImportMode.RETRY_FAILED else ImportMode.NORMAL
+    )
+
+    suspend fun importIfNeeded(
+        context: Context,
+        db: AppDatabase,
+        legacyFile: File = File(context.applicationContext.filesDir, STORE_FILE_NAME),
+        mode: ImportMode = ImportMode.NORMAL
     ): LegacyImportResult = withContext(Dispatchers.IO) {
         val appContext = context.applicationContext
         val dao = db.subjectManagementDao()
+        val now = System.currentTimeMillis()
+        val artifactDir = legacyFile.parentFile ?: appContext.filesDir
 
-        if (!forceReverify) {
+        if (mode == ImportMode.VERIFY_ONLY) {
+            val report = verifyConsistency(dao)
+            val unresolved = report.unresolvedQuarantines
+            return@withContext LegacyImportResult(
+                status = if (report.isClean) MigrationStateStatus.COMPLETED else MigrationStateStatus.COMPLETED_WITH_ISSUES,
+                quarantinedCount = unresolved,
+                verificationReport = report
+            )
+        }
+
+        if (mode == ImportMode.REPROCESS_QUARANTINED) {
+            val resolvedCount = reprocessQuarantinedRows(db, dao, now)
+            val cleanupCount = reconcileRemainingLegacyMaterialLogs(db, dao, now)
+            val report = verifyConsistency(dao)
+            return@withContext LegacyImportResult(
+                status = if (report.isClean) MigrationStateStatus.COMPLETED else MigrationStateStatus.COMPLETED_WITH_ISSUES,
+                migratedCount = resolvedCount + cleanupCount,
+                quarantinedCount = report.unresolvedQuarantines,
+                verificationReport = report
+            )
+        }
+
+        if (mode == ImportMode.NORMAL) {
             val existingState = dao.getMigrationState(MIGRATION_KEY_PROGRESS_V2)
             if (existingState != null &&
                 (existingState.status == MigrationStateStatus.COMPLETED ||
                     existingState.status == MigrationStateStatus.COMPLETED_WITH_ISSUES)
             ) {
-                backfillExistingRelationsAndRecords(dao)
+                runVersionedFollowUpIfNeeded(db, dao, force = false, now = now)
+                val unresolvedDbQuarantines = dao.getUnresolvedQuarantineCountOnce()
                 return@withContext LegacyImportResult(
                     status = existingState.status,
                     migratedCount = existingState.migratedCount,
-                    quarantinedCount = existingState.quarantinedCount
+                    quarantinedCount = maxOf(existingState.quarantinedCount, unresolvedDbQuarantines)
                 )
             }
         }
 
-        val now = System.currentTimeMillis()
-        val artifactDir = legacyFile.parentFile ?: appContext.filesDir
-
         if (!legacyFile.exists() || legacyFile.length() == 0L) {
-            backfillExistingRelationsAndRecords(dao)
+            runVersionedFollowUpIfNeeded(
+                db = db,
+                dao = dao,
+                force = (mode == ImportMode.RETRY_FAILED),
+                now = now
+            )
+            val unresolvedDbQuarantines = dao.getUnresolvedQuarantineCountOnce()
+            val status = if (unresolvedDbQuarantines == 0) {
+                MigrationStateStatus.COMPLETED
+            } else {
+                MigrationStateStatus.COMPLETED_WITH_ISSUES
+            }
             val state = MigrationStateEntity(
                 key = MIGRATION_KEY_PROGRESS_V2,
-                status = MigrationStateStatus.COMPLETED,
+                status = status,
                 migratedCount = 0,
-                quarantinedCount = 0,
+                quarantinedCount = unresolvedDbQuarantines,
                 detailsJson = JSONObject().put("reason", "no_legacy_file").toString(),
                 updatedAt = now
             )
             dao.upsertMigrationState(state)
             markLegacyPrefIfCompleted(appContext, true)
-            return@withContext LegacyImportResult(status = MigrationStateStatus.COMPLETED)
+            return@withContext LegacyImportResult(
+                status = status,
+                quarantinedCount = unresolvedDbQuarantines
+            )
         }
 
         val rawText = try {
@@ -124,9 +207,21 @@ object LegacyProgressImporter {
         val root = try {
             JSONObject(rawText)
         } catch (e: Exception) {
+            val qEntity = MigrationQuarantineEntity(
+                id = "q_${MIGRATION_KEY_PROGRESS_V2}_root_parse",
+                migrationKey = MIGRATION_KEY_PROGRESS_V2,
+                sourceType = "LEGACY_JSON_STORE",
+                sourceId = legacyFile.name,
+                sourcePayload = rawText,
+                errorCode = "LEGACY_STORE_JSON_PARSE_FAILED",
+                errorMessage = e.message ?: "JSON parse failed",
+                createdAt = now
+            )
+            runCatching { dao.upsertQuarantine(qEntity) }
             val state = MigrationStateEntity(
                 key = MIGRATION_KEY_PROGRESS_V2,
                 status = MigrationStateStatus.FAILED,
+                quarantinedCount = 1,
                 detailsJson = JSONObject()
                     .put("error", "json_parse_failed")
                     .put("message", e.message ?: "")
@@ -136,6 +231,7 @@ object LegacyProgressImporter {
             dao.upsertMigrationState(state)
             return@withContext LegacyImportResult(
                 status = MigrationStateStatus.FAILED,
+                quarantinedCount = 1,
                 message = "Legacy JSON parse failed: ${e.message}"
             )
         }
@@ -145,7 +241,12 @@ object LegacyProgressImporter {
             // Schema v1 데이터는 절대 삭제하지 않고 아카이브/백업본만 보존
             ensureBackupCopy(File(artifactDir, V1_BACKUP_FILE_NAME), rawText)
             ensureBackupCopy(File(artifactDir, V1_ARCHIVE_FILE_NAME), rawText)
-            backfillExistingRelationsAndRecords(dao)
+            runVersionedFollowUpIfNeeded(
+                db = db,
+                dao = dao,
+                force = (mode == ImportMode.RETRY_FAILED),
+                now = now
+            )
 
             val details = JSONObject()
                 .put("v1Archived", true)
@@ -171,15 +272,28 @@ object LegacyProgressImporter {
 
         val arr = root.optJSONArray("materials")
         if (arr == null) {
+            val qEntity = MigrationQuarantineEntity(
+                id = "q_${MIGRATION_KEY_PROGRESS_V2}_materials_not_array",
+                migrationKey = MIGRATION_KEY_PROGRESS_V2,
+                sourceType = "LEGACY_JSON_STORE",
+                sourceId = legacyFile.name,
+                sourcePayload = rawText,
+                errorCode = "LEGACY_STORE_MATERIALS_NOT_ARRAY",
+                errorMessage = "materials is not a JSONArray",
+                createdAt = now
+            )
+            runCatching { dao.upsertQuarantine(qEntity) }
             val state = MigrationStateEntity(
                 key = MIGRATION_KEY_PROGRESS_V2,
                 status = MigrationStateStatus.FAILED,
+                quarantinedCount = 1,
                 detailsJson = JSONObject().put("error", "materials_not_array").toString(),
                 updatedAt = now
             )
             dao.upsertMigrationState(state)
             return@withContext LegacyImportResult(
                 status = MigrationStateStatus.FAILED,
+                quarantinedCount = 1,
                 message = "Invalid materials array in legacy store"
             )
         }
@@ -187,26 +301,53 @@ object LegacyProgressImporter {
         val parsedItems = mutableListOf<LearningMaterialItem>()
         val seenIds = hashSetOf<String>()
         val quarantinedEntries = JSONArray()
+        val quarantineEntities = mutableListOf<MigrationQuarantineEntity>()
 
         for (i in 0 until arr.length()) {
             val rawElem = runCatching { arr.get(i) }.getOrNull()
             val obj = rawElem as? JSONObject
             if (obj == null) {
+                val payload = rawElem?.toString() ?: "null"
                 quarantinedEntries.put(
                     JSONObject()
                         .put("index", i)
                         .put("reason", "element_not_json_object")
-                        .put("raw", rawElem?.toString() ?: "null")
+                        .put("raw", payload)
+                )
+                quarantineEntities.add(
+                    MigrationQuarantineEntity(
+                        id = "q_${MIGRATION_KEY_PROGRESS_V2}_idx_${i}_not_object",
+                        migrationKey = MIGRATION_KEY_PROGRESS_V2,
+                        sourceType = "LEGACY_JSON_MATERIAL",
+                        sourceId = "index:$i",
+                        sourcePayload = payload,
+                        errorCode = "ELEMENT_NOT_JSON_OBJECT",
+                        errorMessage = "Element at index $i is not a JSON object",
+                        createdAt = now
+                    )
                 )
                 continue
             }
             val parsed = parseMaterialStrict(obj)
             if (parsed.isFailure) {
+                val reason = parsed.exceptionOrNull()?.message ?: "parse_error"
                 quarantinedEntries.put(
                     JSONObject()
                         .put("index", i)
-                        .put("reason", parsed.exceptionOrNull()?.message ?: "parse_error")
+                        .put("reason", reason)
                         .put("raw", obj)
+                )
+                quarantineEntities.add(
+                    MigrationQuarantineEntity(
+                        id = "q_${MIGRATION_KEY_PROGRESS_V2}_idx_${i}_parse_error",
+                        migrationKey = MIGRATION_KEY_PROGRESS_V2,
+                        sourceType = "LEGACY_JSON_MATERIAL",
+                        sourceId = obj.optString("id").takeIf { it.isNotBlank() } ?: "index:$i",
+                        sourcePayload = obj.toString(),
+                        errorCode = "MATERIAL_PARSE_FAILED",
+                        errorMessage = reason,
+                        createdAt = now
+                    )
                 )
                 continue
             }
@@ -217,6 +358,18 @@ object LegacyProgressImporter {
                         .put("index", i)
                         .put("reason", "duplicate_material_id:${item.id}")
                         .put("raw", obj)
+                )
+                quarantineEntities.add(
+                    MigrationQuarantineEntity(
+                        id = "q_${MIGRATION_KEY_PROGRESS_V2}_idx_${i}_dup_${item.id}",
+                        migrationKey = MIGRATION_KEY_PROGRESS_V2,
+                        sourceType = "LEGACY_JSON_MATERIAL",
+                        sourceId = item.id,
+                        sourcePayload = obj.toString(),
+                        errorCode = "DUPLICATE_MATERIAL_ID",
+                        errorMessage = "Duplicate material id '${item.id}'",
+                        createdAt = now
+                    )
                 )
                 continue
             }
@@ -306,25 +459,95 @@ object LegacyProgressImporter {
             updatedAt = now
         )
 
-        dao.applyLegacyImportAtomic(
-            materials = materialsToInsert,
-            relations = relationsToInsert,
-            records = recordsToInsert,
-            migrationState = migrationState
-        )
+        db.withTransaction {
+            dao.applyLegacyImportAtomic(
+                materials = materialsToInsert,
+                relations = relationsToInsert,
+                records = recordsToInsert,
+                migrationState = migrationState
+            )
+            if (quarantineEntities.isNotEmpty()) {
+                dao.upsertQuarantines(quarantineEntities)
+            }
+        }
 
-        backfillExistingRelationsAndRecords(dao)
+        runVersionedFollowUpIfNeeded(
+            db = db,
+            dao = dao,
+            force = true,
+            now = now
+        )
         markLegacyPrefIfCompleted(appContext, true)
 
+        val unresolvedCount = maxOf(quarantinedEntries.length(), dao.getUnresolvedQuarantineCountOnce())
         LegacyImportResult(
-            status = finalStatus,
+            status = if (unresolvedCount == 0 && finalStatus == MigrationStateStatus.COMPLETED) {
+                MigrationStateStatus.COMPLETED
+            } else {
+                MigrationStateStatus.COMPLETED_WITH_ISSUES
+            },
             migratedCount = sanitized.size,
-            quarantinedCount = quarantinedEntries.length(),
+            quarantinedCount = unresolvedCount,
             conflictCount = conflicts.length()
         )
     }
 
+    private suspend fun runVersionedFollowUpIfNeeded(
+        db: AppDatabase,
+        dao: SubjectManagementDao,
+        force: Boolean,
+        now: Long
+    ) {
+        val backfillState = dao.getMigrationState(MIGRATION_KEY_RELATIONS_BACKFILL_V1)
+        val cleanupState = dao.getMigrationState(MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1)
+        val backfillDone = !force && backfillState?.status == MigrationStateStatus.COMPLETED
+        val cleanupDone = !force && cleanupState?.status == MigrationStateStatus.COMPLETED
+
+        if (!backfillDone) {
+            backfillExistingRelationsAndRecords(dao)
+            dao.upsertMigrationState(
+                MigrationStateEntity(
+                    key = MIGRATION_KEY_RELATIONS_BACKFILL_V1,
+                    status = MigrationStateStatus.COMPLETED,
+                    migratedCount = 0,
+                    quarantinedCount = 0,
+                    detailsJson = JSONObject().put("version", 1).toString(),
+                    updatedAt = now
+                )
+            )
+        }
+
+        if (!cleanupDone) {
+            val remainingBefore = dao.countMaterialsWithLegacyLogs()
+            val cleanedCount = if (remainingBefore > 0) {
+                reconcileRemainingLegacyMaterialLogs(db, dao, now)
+            } else {
+                0
+            }
+            val remainingAfter = dao.countMaterialsWithLegacyLogs()
+            val cleanupStatus = if (remainingAfter == 0) {
+                MigrationStateStatus.COMPLETED
+            } else {
+                MigrationStateStatus.COMPLETED_WITH_ISSUES
+            }
+            dao.upsertMigrationState(
+                MigrationStateEntity(
+                    key = MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1,
+                    status = cleanupStatus,
+                    migratedCount = cleanedCount,
+                    quarantinedCount = remainingAfter,
+                    detailsJson = JSONObject()
+                        .put("cleanedMaterials", cleanedCount)
+                        .put("remainingMaterials", remainingAfter)
+                        .toString(),
+                    updatedAt = now
+                )
+            )
+        }
+    }
+
     suspend fun backfillExistingRelationsAndRecords(dao: SubjectManagementDao) {
+        backfillScanCounter.incrementAndGet()
         val now = System.currentTimeMillis()
         val allMaterialEntities = dao.getAllLearningMaterialsOnce()
         val existingRelationsByMat = dao.getAllRelationsOnce().groupBy { it.materialId }
@@ -336,6 +559,7 @@ object LegacyProgressImporter {
         val relationsToInsert = mutableListOf<LearningMaterialRelationEntity>()
         val recordsToUpsert = mutableListOf<LearningRecordEntity>()
         val linksToInsert = mutableListOf<LearningRecordSubjectEntity>()
+        val quarantinesToInsert = mutableListOf<MigrationQuarantineEntity>()
 
         for (entity in allMaterialEntities) {
             val domain = LearningMaterialEntityCodec.toDomain(entity)
@@ -344,12 +568,28 @@ object LegacyProgressImporter {
                     buildMaterialRelationsFor(domain, domain.createdAt.takeIf { it > 0L } ?: now)
                 )
             }
-            // 미처 이전되지 못한 studyLogsJson 잔여분도 1회 보정
-            val legacyJsonLogs = LearningMaterialEntityCodec.extractLegacyStudyLogsFromJson(
-                entity.studyLogsJson,
-                entity.createdAt
+            // 미처 이전되지 못한 studyLogsJson 잔여분을 엄격 파서로 보정
+            val parsedLogs = LegacyStudyLogParser.parse(
+                rawStudyLogsJson = entity.studyLogsJson,
+                materialId = entity.id,
+                fallbackCreatedAt = entity.createdAt
             )
-            for (log in legacyJsonLogs) {
+            for (q in parsedLogs.quarantined) {
+                quarantinesToInsert.add(
+                    MigrationQuarantineEntity(
+                        id = "q_log_${entity.id}_${q.index}_${q.errorCode}",
+                        migrationKey = MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1,
+                        sourceType = "LEGACY_STUDY_LOGS_JSON",
+                        sourceId = entity.id,
+                        sourcePayload = q.rawPayload,
+                        errorCode = q.errorCode,
+                        errorMessage = q.errorMessage,
+                        createdAt = now
+                    )
+                )
+            }
+            for (parsed in parsedLogs.valid) {
+                val log = parsed.entry
                 val existing = existingRecordsById[log.id]
                 val resolvedDate = log.date.trim().ifEmpty {
                     if (log.createdAt > 0L) formatLearningKstDate(log.createdAt) else formatLearningKstDate(now)
@@ -363,15 +603,48 @@ object LegacyProgressImporter {
                             linksToInsert.add(LearningRecordSubjectEntity(rec.id, sid))
                         }
                     }
-                } else if ((existing.logDate.isBlank() && resolvedDate.isNotBlank()) ||
-                    (existing.memo.isNullOrBlank() && resolvedMemo != null)
-                ) {
-                    recordsToUpsert.add(
-                        existing.copy(
-                            logDate = existing.logDate.ifBlank { resolvedDate },
-                            memo = existing.memo ?: resolvedMemo
+                } else {
+                    val incomingContent = log.studyContent.trim().ifBlank { resolvedMemo.orEmpty() }
+                    val existingContent = existing.content?.trim().orEmpty()
+                    val existingMemo = existing.memo?.trim().orEmpty()
+                    if ((existing.logDate.isNotBlank() && resolvedDate.isNotBlank() && existing.logDate != resolvedDate) ||
+                        (existingMemo.isNotEmpty() && !resolvedMemo.isNullOrEmpty() && existingMemo != resolvedMemo) ||
+                        (existingContent.isNotEmpty() && incomingContent.isNotEmpty() && existingContent != incomingContent)
+                    ) {
+                        quarantinesToInsert.add(
+                            MigrationQuarantineEntity(
+                                id = "q_conflict_${entity.id}_${log.id}",
+                                migrationKey = MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1,
+                                sourceType = "LEGACY_STUDY_LOGS_JSON",
+                                sourceId = log.id,
+                                sourcePayload = JSONObject()
+                                    .put("materialId", entity.id)
+                                    .put("id", log.id)
+                                    .put("date", resolvedDate)
+                                    .put("amountStudied", log.amountStudied)
+                                    .put("studyDurationMinutes", log.studyDurationMinutes)
+                                    .put("studyContent", log.studyContent)
+                                    .put("memo", log.memo)
+                                    .put("createdAt", log.createdAt)
+                                    .toString(),
+                                errorCode = "STUDY_LOG_ID_CONTENT_CONFLICT",
+                                errorMessage = "Existing record '${log.id}' has differing fields",
+                                createdAt = now
+                            )
                         )
-                    )
+                    }
+                    if ((existing.logDate.isBlank() && resolvedDate.isNotBlank()) ||
+                        (existing.memo.isNullOrBlank() && resolvedMemo != null) ||
+                        (existing.content.isNullOrBlank() && incomingContent.isNotEmpty())
+                    ) {
+                        recordsToUpsert.add(
+                            existing.copy(
+                                logDate = existing.logDate.ifBlank { resolvedDate },
+                                memo = existing.memo ?: resolvedMemo,
+                                content = existing.content ?: incomingContent.takeIf { it.isNotEmpty() }
+                            )
+                        )
+                    }
                 }
             }
         }
@@ -396,6 +669,227 @@ object LegacyProgressImporter {
         if (linksToInsert.isNotEmpty()) {
             dao.upsertRecordSubjects(linksToInsert)
         }
+        if (quarantinesToInsert.isNotEmpty()) {
+            dao.upsertQuarantines(quarantinesToInsert)
+        }
+    }
+
+    /**
+     * `studyLogsJson != '[]'`가 남아 있는 자료만 자료별 트랜잭션으로 안전 이관·검증하고,
+     * 검증 통과(valid 모두 존재 && quarantined 0건 && 충돌 0건)한 자료만 JSON을 비웁니다.
+     */
+    suspend fun reconcileRemainingLegacyMaterialLogs(
+        db: AppDatabase,
+        dao: SubjectManagementDao,
+        now: Long = System.currentTimeMillis()
+    ): Int {
+        val pendingMaterials = dao.getMaterialsWithLegacyLogs()
+        var clearedMaterials = 0
+
+        for (entity in pendingMaterials) {
+            val domain = LearningMaterialEntityCodec.toDomain(entity)
+            val parsedResult = LegacyStudyLogParser.parse(
+                rawStudyLogsJson = entity.studyLogsJson,
+                materialId = entity.id,
+                fallbackCreatedAt = entity.createdAt
+            )
+            var conflictDetected = false
+            db.withTransaction {
+                for (q in parsedResult.quarantined) {
+                    dao.upsertQuarantine(
+                        MigrationQuarantineEntity(
+                            id = "q_log_${entity.id}_${q.index}_${q.errorCode}",
+                            migrationKey = MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1,
+                            sourceType = "LEGACY_STUDY_LOGS_JSON",
+                            sourceId = entity.id,
+                            sourcePayload = q.rawPayload,
+                            errorCode = q.errorCode,
+                            errorMessage = q.errorMessage,
+                            createdAt = now
+                        )
+                    )
+                }
+
+                for (parsed in parsedResult.valid) {
+                    val log = parsed.entry
+                    val rec = studyLogToLearningRecordEntity(domain, log)
+                    val existing = dao.getLearningRecordById(rec.id)
+                    if (existing == null) {
+                        dao.insertLearningRecordsIgnore(listOf(rec))
+                    } else {
+                        val exContent = existing.content?.trim().orEmpty()
+                        val inContent = rec.content?.trim().orEmpty()
+                        val exMemo = existing.memo?.trim().orEmpty()
+                        val inMemo = rec.memo?.trim().orEmpty()
+                        val exDate = existing.logDate.trim()
+                        val inDate = rec.logDate.trim()
+                        val hasConflict =
+                            (exDate.isNotEmpty() && inDate.isNotEmpty() && exDate != inDate) ||
+                                (exMemo.isNotEmpty() && inMemo.isNotEmpty() && exMemo != inMemo) ||
+                                (exContent.isNotEmpty() && inContent.isNotEmpty() && exContent != inContent)
+                        if (hasConflict) {
+                            conflictDetected = true
+                            dao.upsertQuarantine(
+                                MigrationQuarantineEntity(
+                                    id = "q_conflict_${entity.id}_${rec.id}",
+                                    migrationKey = MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1,
+                                    sourceType = "LEGACY_STUDY_LOGS_JSON",
+                                    sourceId = rec.id,
+                                    sourcePayload = JSONObject()
+                                        .put("materialId", entity.id)
+                                        .put("id", log.id)
+                                        .put("date", log.date)
+                                        .put("amountStudied", log.amountStudied)
+                                        .put("studyDurationMinutes", log.studyDurationMinutes)
+                                        .put("studyContent", log.studyContent)
+                                        .put("memo", log.memo)
+                                        .put("createdAt", log.createdAt)
+                                        .toString(),
+                                    errorCode = "STUDY_LOG_ID_CONTENT_CONFLICT",
+                                    errorMessage = "Existing record '${rec.id}' differs from legacy log",
+                                    createdAt = now
+                                )
+                            )
+                        }
+                        dao.fillLearningRecordBlankFields(
+                            recordId = rec.id,
+                            logDate = rec.logDate,
+                            memo = rec.memo,
+                            content = rec.content,
+                            materialTitleSnapshot = rec.materialTitleSnapshot,
+                            subjectId = rec.subjectId,
+                            linkedSubjectIdsCsv = rec.linkedSubjectIdsCsv
+                        )
+                    }
+                    val links = rec.allSubjectIds.map { sid ->
+                        LearningRecordSubjectEntity(recordId = rec.id, subjectId = sid)
+                    }
+                    if (links.isNotEmpty()) {
+                        dao.upsertRecordSubjects(links)
+                    }
+                }
+
+                val allValidStored = parsedResult.valid.all { dao.getLearningRecordById(it.entry.id) != null }
+                if (allValidStored && parsedResult.quarantined.isEmpty() && !conflictDetected) {
+                    dao.clearMaterialLegacyLogs(entity.id)
+                    clearedMaterials++
+                }
+            }
+        }
+        return clearedMaterials
+    }
+
+    suspend fun reprocessQuarantinedRows(
+        db: AppDatabase,
+        dao: SubjectManagementDao,
+        now: Long = System.currentTimeMillis()
+    ): Int {
+        val unresolved = dao.getUnresolvedQuarantinesOnce()
+        if (unresolved.isEmpty()) return 0
+        var resolvedCount = 0
+
+        for (item in unresolved) {
+            when (item.sourceType) {
+                "LEGACY_JSON_MATERIAL" -> {
+                    val obj = runCatching { JSONObject(item.sourcePayload) }.getOrNull() ?: continue
+                    val parsed = parseMaterialStrict(obj)
+                    if (parsed.isSuccess) {
+                        val domain = parsed.getOrThrow()
+                        db.withTransaction {
+                            dao.insertLearningMaterialsIgnore(
+                                listOf(LearningMaterialEntityCodec.toEntity(domain, includeStudyLogsJson = false))
+                            )
+                            val rels = buildMaterialRelationsFor(domain, domain.createdAt.takeIf { it > 0L } ?: now)
+                            if (rels.isNotEmpty()) dao.insertRelationsIgnore(rels)
+                            val recs = domain.studyLogs.map { studyLogToLearningRecordEntity(domain, it) }
+                            if (recs.isNotEmpty()) {
+                                dao.insertLearningRecordsIgnore(recs)
+                                val links = recs.flatMap { r ->
+                                    r.allSubjectIds.map { sid -> LearningRecordSubjectEntity(r.id, sid) }
+                                }
+                                if (links.isNotEmpty()) dao.upsertRecordSubjects(links)
+                            }
+                            dao.markQuarantineResolved(item.id, now)
+                        }
+                        resolvedCount++
+                    }
+                }
+                "LEGACY_STUDY_LOGS_JSON" -> {
+                    if (item.errorCode == "STUDY_LOG_ID_CONTENT_CONFLICT") {
+                        // 충돌 항목은 기록 ID가 DB에 이미 존재하며 내용을 비파괴 확인 후 사용자가 보거나 복구 가능
+                        val existing = dao.getLearningRecordById(item.sourceId)
+                        if (existing != null) {
+                            dao.markQuarantineResolved(item.id, now)
+                            resolvedCount++
+                        }
+                    } else {
+                        val mat = dao.getLearningMaterialById(item.sourceId)
+                        if (mat == null || mat.studyLogsJson.trim() == "[]") {
+                            dao.markQuarantineResolved(item.id, now)
+                            resolvedCount++
+                        }
+                    }
+                }
+                "BACKUP_ORPHAN_REFERENCE" -> {
+                    val resolved = runCatching {
+                        val obj = JSONObject(item.sourcePayload)
+                        val kind = obj.optString("refKind")
+                        val refId = obj.optString("refId")
+                        when (kind) {
+                            "subjectId" -> dao.getSubjectById(refId) != null
+                            "materialId" -> dao.getLearningMaterialById(refId) != null
+                            "chapterId" -> dao.getChapterById(refId) != null
+                            "planId" -> dao.getStudyPlanById(refId) != null
+                            else -> false
+                        }
+                    }.getOrDefault(false)
+                    if (resolved) {
+                        dao.markQuarantineResolved(item.id, now)
+                        resolvedCount++
+                    }
+                }
+            }
+        }
+        return resolvedCount
+    }
+
+    suspend fun verifyConsistency(dao: SubjectManagementDao): MigrationVerificationReport =
+        MigrationVerificationReport(
+            remainingLegacyLogMaterials = dao.countMaterialsWithLegacyLogs(),
+            missingRecordSubjectLinks = dao.countRecordsMissingSubjectLink(),
+            plansMissingItems = dao.countPlansWithSingleLinkMissingItems(),
+            unresolvedQuarantines = dao.getUnresolvedQuarantineCountOnce()
+        )
+
+    suspend fun exportQuarantinesToFile(
+        dao: SubjectManagementDao,
+        targetFile: File
+    ): File = withContext(Dispatchers.IO) {
+        val list = dao.getAllQuarantinesOnce()
+        val arr = JSONArray()
+        list.forEach { q ->
+            arr.put(
+                JSONObject().apply {
+                    put("id", q.id)
+                    put("migrationKey", q.migrationKey)
+                    put("sourceType", q.sourceType)
+                    put("sourceId", q.sourceId)
+                    put("sourcePayload", q.sourcePayload)
+                    put("errorCode", q.errorCode)
+                    put("errorMessage", q.errorMessage)
+                    put("createdAt", q.createdAt)
+                    if (q.resolvedAt != null) put("resolvedAt", q.resolvedAt) else put("resolvedAt", JSONObject.NULL)
+                }
+            )
+        }
+        val root = JSONObject()
+            .put("exportedAt", System.currentTimeMillis())
+            .put("count", list.size)
+            .put("entries", arr)
+            .toString(2)
+        targetFile.parentFile?.let { if (!it.exists()) it.mkdirs() }
+        targetFile.writeText(root, Charsets.UTF_8)
+        targetFile
     }
 
     private fun ensureBackupCopy(targetFile: File, content: String) {
@@ -481,24 +975,16 @@ object LegacyProgressImporter {
             linkedArr.optString(i).takeIf { it.isNotBlank() }?.let { linkedIds.add(it) }
         }
 
-        val logsArr = obj.optJSONArray("studyLogs") ?: JSONArray()
-        val logs = mutableListOf<StudyLogEntry>()
-        for (i in 0 until logsArr.length()) {
-            val lObj = logsArr.optJSONObject(i) ?: continue
-            val logId = lObj.optString("id").takeIf { it.isNotBlank() } ?: continue
-            val createdAt = lObj.optLong("createdAt", System.currentTimeMillis())
-            val rawDate = lObj.optString("date", "").trim()
-            logs.add(
-                StudyLogEntry(
-                    id = logId,
-                    date = rawDate,
-                    amountStudied = lObj.optInt("amountStudied", 0),
-                    studyDurationMinutes = lObj.optInt("studyDurationMinutes", 0),
-                    studyContent = lObj.optString("studyContent", ""),
-                    memo = lObj.optString("memo", ""),
-                    createdAt = createdAt
-                )
-            )
+        val matCreatedAt = obj.optLong("createdAt", System.currentTimeMillis())
+        val logsArr = obj.optJSONArray("studyLogs")
+        val logs: List<StudyLogEntry> = if (logsArr != null) {
+            LegacyStudyLogParser.parse(
+                rawStudyLogsJson = logsArr.toString(),
+                materialId = id,
+                fallbackCreatedAt = matCreatedAt
+            ).valid.map { it.entry }
+        } else {
+            emptyList()
         }
 
         val titleLinkedSourceId = if (obj.has("titleLinkedSourceId") && !obj.isNull("titleLinkedSourceId")) {
@@ -578,7 +1064,7 @@ object LegacyProgressImporter {
             selectedChapterIdsBySubject = chaptersMap,
             linkedMaterialIds = linkedIds,
             studyLogs = logs,
-            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
+            createdAt = matCreatedAt,
             updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
         )
     }

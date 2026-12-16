@@ -101,6 +101,7 @@ fun TimerScreen(
 
     val timerVm: CsatTimerViewModel = csatTimerVm ?: viewModel()
     val liveState by timerVm.uiState.collectAsStateWithLifecycle()
+    val runtimeTimerState by timerVm.timerRuntimeState.collectAsStateWithLifecycle()
 
     LaunchedEffect(isActiveTab, isStopwatchMode) {
         if (isActiveTab) {
@@ -516,6 +517,10 @@ fun TimerScreen(
                     onNextBell = { timerVm.jumpToStepDelta(1) },
                     onClearSchedule = { timerVm.toggleScheduledStart(false) },
                     onResetTempStart = timerVm::resetTemporaryStartPoint,
+                    stopwatchPlanLabel = runtimeTimerState.stopwatchContext.label,
+                    onFinishStopwatchRecord = {
+                        timerVm.finishStopwatchSessionAndSaveRecord()
+                    },
                     onPauseCancelRowPositioned = {
                         pauseCancelCoordsHolder[0] = it
                         syncPauseCancelBounds()

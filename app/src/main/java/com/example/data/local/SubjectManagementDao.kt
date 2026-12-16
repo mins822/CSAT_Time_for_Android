@@ -10,11 +10,15 @@ import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSubjectEntity
+import com.example.data.model.subject.MigrationQuarantineEntity
 import com.example.data.model.subject.MigrationStateEntity
 import com.example.data.model.subject.StudyPlanEntity
+import com.example.data.model.subject.StudyPlanItemEntity
+import com.example.data.model.subject.StudyPlanItemProgress
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectGoalEntity
+import com.example.data.model.subject.TimerSessionEntity
 import com.example.data.model.subject.UserSubjectEntity
 import kotlinx.coroutines.flow.Flow
 
@@ -225,6 +229,46 @@ interface SubjectManagementDao {
     @Query("SELECT * FROM learning_records ORDER BY createdAt DESC")
     suspend fun getAllLearningRecordsOnce(): List<LearningRecordEntity>
 
+    @Query("SELECT * FROM learning_records WHERE id = :recordId LIMIT 1")
+    suspend fun getLearningRecordById(recordId: String): LearningRecordEntity?
+
+    @Query(
+        """
+        UPDATE learning_records
+        SET logDate = CASE WHEN TRIM(logDate) = '' AND :logDate != '' THEN :logDate ELSE logDate END,
+            memo = CASE WHEN (memo IS NULL OR TRIM(memo) = '') AND :memo IS NOT NULL AND TRIM(:memo) != '' THEN :memo ELSE memo END,
+            content = CASE WHEN (content IS NULL OR TRIM(content) = '') AND :content IS NOT NULL AND TRIM(:content) != '' THEN :content ELSE content END,
+            materialTitleSnapshot = CASE WHEN TRIM(materialTitleSnapshot) = '' AND TRIM(:materialTitleSnapshot) != '' THEN :materialTitleSnapshot ELSE materialTitleSnapshot END,
+            subjectId = CASE WHEN (subjectId IS NULL OR TRIM(subjectId) = '') AND :subjectId IS NOT NULL AND TRIM(:subjectId) != '' THEN :subjectId ELSE subjectId END,
+            linkedSubjectIdsCsv = CASE WHEN TRIM(linkedSubjectIdsCsv) = '' AND TRIM(:linkedSubjectIdsCsv) != '' THEN :linkedSubjectIdsCsv ELSE linkedSubjectIdsCsv END
+        WHERE id = :recordId
+        """
+    )
+    suspend fun fillLearningRecordBlankFields(
+        recordId: String,
+        logDate: String,
+        memo: String?,
+        content: String?,
+        materialTitleSnapshot: String,
+        subjectId: String?,
+        linkedSubjectIdsCsv: String
+    )
+
+    @Query("UPDATE learning_records SET planId = NULL, planItemId = NULL WHERE planId = :planId")
+    suspend fun unlinkRecordsFromPlan(planId: String)
+
+    @Query("UPDATE learning_records SET planItemId = NULL WHERE planItemId = :planItemId")
+    suspend fun unlinkRecordsFromPlanItem(planItemId: String)
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM learning_records r
+        WHERE r.subjectId IS NOT NULL AND TRIM(r.subjectId) != ''
+          AND NOT EXISTS (SELECT 1 FROM record_subjects rs WHERE rs.recordId = r.id)
+        """
+    )
+    suspend fun countRecordsMissingSubjectLink(): Int
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLearningRecord(record: LearningRecordEntity)
 
@@ -265,6 +309,15 @@ interface SubjectManagementDao {
     @Query("SELECT * FROM learning_materials WHERE id = :materialId LIMIT 1")
     suspend fun getLearningMaterialById(materialId: String): LearningMaterialEntity?
 
+    @Query("SELECT * FROM learning_materials WHERE studyLogsJson IS NOT NULL AND TRIM(studyLogsJson) != '' AND TRIM(studyLogsJson) != '[]'")
+    suspend fun getMaterialsWithLegacyLogs(): List<LearningMaterialEntity>
+
+    @Query("SELECT COUNT(*) FROM learning_materials WHERE studyLogsJson IS NOT NULL AND TRIM(studyLogsJson) != '' AND TRIM(studyLogsJson) != '[]'")
+    suspend fun countMaterialsWithLegacyLogs(): Int
+
+    @Query("UPDATE learning_materials SET studyLogsJson = '[]' WHERE id = :materialId")
+    suspend fun clearMaterialLegacyLogs(materialId: String)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLearningMaterial(material: LearningMaterialEntity)
 
@@ -281,7 +334,7 @@ interface SubjectManagementDao {
     suspend fun deleteAllLearningMaterials()
 
     // =========================================================================
-    // StudyPlan (학습 계획)
+    // StudyPlan & StudyPlanItem (학습 계획 헤더 · 세부 항목)
     // =========================================================================
 
     @Query("SELECT * FROM study_plans ORDER BY isCompleted ASC, targetDate ASC, updatedAt DESC")
@@ -292,6 +345,15 @@ interface SubjectManagementDao {
 
     @Query("SELECT * FROM study_plans WHERE id = :planId LIMIT 1")
     suspend fun getStudyPlanById(planId: String): StudyPlanEntity?
+
+    @Query(
+        """
+        SELECT COUNT(*) FROM study_plans p
+        WHERE (p.subjectId IS NOT NULL OR p.materialId IS NOT NULL OR p.chapterId IS NOT NULL)
+          AND NOT EXISTS (SELECT 1 FROM study_plan_items i WHERE i.planId = p.id)
+        """
+    )
+    suspend fun countPlansWithSingleLinkMissingItems(): Int
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertStudyPlan(plan: StudyPlanEntity)
@@ -311,8 +373,53 @@ interface SubjectManagementDao {
     @Query("DELETE FROM study_plans")
     suspend fun deleteAllStudyPlans()
 
+    @Query("SELECT * FROM study_plan_items ORDER BY planId ASC, sortOrder ASC")
+    fun observeAllStudyPlanItems(): Flow<List<StudyPlanItemEntity>>
+
+    @Query("SELECT * FROM study_plan_items WHERE planId = :planId ORDER BY sortOrder ASC")
+    fun observeStudyPlanItemsByPlan(planId: String): Flow<List<StudyPlanItemEntity>>
+
+    @Query("SELECT * FROM study_plan_items ORDER BY planId ASC, sortOrder ASC")
+    suspend fun getAllStudyPlanItemsOnce(): List<StudyPlanItemEntity>
+
+    @Query("SELECT * FROM study_plan_items WHERE planId = :planId ORDER BY sortOrder ASC")
+    suspend fun getStudyPlanItemsByPlanOnce(planId: String): List<StudyPlanItemEntity>
+
+    @Query("SELECT * FROM study_plan_items WHERE id = :itemId LIMIT 1")
+    suspend fun getStudyPlanItemById(itemId: String): StudyPlanItemEntity?
+
+    @Query(
+        """
+        SELECT planItemId,
+               COALESCE(SUM(durationSeconds), 0) AS completedSeconds,
+               COALESCE(SUM(amountStudied), 0) AS completedAmount
+        FROM learning_records
+        WHERE planItemId IS NOT NULL
+        GROUP BY planItemId
+        """
+    )
+    fun observeStudyPlanItemProgress(): Flow<List<StudyPlanItemProgress>>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudyPlanItem(item: StudyPlanItemEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudyPlanItems(items: List<StudyPlanItemEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertStudyPlanItemsIgnore(items: List<StudyPlanItemEntity>)
+
+    @Query("DELETE FROM study_plan_items WHERE id = :itemId")
+    suspend fun deleteStudyPlanItemById(itemId: String)
+
+    @Query("DELETE FROM study_plan_items WHERE planId = :planId")
+    suspend fun deleteStudyPlanItemsByPlan(planId: String)
+
+    @Query("DELETE FROM study_plan_items")
+    suspend fun deleteAllStudyPlanItems()
+
     // =========================================================================
-    // MigrationState (마이그레이션/이전 상태 추적)
+    // MigrationState & MigrationQuarantine (이관 상태 · 격리 원본)
     // =========================================================================
 
     @Query("SELECT * FROM migration_state WHERE `key` = :key LIMIT 1")
@@ -326,6 +433,61 @@ interface SubjectManagementDao {
 
     @Query("DELETE FROM migration_state")
     suspend fun deleteAllMigrationStates()
+
+    @Query("SELECT * FROM migration_quarantine WHERE resolvedAt IS NULL ORDER BY createdAt DESC")
+    fun observeUnresolvedQuarantines(): Flow<List<MigrationQuarantineEntity>>
+
+    @Query("SELECT COUNT(*) FROM migration_quarantine WHERE resolvedAt IS NULL")
+    fun observeUnresolvedQuarantineCount(): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM migration_quarantine WHERE resolvedAt IS NULL")
+    suspend fun getUnresolvedQuarantineCountOnce(): Int
+
+    @Query("SELECT * FROM migration_quarantine WHERE resolvedAt IS NULL ORDER BY createdAt DESC")
+    suspend fun getUnresolvedQuarantinesOnce(): List<MigrationQuarantineEntity>
+
+    @Query("SELECT * FROM migration_quarantine ORDER BY createdAt DESC")
+    suspend fun getAllQuarantinesOnce(): List<MigrationQuarantineEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQuarantine(quarantine: MigrationQuarantineEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertQuarantines(quarantines: List<MigrationQuarantineEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertQuarantinesIgnore(quarantines: List<MigrationQuarantineEntity>)
+
+    @Query("UPDATE migration_quarantine SET resolvedAt = :resolvedAt WHERE id = :quarantineId")
+    suspend fun markQuarantineResolved(quarantineId: String, resolvedAt: Long)
+
+    @Query("DELETE FROM migration_quarantine")
+    suspend fun deleteAllQuarantines()
+
+    // =========================================================================
+    // TimerSession (실행 중 타이머·스톱워치 세션 복구)
+    // =========================================================================
+
+    @Query("SELECT * FROM timer_sessions WHERE status IN ('RUNNING', 'PAUSED') ORDER BY updatedAt DESC")
+    fun observeActiveTimerSessions(): Flow<List<TimerSessionEntity>>
+
+    @Query("SELECT * FROM timer_sessions WHERE status IN ('RUNNING', 'PAUSED') ORDER BY updatedAt DESC")
+    suspend fun getActiveTimerSessionsOnce(): List<TimerSessionEntity>
+
+    @Query("SELECT * FROM timer_sessions WHERE id = :sessionId LIMIT 1")
+    suspend fun getTimerSessionById(sessionId: String): TimerSessionEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertTimerSession(session: TimerSessionEntity)
+
+    @Query("UPDATE timer_sessions SET status = :status, accumulatedMs = :accumulatedMs, updatedAt = :updatedAt WHERE id = :sessionId")
+    suspend fun updateTimerSessionStatus(sessionId: String, status: String, accumulatedMs: Long, updatedAt: Long)
+
+    @Query("DELETE FROM timer_sessions WHERE id = :sessionId")
+    suspend fun deleteTimerSessionById(sessionId: String)
+
+    @Query("DELETE FROM timer_sessions")
+    suspend fun deleteAllTimerSessions()
 
     // =========================================================================
     // Atomic Transactions
@@ -375,7 +537,9 @@ interface SubjectManagementDao {
         materials: List<LearningMaterialEntity>,
         records: List<LearningRecordEntity>,
         recordSubjects: List<LearningRecordSubjectEntity>,
-        studyPlans: List<StudyPlanEntity>
+        studyPlans: List<StudyPlanEntity>,
+        studyPlanItems: List<StudyPlanItemEntity> = emptyList(),
+        quarantines: List<MigrationQuarantineEntity> = emptyList()
     ) {
         deleteAllRecordSubjects()
         deleteAllLearningRecords()
@@ -383,9 +547,11 @@ interface SubjectManagementDao {
         deleteAllChapterProgress()
         deleteAllGoals()
         deleteAllChapters()
+        deleteAllStudyPlanItems()
         deleteAllStudyPlans()
         deleteAllLearningMaterials()
         deleteAllSubjects()
+        deleteAllQuarantines()
 
         if (subjects.isNotEmpty()) upsertSubjects(subjects)
         if (chapters.isNotEmpty()) upsertChapters(chapters)
@@ -405,6 +571,8 @@ interface SubjectManagementDao {
         }
         if (resolvedRecordSubjects.isNotEmpty()) upsertRecordSubjects(resolvedRecordSubjects)
         if (studyPlans.isNotEmpty()) upsertStudyPlans(studyPlans)
+        if (studyPlanItems.isNotEmpty()) upsertStudyPlanItems(studyPlanItems)
+        if (quarantines.isNotEmpty()) upsertQuarantines(quarantines)
     }
 
     @Transaction
@@ -511,7 +679,9 @@ interface SubjectManagementDao {
         materials: List<LearningMaterialEntity>,
         records: List<LearningRecordEntity>,
         recordSubjects: List<LearningRecordSubjectEntity>,
-        studyPlans: List<StudyPlanEntity>
+        studyPlans: List<StudyPlanEntity>,
+        studyPlanItems: List<StudyPlanItemEntity> = emptyList(),
+        quarantines: List<MigrationQuarantineEntity> = emptyList()
     ) {
         if (subjects.isNotEmpty()) insertSubjectsIgnore(subjects)
         if (chapters.isNotEmpty()) insertChaptersIgnore(chapters)
@@ -531,6 +701,35 @@ interface SubjectManagementDao {
         }
         if (resolvedRecordSubjects.isNotEmpty()) upsertRecordSubjects(resolvedRecordSubjects)
         if (studyPlans.isNotEmpty()) insertStudyPlansIgnore(studyPlans)
+        if (studyPlanItems.isNotEmpty()) insertStudyPlanItemsIgnore(studyPlanItems)
+        if (quarantines.isNotEmpty()) insertQuarantinesIgnore(quarantines)
+    }
+
+    @Transaction
+    suspend fun deleteStudyPlanTransactional(planId: String) {
+        unlinkRecordsFromPlan(planId)
+        deleteStudyPlanById(planId)
+    }
+
+    @Transaction
+    suspend fun deleteStudyPlanItemTransactional(planItemId: String) {
+        unlinkRecordsFromPlanItem(planItemId)
+        deleteStudyPlanItemById(planItemId)
+    }
+
+    @Transaction
+    suspend fun finishTimerSessionWithRecordAtomic(
+        finishedSession: TimerSessionEntity,
+        record: LearningRecordEntity
+    ) {
+        upsertTimerSession(finishedSession)
+        insertLearningRecordsIgnore(listOf(record))
+        val links = record.allSubjectIds.map { sid ->
+            LearningRecordSubjectEntity(recordId = record.id, subjectId = sid)
+        }
+        if (links.isNotEmpty()) {
+            upsertRecordSubjects(links)
+        }
     }
 
     @Transaction

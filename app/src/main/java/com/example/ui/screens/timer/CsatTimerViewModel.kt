@@ -153,6 +153,9 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     private val prefs = application.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val appPrefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
     private val gson = Gson()
+    private val ownerToken: String = "csat_vm_${java.util.UUID.randomUUID()}"
+    private val timerRuntimeController = com.example.data.local.AppContainer.get(application).timerRuntimeController
+    val timerRuntimeState: StateFlow<com.example.domain.alarm.TimerRuntimeState> = timerRuntimeController.state
     @Volatile
     private var bookmarksLoaded: Boolean = false
     private val bookmarksLoadLock = Any()
@@ -239,7 +242,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             TimerCoordinator.pendingCsatTimerCommand.collect { cmd ->
-                if (cmd != null) {
+                if (cmd != null && TimerCoordinator.canHandleSessionCommand(ownerToken)) {
                     handleCoordinatorCommand(cmd.action)
                     TimerCoordinator.consumeCsatTimerCommand()
                 }
@@ -247,7 +250,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             TimerCoordinator.pendingStopwatchCommand.collect { cmd ->
-                if (cmd != null) {
+                if (cmd != null && TimerCoordinator.canHandleSessionCommand(ownerToken)) {
                     handleStopwatchCoordinatorCommand(cmd.action)
                     TimerCoordinator.consumeStopwatchCommand()
                 }
@@ -255,7 +258,10 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         }
         viewModelScope.launch {
             TimerCoordinator.pendingTimerCommand.collect { cmd ->
-                if (cmd != null && TimerCoordinator.isCsatTimerActive.value) {
+                if (cmd != null &&
+                    TimerCoordinator.isCsatTimerActive.value &&
+                    TimerCoordinator.canHandleSessionCommand(ownerToken)
+                ) {
                     when (cmd.action) {
                         "PAUSE", "RESUME", "RESET", "STOP", "TOGGLE_PAUSE" -> {
                             handleCoordinatorCommand(cmd.action)
@@ -265,7 +271,58 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
         }
-        TimerCoordinator.setCsatViewModelAttached(true)
+        TimerCoordinator.attachViewModel(ownerToken)
+        viewModelScope.launch {
+            timerRuntimeController.state.collect { rt ->
+                val cur = _uiState.value
+                if (!cur.isStopwatchMode) return@collect
+                if (rt.isStopwatchActive) {
+                    val splitsChanged = rt.stopwatchSplits.size != cur.stopwatchSplits.size
+                    val pauseChanged = cur.isPaused != rt.isStopwatchPaused
+                    val phaseIdleOrDrop = cur.phase == CsatTimerPhase.IDLE || cur.phase == CsatTimerPhase.DROP
+                    if (phaseIdleOrDrop) {
+                        adoptRuntimeStopwatchSnapshot(rt)
+                    } else if (pauseChanged || splitsChanged) {
+                        val elapsedSec = computeRuntimeStopwatchElapsedSec(rt)
+                        _uiState.update {
+                            it.copy(
+                                isPaused = rt.isStopwatchPaused,
+                                elapsedSec = elapsedSec,
+                                currentClockSec = elapsedSec,
+                                stopwatchSplits = rt.stopwatchSplits.map { sp ->
+                                    CsatStopwatchSplit(
+                                        index = sp.index,
+                                        splitElapsedSec = sp.splitElapsedMs / 1000.0,
+                                        totalElapsedSec = sp.totalElapsedMs / 1000.0,
+                                        recordedEpochMs = sp.recordedEpochMs
+                                    )
+                                }
+                            )
+                        }
+                    }
+                } else if (cur.phase == CsatTimerPhase.HOLD && cur.isStopwatchMode && cur.stopwatchStartEpochMs != null) {
+                    // 다른 Activity나 알림에서 스톱워치가 취소/저장 종료된 경우 즉시 IDLE로 반영
+                    timerLoopJob?.cancel()
+                    _uiState.update {
+                        it.copy(
+                            phase = CsatTimerPhase.IDLE,
+                            isPaused = false,
+                            isFinished = false,
+                            isFullscreen = false,
+                            clothLiftH = 0f,
+                            kTicks = 0f,
+                            kHands = 0f,
+                            kLabels = 0f,
+                            elapsedSec = 0.0,
+                            currentClockSec = 0.0,
+                            stopwatchStartEpochMs = null,
+                            stopwatchEndEpochMs = null,
+                            stopwatchSplits = emptyList()
+                        )
+                    }
+                }
+            }
+        }
         viewModelScope.launch {
             TimerCoordinator.consumeBackgroundBellSnapshot()?.let { bgSnapshot ->
                 adoptBackgroundBellSnapshot(bgSnapshot)
@@ -293,6 +350,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
      * 타종 예약(BELL) 시각 도래 시 예약에 저장된 타종 구성과 시작 시점(startNodeId)으로 즉시 타종 타이머를 시작합니다.
      */
     fun startBellReservation(trigger: com.example.domain.alarm.BellReservationTrigger) {
+        TimerCoordinator.claimSessionOwner(ownerToken)
         val rawJson = trigger.sequenceConfigJson
         val parsedCfg = runCatching {
             if (!rawJson.isNullOrBlank()) gson.fromJson(rawJson, CsatSequenceConfig::class.java) else null
@@ -346,6 +404,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
      * 사용자가 앱을 열면 현재 경과 시각과 발화 완료 단계를 끊김 없이 이어받습니다.
      */
     private fun adoptBackgroundBellSnapshot(snapshot: com.example.domain.alarm.BackgroundBellRuntimeSnapshot) {
+        TimerCoordinator.claimSessionOwner(ownerToken)
         val rawJson = snapshot.trigger.sequenceConfigJson
         val parsedCfg = runCatching {
             if (!rawJson.isNullOrBlank()) gson.fromJson(rawJson, CsatSequenceConfig::class.java) else null
@@ -439,16 +498,141 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         }
     }
 
+    private fun computeRuntimeStopwatchElapsedSec(
+        rt: com.example.domain.alarm.TimerRuntimeState
+    ): Double {
+        if (rt.stopwatchStatus != com.example.domain.alarm.TimerSessionStatus.RUNNING) {
+            return rt.stopwatchAccumulatedMs.coerceAtLeast(0L) / 1000.0
+        }
+        val deltaMs = (SystemClock.elapsedRealtime() - rt.stopwatchStartedAtElapsedMs).coerceAtLeast(0L)
+        return (rt.stopwatchAccumulatedMs + deltaMs).coerceAtLeast(0L) / 1000.0
+    }
+
+    private fun adoptRuntimeStopwatchSnapshot(rt: com.example.domain.alarm.TimerRuntimeState) {
+        TimerCoordinator.claimSessionOwner(ownerToken)
+        val elapsedSec = computeRuntimeStopwatchElapsedSec(rt)
+        val nowUptime = SystemClock.uptimeMillis()
+        phaseStartMs = nowUptime
+        lastTickMs = nowUptime
+        liveSessionId = rt.stopwatchStartedAtEpochMs.takeIf { it > 0L } ?: System.currentTimeMillis()
+        lastSyncedStepIndex = -1
+        lastSyncedFinished = false
+        lastWakeLockNotifSec = -1L
+        _uiState.update {
+            it.copy(
+                isStopwatchMode = true,
+                phase = CsatTimerPhase.HOLD,
+                isPaused = rt.isStopwatchPaused,
+                isFinished = false,
+                isDraggingHand = false,
+                clothLiftH = 1f,
+                kTicks = 1f,
+                kHands = 1f,
+                kLabels = 1f,
+                elapsedSec = elapsedSec,
+                currentClockSec = elapsedSec,
+                glowBoost = 0f,
+                stopwatchStartEpochMs = rt.stopwatchStartedAtEpochMs.takeIf { ts -> ts > 0L },
+                stopwatchEndEpochMs = null,
+                stopwatchSplits = rt.stopwatchSplits.map { sp ->
+                    CsatStopwatchSplit(
+                        index = sp.index,
+                        splitElapsedSec = sp.splitElapsedMs / 1000.0,
+                        totalElapsedSec = sp.totalElapsedMs / 1000.0,
+                        recordedEpochMs = sp.recordedEpochMs
+                    )
+                }
+            )
+        }
+        syncWakeLockService(asUpdateOnly = true)
+        startFrameLoop()
+    }
+
+    fun attachStopwatchPlanContext(
+        planId: String?,
+        planItemId: String?,
+        subjectId: String?,
+        materialId: String?,
+        chapterId: String?,
+        label: String = ""
+    ) {
+        timerRuntimeController.attachPlanContext(
+            planId = planId,
+            planItemId = planItemId,
+            subjectId = subjectId,
+            materialId = materialId,
+            chapterId = chapterId,
+            label = label
+        )
+    }
+
+    fun finishStopwatchSessionAndSaveRecord(
+        memo: String? = null,
+        amountStudied: Int = 0,
+        explicitTitle: String? = null,
+        onSaved: ((com.example.data.model.subject.LearningRecordEntity?) -> Unit)? = null
+    ) {
+        val s = _uiState.value
+        if (!s.isStopwatchMode) {
+            onSaved?.invoke(null)
+            return
+        }
+        viewModelScope.launch {
+            val saved = timerRuntimeController.finishStopwatchAndSaveRecord(
+                memo = memo,
+                amountStudied = amountStudied,
+                explicitTitle = explicitTitle
+            )
+            timerLoopJob?.cancel()
+            audioController.stopBell()
+            audioController.stopEnglish()
+            stopExamHallTimerSync()
+            runAuxHideJob?.cancel()
+            _uiState.update {
+                it.copy(
+                    phase = CsatTimerPhase.IDLE,
+                    isPaused = false,
+                    isFinished = false,
+                    isDraggingHand = false,
+                    isRunAuxVisible = false,
+                    isFullscreen = false,
+                    clothLiftH = 0f,
+                    kTicks = 0f,
+                    kHands = 0f,
+                    kLabels = 0f,
+                    elapsedSec = 0.0,
+                    currentClockSec = 0.0,
+                    glowBoost = 0f,
+                    stopwatchStartEpochMs = null,
+                    stopwatchEndEpochMs = null,
+                    stopwatchSplits = emptyList()
+                )
+            }
+            TimerCoordinator.setCsatTimerActive(false)
+            TimerCoordinator.updateSnapshot(false, false, 0L, 0L, tr("스톱워치", "Stopwatch"))
+            syncWakeLockService()
+            if (saved != null) {
+                showToast(tr("학습 기록이 저장되었습니다.", "Study record saved."))
+            }
+            onSaved?.invoke(saved)
+        }
+    }
+
     fun setStopwatchMode(enabled: Boolean) {
         val cur = _uiState.value
         if (cur.isStopwatchMode == enabled) return
         val wasActive = cur.phase != CsatTimerPhase.IDLE
-        if (wasActive) {
+        if (wasActive && !cur.isStopwatchMode) {
             audioController.stopBell()
             audioController.stopEnglish()
             stopExamHallTimerSync()
             timerLoopJob?.cancel()
             TimerCoordinator.setCsatTimerActive(false)
+        }
+        val rt = timerRuntimeController.state.value
+        if (enabled && rt.isStopwatchActive) {
+            adoptRuntimeStopwatchSnapshot(rt)
+            return
         }
         _uiState.update { state ->
             state.copy(
@@ -473,7 +657,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 stopwatchSplits = emptyList()
             )
         }
-        if (wasActive) {
+        if (wasActive && !cur.isStopwatchMode) {
             syncWakeLockService()
         }
     }
@@ -482,6 +666,23 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         val s = _uiState.value
         if (!s.isStopwatchMode) return
         if (s.phase != CsatTimerPhase.RISE && s.phase != CsatTimerPhase.HOLD) return
+        timerRuntimeController.recordStopwatchLap()
+        val rtSplits = timerRuntimeController.state.value.stopwatchSplits
+        if (rtSplits.isNotEmpty()) {
+            _uiState.update { cur ->
+                cur.copy(
+                    stopwatchSplits = rtSplits.map { sp ->
+                        CsatStopwatchSplit(
+                            index = sp.index,
+                            splitElapsedSec = sp.splitElapsedMs / 1000.0,
+                            totalElapsedSec = sp.totalElapsedMs / 1000.0,
+                            recordedEpochMs = sp.recordedEpochMs
+                        )
+                    }
+                )
+            }
+            return
+        }
         val totalElapsed = s.elapsedSec.coerceAtLeast(0.0)
         val prevTotal = s.stopwatchSplits.lastOrNull()?.totalElapsedSec ?: 0.0
         val splitDelta = (totalElapsed - prevTotal).coerceAtLeast(0.0)
@@ -744,6 +945,8 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         val s = _uiState.value
         if (s.phase == CsatTimerPhase.RISE || s.phase == CsatTimerPhase.HOLD) return
 
+        TimerCoordinator.claimSessionOwner(ownerToken)
+
         if (s.isStopwatchMode) {
             audioController.stopPreview()
             audioController.stopBell()
@@ -763,6 +966,8 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
             }
             syncActiveIdentity = ""
             syncLastElapsedSec = -999.0
+
+            timerRuntimeController.launchStartStopwatch()
 
             val enteredFullscreen = !s.isFullscreen
             _uiState.update {
@@ -908,7 +1113,13 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
             audioController.resumeAllRunningAudio()
         }
         val nextEndEpochMs = if (s.isStopwatchMode) {
-            if (nextPaused) System.currentTimeMillis() else null
+            if (nextPaused) {
+                timerRuntimeController.launchPauseStopwatch()
+                System.currentTimeMillis()
+            } else {
+                timerRuntimeController.launchResumeStopwatch()
+                null
+            }
         } else {
             s.stopwatchEndEpochMs
         }
@@ -925,6 +1136,9 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
 
     fun cancelTimer() {
         val s = _uiState.value
+        if (s.isStopwatchMode) {
+            timerRuntimeController.launchCancelStopwatch()
+        }
         if (s.phase == CsatTimerPhase.IDLE || s.phase == CsatTimerPhase.DROP) {
             if (s.isFullscreen) {
                 _uiState.update { it.copy(isFullscreen = false) }
@@ -1229,9 +1443,13 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                         lastTickMs = now
 
                         if (s.isStopwatchMode) {
-                            var elapsed = s.elapsedSec
-                            if (!s.isPaused) {
-                                elapsed += dtSec
+                            val rt = timerRuntimeController.state.value
+                            val elapsed = if (rt.isStopwatchActive) {
+                                computeRuntimeStopwatchElapsedSec(rt)
+                            } else {
+                                var fallback = s.elapsedSec
+                                if (!s.isPaused) fallback += dtSec
+                                fallback
                             }
                             val elapsedWholeSec = elapsed.toLong()
                             val wholeSecChanged = elapsedWholeSec != lastSnapshotWholeSec
@@ -2747,8 +2965,6 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         super.onCleared()
         appPrefs.unregisterOnSharedPreferenceChangeListener(appPrefsListener)
         prefs.unregisterOnSharedPreferenceChangeListener(csatPrefsListener)
-        TimerCoordinator.setCsatViewModelAttached(false)
-        TimerCoordinator.setCsatTimerActive(false)
         timerLoopJob?.cancel()
         scheduleWatcherJob?.cancel()
         stopExamHallStandalone()
@@ -2757,6 +2973,13 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         seatPulseJobs.clear()
         examHallAudioEngine.release()
         audioController.release()
-        TimerWakeLockService.release(getApplication<Application>().applicationContext)
+
+        val noneLeft = TimerCoordinator.detachViewModel(ownerToken)
+        val wasOwner = TimerCoordinator.releaseSessionOwner(ownerToken)
+        val hasRuntimeSession = timerRuntimeController.hasActiveSession()
+        if (noneLeft && wasOwner && !hasRuntimeSession) {
+            TimerCoordinator.setCsatTimerActive(false)
+            TimerWakeLockService.release(getApplication<Application>().applicationContext)
+        }
     }
 }

@@ -417,6 +417,8 @@ fun CsatBottomDock(
     onNextBell: () -> Unit,
     onClearSchedule: () -> Unit,
     onResetTempStart: () -> Unit,
+    stopwatchPlanLabel: String = "",
+    onFinishStopwatchRecord: (() -> Unit)? = null,
     onPauseCancelRowPositioned: ((LayoutCoordinates) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
@@ -435,6 +437,45 @@ fun CsatBottomDock(
         // 상태 배지 행 (.dock-status-badges: height 24dp 알약 + 밑줄 버튼)
         val hasTempStart = state.startFromRowIndex != null || state.isTemporaryStartPoint
         val showBellAux = !state.isStopwatchMode && isRunning && state.isRunAuxVisible
+        if (state.isStopwatchMode && stopwatchPlanLabel.isNotBlank()) {
+            Row(
+                modifier = Modifier
+                    .heightIn(min = 24.dp)
+                    .csatLiquidGlass(palette, CsatGlassTier.STAGE_PILL, cornerRadius = 999.dp)
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    text = stopwatchPlanLabel,
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.tollInk,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        if (state.isStopwatchMode && isRunning && state.isPaused && state.elapsedSec >= 1.0 && onFinishStopwatchRecord != null) {
+            CsatGlassPillButton(
+                palette = palette,
+                tier = CsatGlassTier.STAGE_PILL,
+                contentPadding = PaddingValues(horizontal = 16.dp),
+                onClick = onFinishStopwatchRecord,
+                modifier = Modifier
+                    .height(48.dp)
+                    .testTag("finish_stopwatch_record_btn")
+            ) {
+                Text(
+                    text = tr("학습 종료 · 기록 저장", "Save Study Record"),
+                    fontFamily = CsatMontserrat,
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = palette.btnInk,
+                    maxLines = 1,
+                    softWrap = false
+                )
+            }
+        }
         if (!state.isStopwatchMode && (state.scheduledStartActive || hasTempStart)) {
             Row(
                 horizontalArrangement = Arrangement.spacedBy(6.dp),

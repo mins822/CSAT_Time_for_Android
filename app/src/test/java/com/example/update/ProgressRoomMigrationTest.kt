@@ -306,4 +306,122 @@ class ProgressRoomMigrationTest {
         if (quarantineFile.exists()) quarantineFile.delete()
         if (backupFile.exists()) backupFile.delete()
     }
+
+    @Test
+    fun legacyProgressImporter_avoidsStartupRescan_supportsAllImportModes_andUnionFallback() = runBlocking {
+        com.example.data.local.LegacyProgressImporter.resetExecutionCountersForTesting()
+        val dao = db.subjectManagementDao()
+
+        legacyJsonFile.writeText(
+            """
+            {
+              "schemaVersion": 2,
+              "materials": [
+                {
+                  "id": "mat_ok_1",
+                  "materialType": "BOOK",
+                  "title": "정상 교재",
+                  "totalCount": 30,
+                  "selectedSubjectIds": ["math_1"]
+                },
+                {
+                  "id": "",
+                  "materialType": "BOOK",
+                  "title": "누락ID"
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        val firstRun = com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile,
+            mode = com.example.data.local.ImportMode.NORMAL
+        )
+        assertEquals(com.example.data.model.subject.MigrationStateStatus.COMPLETED_WITH_ISSUES, firstRun.status)
+        assertEquals(1, dao.getUnresolvedQuarantineCountOnce())
+        val countAfterFirst = com.example.data.local.LegacyProgressImporter.getBackfillExecutionCountForTesting()
+
+        // 두 번째 NORMAL 실행 시 완료된 버전 키는 전체 재스캔하지 않음
+        val secondRun = com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile,
+            mode = com.example.data.local.ImportMode.NORMAL
+        )
+        assertEquals(com.example.data.model.subject.MigrationStateStatus.COMPLETED_WITH_ISSUES, secondRun.status)
+        assertEquals(countAfterFirst, com.example.data.local.LegacyProgressImporter.getBackfillExecutionCountForTesting())
+
+        // VERIFY_ONLY 점검 리포트 확인
+        val verifyOnly = com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile,
+            mode = com.example.data.local.ImportMode.VERIFY_ONLY
+        )
+        assertNotNull(verifyOnly.verificationReport)
+        assertFalse(verifyOnly.verificationReport!!.isClean)
+        assertEquals(1, verifyOnly.verificationReport!!.unresolvedQuarantines)
+
+        // DB 격리 항목 파일 내보내기 검증
+        val exportedQuarantine = File(context.filesDir, "exported_quarantine_test.json")
+        if (exportedQuarantine.exists()) exportedQuarantine.delete()
+        com.example.data.local.LegacyProgressImporter.exportQuarantinesToFile(dao, exportedQuarantine)
+        assertTrue(exportedQuarantine.exists())
+        assertTrue(exportedQuarantine.readText().contains("MISSING_ID") || exportedQuarantine.readText().contains("LEGACY_JSON_MATERIAL"))
+
+        // 격리 레코드를 수정 가능한 페이로드로 갱신한 뒤 REPROCESS_QUARANTINED 실행
+        val existingQuarantine = dao.getUnresolvedQuarantinesOnce().first()
+        dao.upsertQuarantine(
+            existingQuarantine.copy(
+                sourcePayload = """{"id":"mat_fixed_from_q","materialType":"BOOK","title":"복구된 교재","totalCount":10}"""
+            )
+        )
+        val reprocessed = com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile,
+            mode = com.example.data.local.ImportMode.REPROCESS_QUARANTINED
+        )
+        assertEquals(com.example.data.model.subject.MigrationStateStatus.COMPLETED, reprocessed.status)
+        assertEquals(0, dao.getUnresolvedQuarantineCountOnce())
+        assertNotNull(dao.getLearningMaterialById("mat_fixed_from_q"))
+
+        // 합집합 읽기 폴백 검증: 미이관 JSON 로그 + learning_records(DB 우선 충돌 해소)
+        val residualEntity = com.example.data.model.subject.LearningMaterialEntity(
+            id = "mat_union",
+            materialType = "BOOK",
+            title = "합집합 테스트",
+            totalCount = 10,
+            studyLogsJson = """
+                [
+                  {"id":"rec_same","date":"2026-12-01","amountStudied":1,"studyDurationMinutes":10,"studyContent":"구버전"},
+                  {"id":"rec_only_json","date":"2026-12-02","amountStudied":2,"studyDurationMinutes":20,"studyContent":"JSON잔여"}
+                ]
+            """.trimIndent()
+        )
+        val dbRecord = com.example.data.model.subject.LearningRecordEntity(
+            id = "rec_same",
+            materialId = "mat_union",
+            materialTitleSnapshot = "합집합 테스트",
+            durationSeconds = 1800L,
+            amountStudied = 5,
+            content = "DB최신",
+            createdAt = 1765500000000L,
+            logDate = "2026-12-10"
+        )
+        val domain = com.example.data.model.subject.LearningMaterialEntityCodec.toDomain(
+            entity = residualEntity,
+            linkedRecords = listOf(dbRecord)
+        )
+        assertEquals(2, domain.studyLogs.size)
+        val sameLog = domain.studyLogs.first { it.id == "rec_same" }
+        assertEquals("DB최신", sameLog.studyContent)
+        assertEquals(30, sameLog.studyDurationMinutes)
+        assertTrue(domain.studyLogs.any { it.id == "rec_only_json" && it.studyContent == "JSON잔여" })
+
+        if (exportedQuarantine.exists()) exportedQuarantine.delete()
+    }
 }

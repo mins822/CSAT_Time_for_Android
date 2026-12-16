@@ -29,7 +29,6 @@ data class TimerSnapshot(
     val label: String = "타이머"
 )
 
-
 data class BellReservationTrigger(
     val scheduleId: Long,
     val title: String,
@@ -64,6 +63,15 @@ object TimerCoordinator {
     private val _isCsatViewModelAttached = MutableStateFlow(false)
     val isCsatViewModelAttached: StateFlow<Boolean> = _isCsatViewModelAttached.asStateFlow()
 
+    private val _hasRuntimeSessionActive = MutableStateFlow(false)
+    val hasRuntimeSessionActive: StateFlow<Boolean> = _hasRuntimeSessionActive.asStateFlow()
+
+    private val ownerLock = Any()
+    private val attachedViewModelTokens = linkedSetOf<String>()
+
+    @Volatile
+    private var activeSessionOwnerToken: String? = null
+
     private val _bellReservationChannel = Channel<BellReservationTrigger>(capacity = 8)
     val bellReservationFlow: Flow<BellReservationTrigger> = _bellReservationChannel.receiveAsFlow()
 
@@ -83,8 +91,85 @@ object TimerCoordinator {
         _isCsatTimerActive.value = active
     }
 
+    fun setRuntimeSessionActive(active: Boolean) {
+        _hasRuntimeSessionActive.value = active
+    }
+
+    fun hasAnyActiveSession(): Boolean =
+        _isCsatTimerActive.value || _hasRuntimeSessionActive.value
+
+    fun attachViewModel(ownerToken: String) {
+        synchronized(ownerLock) {
+            attachedViewModelTokens.add(ownerToken)
+            _isCsatViewModelAttached.value = attachedViewModelTokens.isNotEmpty()
+        }
+    }
+
+    /**
+     * Activity ViewModel 해제 시 소유자 토큰과 부착 수를 기준으로 안전하게 정리합니다.
+     * 반환값: 남아 있는 ViewModel이 없으면 true.
+     */
+    fun detachViewModel(ownerToken: String): Boolean = synchronized(ownerLock) {
+        attachedViewModelTokens.remove(ownerToken)
+        if (activeSessionOwnerToken == ownerToken) {
+            activeSessionOwnerToken = attachedViewModelTokens.lastOrNull()
+        }
+        val noneLeft = attachedViewModelTokens.isEmpty()
+        _isCsatViewModelAttached.value = !noneLeft
+        noneLeft
+    }
+
+    fun attachedViewModelCount(): Int = synchronized(ownerLock) {
+        attachedViewModelTokens.size
+    }
+
+    fun claimSessionOwner(ownerToken: String) {
+        synchronized(ownerLock) {
+            attachedViewModelTokens.add(ownerToken)
+            activeSessionOwnerToken = ownerToken
+            _isCsatViewModelAttached.value = true
+        }
+    }
+
+    /**
+     * 현재 토큰이 활성 세션 소유자였거나 소유자가 없는 경우에만 true 반환.
+     */
+    fun releaseSessionOwner(ownerToken: String): Boolean = synchronized(ownerLock) {
+        val wasOwner = activeSessionOwnerToken == null || activeSessionOwnerToken == ownerToken
+        if (activeSessionOwnerToken == ownerToken) {
+            activeSessionOwnerToken = null
+        }
+        wasOwner
+    }
+
+    fun currentOwnerToken(): String? = synchronized(ownerLock) {
+        activeSessionOwnerToken
+    }
+
+    /**
+     * T2: 여러 Activity의 ViewModel이 동시에 명령 Flow를 수집할 때
+     * 단일 소유자 ViewModel만 명령을 처리·소비하도록 판별합니다.
+     */
+    fun canHandleSessionCommand(ownerToken: String): Boolean = synchronized(ownerLock) {
+        val currentOwner = activeSessionOwnerToken
+        if (currentOwner != null) {
+            currentOwner == ownerToken
+        } else {
+            attachedViewModelTokens.isEmpty() || attachedViewModelTokens.lastOrNull() == ownerToken
+        }
+    }
+
     fun setCsatViewModelAttached(attached: Boolean) {
-        _isCsatViewModelAttached.value = attached
+        synchronized(ownerLock) {
+            if (attached) {
+                _isCsatViewModelAttached.value = true
+            } else {
+                if (attachedViewModelTokens.isEmpty()) {
+                    activeSessionOwnerToken = null
+                    _isCsatViewModelAttached.value = false
+                }
+            }
+        }
     }
 
     fun updateBackgroundBellSnapshot(snapshot: BackgroundBellRuntimeSnapshot?) {
@@ -181,5 +266,20 @@ object TimerCoordinator {
 
     fun consumeStopwatchCommand() {
         _pendingStopwatchCommand.value = null
+    }
+
+    fun resetCoordinatorStateForTesting() {
+        synchronized(ownerLock) {
+            attachedViewModelTokens.clear()
+            activeSessionOwnerToken = null
+        }
+        _isCsatViewModelAttached.value = false
+        _isCsatTimerActive.value = false
+        _hasRuntimeSessionActive.value = false
+        _pendingTimerCommand.value = null
+        _pendingCsatTimerCommand.value = null
+        _pendingStopwatchCommand.value = null
+        _activeBackgroundBellSnapshot.value = null
+        _timerSnapshot.value = TimerSnapshot()
     }
 }

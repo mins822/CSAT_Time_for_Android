@@ -147,7 +147,11 @@ class SoundViewModel(
     private val savedStateHandle: SavedStateHandle
 ) : AndroidViewModel(application) {
 
-    private val repository: SoundRepository
+    private val appContainer = com.example.data.local.AppContainer.get(application)
+    private val appSettingsRepository = appContainer.appSettingsRepository
+    private val scheduleDraftRepository = appContainer.scheduleDraftRepository
+    private val timerRuntimeController = appContainer.timerRuntimeController
+    private val repository: SoundRepository = appContainer.soundRepository
     private var testMediaPlayer: MediaPlayer? = null
     private var testToneGenerator: ToneGenerator? = null
 
@@ -174,10 +178,10 @@ class SoundViewModel(
     private val _selectedGroupFilter = MutableStateFlow<Long?>(null) // null = ungrouped
     val selectedGroupFilter: StateFlow<Long?> = _selectedGroupFilter.asStateFlow()
 
-    private val prefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+    private val prefs = appSettingsRepository.prefs
 
     private val _selectedSortOptionName = MutableStateFlow(
-        prefs.getString("schedule_sort_group_-1", "TIME_ASC") ?: "TIME_ASC"
+        appSettingsRepository.getSortOption(null)
     )
     val selectedSortOptionName: StateFlow<String> = _selectedSortOptionName.asStateFlow()
 
@@ -202,23 +206,12 @@ class SoundViewModel(
     private val _testingSoundUri = MutableStateFlow<String?>(null)
     val testingSoundUri: StateFlow<String?> = _testingSoundUri.asStateFlow()
 
-    private val _themeMode = MutableStateFlow(prefs.getInt("themeMode", 0)) // 0: System Default, 1: Light Mode, 2: Dark Mode
-    val themeMode: StateFlow<Int> = _themeMode.asStateFlow()
-
-    private val _dynamicColorEnabled = MutableStateFlow(prefs.getBoolean("dynamicColorEnabled", true))
-    val dynamicColorEnabled: StateFlow<Boolean> = _dynamicColorEnabled.asStateFlow()
-
-    private val _defaultVibrate = MutableStateFlow(prefs.getBoolean("defaultVibrate", true))
-    val defaultVibrate: StateFlow<Boolean> = _defaultVibrate.asStateFlow()
-
-    private val _defaultVolume = MutableStateFlow(prefs.getFloat("defaultVolume", 0.8f))
-    val defaultVolume: StateFlow<Float> = _defaultVolume.asStateFlow()
-
-    private val _rememberGroupTimeoutMinutes = MutableStateFlow(prefs.getInt("rememberGroupTimeoutMinutes", 5)) // Default 5 minutes
-    val rememberGroupTimeoutMinutes: StateFlow<Int> = _rememberGroupTimeoutMinutes.asStateFlow()
-
-    private val _enableTempSaveSettings = MutableStateFlow(prefs.getBoolean("enableTempSaveSettings", true))
-    val enableTempSaveSettings: StateFlow<Boolean> = _enableTempSaveSettings.asStateFlow()
+    val themeMode: StateFlow<Int> = appSettingsRepository.themeMode
+    val dynamicColorEnabled: StateFlow<Boolean> = appSettingsRepository.dynamicColorEnabled
+    val defaultVibrate: StateFlow<Boolean> = appSettingsRepository.defaultVibrate
+    val defaultVolume: StateFlow<Float> = appSettingsRepository.defaultVolume
+    val rememberGroupTimeoutMinutes: StateFlow<Int> = appSettingsRepository.rememberGroupTimeoutMinutes
+    val enableTempSaveSettings: StateFlow<Boolean> = appSettingsRepository.enableTempSaveSettings
 
     private val _playbackLoggingEnabled = MutableStateFlow(prefs.getBoolean("playback_logging_enabled", false))
     val playbackLoggingEnabled: StateFlow<Boolean> = _playbackLoggingEnabled.asStateFlow()
@@ -247,17 +240,10 @@ class SoundViewModel(
     private val _playbackLoggingAppend = MutableStateFlow(prefs.getBoolean("playback_logging_append", false))
     val playbackLoggingAppend: StateFlow<Boolean> = _playbackLoggingAppend.asStateFlow()
 
-    private val _developerModeEnabled = MutableStateFlow(prefs.getBoolean("developer_mode_enabled", false))
-    val developerModeEnabled: StateFlow<Boolean> = _developerModeEnabled.asStateFlow()
-
-    private val _blockNotificationSettingsRedirect = MutableStateFlow(prefs.getBoolean("block_notification_settings_redirect", false))
-    val blockNotificationSettingsRedirect: StateFlow<Boolean> = _blockNotificationSettingsRedirect.asStateFlow()
-
-    private val _liveNotificationsEnabled = MutableStateFlow(prefs.getBoolean("live_notifications_enabled", true))
-    val liveNotificationsEnabled: StateFlow<Boolean> = _liveNotificationsEnabled.asStateFlow()
-
-    private val _devDisableLiveNotifications = MutableStateFlow(prefs.getBoolean("dev_disable_live_notifications", false))
-    val devDisableLiveNotifications: StateFlow<Boolean> = _devDisableLiveNotifications.asStateFlow()
+    val developerModeEnabled: StateFlow<Boolean> = appSettingsRepository.developerModeEnabled
+    val blockNotificationSettingsRedirect: StateFlow<Boolean> = appSettingsRepository.blockNotificationSettingsRedirect
+    val liveNotificationsEnabled: StateFlow<Boolean> = appSettingsRepository.liveNotificationsEnabled
+    val devDisableLiveNotifications: StateFlow<Boolean> = appSettingsRepository.devDisableLiveNotifications
 
     private val _autoSelectAmPmInEditor = MutableStateFlow(prefs.getBoolean("auto_select_am_pm_in_editor", false))
     val autoSelectAmPmInEditor: StateFlow<Boolean> = _autoSelectAmPmInEditor.asStateFlow()
@@ -292,24 +278,11 @@ class SoundViewModel(
     private val _gestureSearchEnabled = MutableStateFlow(prefs.getBoolean("gestureSearchEnabled", true))
     val gestureSearchEnabled: StateFlow<Boolean> = _gestureSearchEnabled.asStateFlow()
 
-    private val _progressAllDisplayMode = MutableStateFlow(
-        com.example.data.model.progress.ProgressAllDisplayMode.fromKey(
-            prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.SIDE_BY_SIDE.name)
-        )
-    )
     val progressAllDisplayMode: StateFlow<com.example.data.model.progress.ProgressAllDisplayMode> =
-        _progressAllDisplayMode.asStateFlow()
+        appSettingsRepository.progressAllDisplayMode
 
-    private val _progressPrimaryFirstType = MutableStateFlow(
-        runCatching {
-            com.example.data.model.progress.MaterialType.valueOf(
-                prefs.getString("progressPrimaryFirstType", com.example.data.model.progress.MaterialType.COURSE.name)
-                    ?: com.example.data.model.progress.MaterialType.COURSE.name
-            )
-        }.getOrDefault(com.example.data.model.progress.MaterialType.COURSE)
-    )
     val progressPrimaryFirstType: StateFlow<com.example.data.model.progress.MaterialType> =
-        _progressPrimaryFirstType.asStateFlow()
+        appSettingsRepository.progressPrimaryFirstType
 
     private val _ambientEnabled = MutableStateFlow(prefs.getBoolean("ambientEnabled", true))
     val ambientEnabled: StateFlow<Boolean> = _ambientEnabled.asStateFlow()
@@ -356,18 +329,34 @@ class SoundViewModel(
     private val _backupProgress = MutableStateFlow<BackupProgressState?>(null)
     val backupProgress: StateFlow<BackupProgressState?> = _backupProgress.asStateFlow()
 
-    private var lastSavedGroupId: Long? = null
-    private var lastSavedActiveDays: List<Int>? = null
-    private var lastSavedSoundUri: String = "builtin_chime"
-    private var lastSavedSoundTitle: String = "Chime Alert"
-    private var lastSavedVolume: Float = 0.8f
-    private var lastSavedVibrate: Boolean = true
-    private var lastSavedAudioDevice: String = "DEFAULT"
-    private var lastSavedRepeatCount: Int = 1
-    private var lastSavedHour: Int = 8
-    private var lastSavedMinute: Int = 0
-    private var lastSavedReservationType: String = "SOUND"
-    private var lastSavedGroupTimestamp: Long = 0L
+    // --- Realtime Timer & Stopwatch State (Application 범위 TimerRuntimeController 위임) ---
+    val timerTotalSeconds: StateFlow<Long> = timerRuntimeController.state
+        .map { it.countdownTotalSeconds }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownTotalSeconds)
+
+    val timerRemainingSeconds: StateFlow<Long> = timerRuntimeController.state
+        .map { it.countdownRemainingSeconds }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownRemainingSeconds)
+
+    val isTimerRunning: StateFlow<Boolean> = timerRuntimeController.state
+        .map { it.countdownRunning }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownRunning)
+
+    val isTimerPaused: StateFlow<Boolean> = timerRuntimeController.state
+        .map { it.countdownPaused }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownPaused)
+
+    val timerLabel: StateFlow<String> = timerRuntimeController.state
+        .map { it.countdownLabel }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownLabel)
+
+    val stopwatchElapsedMillis: StateFlow<Long> = timerRuntimeController.state
+        .map { it.stopwatchElapsedMs }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.stopwatchElapsedMs)
+
+    val isStopwatchRunning: StateFlow<Boolean> = timerRuntimeController.state
+        .map { it.isStopwatchRunning }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.isStopwatchRunning)
 
     val nextScheduledSoundText: StateFlow<String>
 
@@ -377,41 +366,9 @@ class SoundViewModel(
     private val _snoozeEndTime = MutableStateFlow(0L)
     val snoozeEndTime: StateFlow<Long> = _snoozeEndTime.asStateFlow()
 
-    // --- Realtime Timer & Stopwatch State ---
-    private val _timerTotalSeconds = MutableStateFlow(0L)
-    val timerTotalSeconds: StateFlow<Long> = _timerTotalSeconds.asStateFlow()
-
-    private val _timerRemainingSeconds = MutableStateFlow(0L)
-    val timerRemainingSeconds: StateFlow<Long> = _timerRemainingSeconds.asStateFlow()
-
-    private val _isTimerRunning = MutableStateFlow(false)
-    val isTimerRunning: StateFlow<Boolean> = _isTimerRunning.asStateFlow()
-
-    private val _isTimerPaused = MutableStateFlow(false)
-    val isTimerPaused: StateFlow<Boolean> = _isTimerPaused.asStateFlow()
-
-    private val _timerLabel = MutableStateFlow(application.tr("타이머", "Timer"))
-    val timerLabel: StateFlow<String> = _timerLabel.asStateFlow()
-
-    private val _stopwatchElapsedMillis = MutableStateFlow(0L)
-    val stopwatchElapsedMillis: StateFlow<Long> = _stopwatchElapsedMillis.asStateFlow()
-
-    private val _isStopwatchRunning = MutableStateFlow(false)
-    val isStopwatchRunning: StateFlow<Boolean> = _isStopwatchRunning.asStateFlow()
-
-    private var timerTargetEndTimeMs: Long = 0L
-    private var stopwatchBaseStartTimeMs: Long = 0L
-
-    private var timerJob: kotlinx.coroutines.Job? = null
-    private var stopwatchJob: kotlinx.coroutines.Job? = null
-
     init {
         val initStartTime = System.nanoTime()
-        PlaybackLogger.logEventIfEnabled(application, "APP_VIEWMODEL_INIT", "SoundViewModel 초기화 시작 (DB, Repository, Scheduler 바인딩)")
-        val db = AppDatabase.getDatabase(application)
-        val dao = db.soundDao()
-        val scheduler = AlarmScheduler(application)
-        repository = SoundRepository(db, dao, scheduler, application)
+        PlaybackLogger.logEventIfEnabled(application, "APP_VIEWMODEL_INIT", "SoundViewModel 초기화 시작 (공용 Container Repository 바인딩)")
 
         // P0-2: 테이블별 단일 공유 Room 원본 Flow (중복 Room Flow 구독·중복 쿼리 제거)
         // 실제 DB 최초 방출 여부(_schedulesLoaded, _groupsReady)와 세대 번호(dataRevision)를 원자적으로 추적합니다.
@@ -694,19 +651,20 @@ class SoundViewModel(
             AppStateManager.executionState.collect { state ->
                 when (state) {
                     AppExecutionState.BACKGROUND, AppExecutionState.SCREEN_OFF -> {
-                        // Suspend high-frequency UI tickers
-                        if (_isStopwatchRunning.value) {
-                            stopwatchJob?.cancel()
-                        }
-                        // Note: timerJob is NOT cancelled here because it must continue evaluating every second 
-                        // even in the background, so it can trigger the alarm when it reaches 0.
+                        timerRuntimeController.suspendUiTickerForBackground()
                     }
                     AppExecutionState.FOREGROUND -> {
-                        // Resume stopwatch ticker with true wall-clock time if it was running
-                        if (_isStopwatchRunning.value) {
-                            startStopwatchTicker()
-                        }
+                        timerRuntimeController.resumeUiTickerIfRunning()
                     }
+                }
+            }
+        }
+
+        // Observe countdown completion to trigger alarm chime on main thread
+        viewModelScope.launch {
+            timerRuntimeController.countdownCompletedEvents.collect {
+                withContext(Dispatchers.Main) {
+                    testPlaySound("builtin_chime", 0.9f)
                 }
             }
         }
@@ -731,7 +689,7 @@ class SoundViewModel(
         }
         viewModelScope.launch {
             com.example.domain.alarm.TimerCoordinator.pendingStopwatchCommand.collect { cmd ->
-                if (cmd != null) {
+                if (cmd != null && !com.example.domain.alarm.TimerCoordinator.isCsatViewModelAttached.value) {
                     when (cmd.action) {
                         "START" -> startStopwatch()
                         "PAUSE" -> pauseStopwatch()
@@ -882,18 +840,16 @@ class SoundViewModel(
     }
 
     fun setThemeMode(mode: Int) {
-        _themeMode.value = mode
-        prefs.edit().putInt("themeMode", mode).apply()
+        appSettingsRepository.setThemeMode(mode)
     }
 
     fun setDynamicColorEnabled(enabled: Boolean) {
-        _dynamicColorEnabled.value = enabled
-        prefs.edit().putBoolean("dynamicColorEnabled", enabled).apply()
+        appSettingsRepository.setDynamicColorEnabled(enabled)
     }
 
     fun setDefaultVibrate(enabled: Boolean) {
-        _defaultVibrate.value = enabled
-        val editor = prefs.edit().putBoolean("defaultVibrate", enabled)
+        appSettingsRepository.setDefaultVibrate(enabled)
+        val editor = prefs.edit()
         if (enabled || _enableHapticOnToggle.value) {
             editor.putBoolean("last_active_default_vibrate", enabled)
             editor.putBoolean("last_active_enable_haptic", _enableHapticOnToggle.value)
@@ -903,18 +859,16 @@ class SoundViewModel(
 
     fun setUnifiedVibrationMaster(enabled: Boolean) {
         if (!enabled) {
-            val currentDefaultVib = _defaultVibrate.value
+            val currentDefaultVib = defaultVibrate.value
             val currentHaptic = _enableHapticOnToggle.value
             val editor = prefs.edit()
             if (currentDefaultVib || currentHaptic) {
                 editor.putBoolean("last_active_default_vibrate", currentDefaultVib)
                 editor.putBoolean("last_active_enable_haptic", currentHaptic)
             }
-            _defaultVibrate.value = false
+            appSettingsRepository.setDefaultVibrate(false)
             _enableHapticOnToggle.value = false
-            editor.putBoolean("defaultVibrate", false)
-                .putBoolean("enableHapticOnToggle", false)
-                .apply()
+            editor.putBoolean("enableHapticOnToggle", false).apply()
         } else {
             var restoreDefaultVib = prefs.getBoolean("last_active_default_vibrate", true)
             var restoreHaptic = prefs.getBoolean("last_active_enable_haptic", true)
@@ -922,28 +876,24 @@ class SoundViewModel(
                 restoreDefaultVib = true
                 restoreHaptic = true
             }
-            _defaultVibrate.value = restoreDefaultVib
+            appSettingsRepository.setDefaultVibrate(restoreDefaultVib)
             _enableHapticOnToggle.value = restoreHaptic
             prefs.edit()
-                .putBoolean("defaultVibrate", restoreDefaultVib)
                 .putBoolean("enableHapticOnToggle", restoreHaptic)
                 .apply()
         }
     }
 
     fun setDefaultVolume(volume: Float) {
-        _defaultVolume.value = volume
-        prefs.edit().putFloat("defaultVolume", volume).apply()
+        appSettingsRepository.setDefaultVolume(volume)
     }
 
     fun setRememberGroupTimeoutMinutes(minutes: Int) {
-        _rememberGroupTimeoutMinutes.value = minutes
-        prefs.edit().putInt("rememberGroupTimeoutMinutes", minutes).apply()
+        appSettingsRepository.setRememberGroupTimeoutMinutes(minutes)
     }
 
     fun setEnableTempSaveSettings(enabled: Boolean) {
-        _enableTempSaveSettings.value = enabled
-        prefs.edit().putBoolean("enableTempSaveSettings", enabled).apply()
+        appSettingsRepository.setEnableTempSaveSettings(enabled)
     }
 
     fun setPlaybackLoggingEnabled(enabled: Boolean) {
@@ -1048,8 +998,7 @@ class SoundViewModel(
     }
 
     fun setDeveloperModeEnabled(enabled: Boolean) {
-        _developerModeEnabled.value = enabled
-        prefs.edit().putBoolean("developer_mode_enabled", enabled).apply()
+        appSettingsRepository.setDeveloperModeEnabled(enabled)
         if (enabled) {
             _activationFailureMessage.value = null
         } else {
@@ -1061,14 +1010,12 @@ class SoundViewModel(
     }
 
     fun setBlockNotificationSettingsRedirect(enabled: Boolean) {
-        _blockNotificationSettingsRedirect.value = enabled
-        prefs.edit().putBoolean("block_notification_settings_redirect", enabled).apply()
+        appSettingsRepository.setBlockNotificationSettingsRedirect(enabled)
         PlaybackLogger.logEventIfEnabled(getApplication(), "SETTINGS_CHANGE", "알림 설정으로의 리디렉션 차단: $enabled")
     }
 
     fun setLiveNotificationsEnabled(enabled: Boolean) {
-        _liveNotificationsEnabled.value = enabled
-        prefs.edit().putBoolean("live_notifications_enabled", enabled).apply()
+        appSettingsRepository.setLiveNotificationsEnabled(enabled)
         val msg = if (enabled) {
             "[LIVE_NOTIFICATIONS_ENABLED] Android 16 & 17 라이브 액티비티(실시간 알림) 활성화"
         } else {
@@ -1078,8 +1025,7 @@ class SoundViewModel(
     }
 
     fun setDevDisableLiveNotifications(enabled: Boolean) {
-        _devDisableLiveNotifications.value = enabled
-        prefs.edit().putBoolean("dev_disable_live_notifications", enabled).apply()
+        appSettingsRepository.setDevDisableLiveNotifications(enabled)
         val msg = if (enabled) {
             "[LIVE_NOTIFICATION_DEV_DISABLED] 개발자 옵션에 의해 실시간 알림이 비활성화되었습니다."
         } else {
@@ -1090,8 +1036,8 @@ class SoundViewModel(
 
     fun checkLiveNotificationStatusAndLog() {
         val context = getApplication<Application>()
-        val blockRedirect = _blockNotificationSettingsRedirect.value
-        val devDisableLive = _devDisableLiveNotifications.value
+        val blockRedirect = blockNotificationSettingsRedirect.value
+        val devDisableLive = devDisableLiveNotifications.value
 
         if (devDisableLive) {
             PlaybackLogger.logEventIfEnabled(
@@ -1129,7 +1075,7 @@ class SoundViewModel(
     fun setAutoSelectAmPmInEditor(enabled: Boolean) {
         _autoSelectAmPmInEditor.value = enabled
         prefs.edit().putBoolean("auto_select_am_pm_in_editor", enabled).apply()
-        if (_developerModeEnabled.value) {
+        if (developerModeEnabled.value) {
             PlaybackLogger.logEvent(getApplication(), "AUTO_AM_PM_SETTING", "알람 편집 AM/PM 자동 설정: $enabled")
         }
     }
@@ -1137,7 +1083,7 @@ class SoundViewModel(
     fun setShowBtMacInEditor(enabled: Boolean) {
         _showBtMacInEditor.value = enabled
         prefs.edit().putBoolean("show_bt_mac_in_editor", enabled).apply()
-        if (_developerModeEnabled.value) {
+        if (developerModeEnabled.value) {
             PlaybackLogger.logEvent(getApplication(), "SHOW_BT_MAC_SETTING", "알람 편집 블루투스 MAC 주소 표시 설정: $enabled")
         }
     }
@@ -1149,7 +1095,7 @@ class SoundViewModel(
     fun setTestGroupPositionMode(mode: String) {
         _testGroupPositionMode.value = mode
         prefs.edit().putString("test_group_position_mode", mode).apply()
-        if (_developerModeEnabled.value) {
+        if (developerModeEnabled.value) {
             PlaybackLogger.logEvent(getApplication(), "TEST_GROUP_POSITION", "Test 그룹 배치 설정 변경: $mode")
         }
     }
@@ -1223,8 +1169,8 @@ class SoundViewModel(
     fun setEnableHapticOnToggle(enabled: Boolean) {
         _enableHapticOnToggle.value = enabled
         val editor = prefs.edit().putBoolean("enableHapticOnToggle", enabled)
-        if (enabled || _defaultVibrate.value) {
-            editor.putBoolean("last_active_default_vibrate", _defaultVibrate.value)
+        if (enabled || defaultVibrate.value) {
+            editor.putBoolean("last_active_default_vibrate", defaultVibrate.value)
             editor.putBoolean("last_active_enable_haptic", enabled)
         }
         editor.apply()
@@ -1251,45 +1197,16 @@ class SoundViewModel(
     }
 
     fun getRememberedGroupId(): Long? {
-        val timeoutMinutes = _rememberGroupTimeoutMinutes.value
-        if (timeoutMinutes <= 0) return null
-        val lastId = lastSavedGroupId ?: return null
-        val elapsedMinutes = (System.currentTimeMillis() - lastSavedGroupTimestamp) / (1000 * 60)
-        return if (elapsedMinutes < timeoutMinutes) lastId else null
+        return scheduleDraftRepository.getActiveDraft(rememberGroupTimeoutMinutes.value)?.groupId
     }
 
     fun getRememberedScheduleTemplate(): SoundSchedule? {
-        if (!_enableTempSaveSettings.value) return null
-
-        val timeoutMinutes = _rememberGroupTimeoutMinutes.value
-        if (timeoutMinutes <= 0) return null
-        val elapsedMinutes = (System.currentTimeMillis() - lastSavedGroupTimestamp) / (1000 * 60)
-        if (elapsedMinutes >= timeoutMinutes) return null
-
-        return SoundSchedule(
-            groupId = lastSavedGroupId,
-            title = "",
-            hour = lastSavedHour,
-            minute = lastSavedMinute,
-            absoluteHour = lastSavedHour,
-            absoluteMinute = lastSavedMinute,
-            activeDays = lastSavedActiveDays ?: emptyList(),
-            soundUri = lastSavedSoundUri,
-            soundTitle = lastSavedSoundTitle,
-            volume = lastSavedVolume,
-            vibrate = lastSavedVibrate,
-            audioOutputDevice = lastSavedAudioDevice,
-            repeatCount = lastSavedRepeatCount,
-            reservationType = lastSavedReservationType
-        )
+        if (!enableTempSaveSettings.value) return null
+        return scheduleDraftRepository.getActiveDraft(rememberGroupTimeoutMinutes.value)?.toTemplateSchedule()
     }
 
     fun getRememberedActiveDays(): List<Int>? {
-        val timeoutMinutes = _rememberGroupTimeoutMinutes.value
-        if (timeoutMinutes <= 0) return null
-        val lastDays = lastSavedActiveDays ?: return null
-        val elapsedMinutes = (System.currentTimeMillis() - lastSavedGroupTimestamp) / (1000 * 60)
-        return if (elapsedMinutes < timeoutMinutes) lastDays else null
+        return scheduleDraftRepository.getActiveDraft(rememberGroupTimeoutMinutes.value)?.activeDays
     }
 
     fun setGroupFilter(groupId: Long?) {
@@ -1425,13 +1342,11 @@ class SoundViewModel(
     }
 
     fun setProgressAllDisplayMode(mode: com.example.data.model.progress.ProgressAllDisplayMode) {
-        _progressAllDisplayMode.value = mode
-        prefs.edit().putString("progressAllDisplayMode", mode.name).apply()
+        appSettingsRepository.setProgressAllDisplayMode(mode)
     }
 
     fun setProgressPrimaryFirstType(type: com.example.data.model.progress.MaterialType) {
-        _progressPrimaryFirstType.value = type
-        prefs.edit().putString("progressPrimaryFirstType", type.name).apply()
+        appSettingsRepository.setProgressPrimaryFirstType(type)
     }
 
     fun setPendingSettingsScrollIndex(index: Int?) {
@@ -1448,7 +1363,7 @@ class SoundViewModel(
             val newState = !schedule.isEnabled
             if (!newState) {
                 // Turning off: Clear relative time
-                if (_developerModeEnabled.value && schedule.relativeHour != null) {
+                if (developerModeEnabled.value && schedule.relativeHour != null) {
                     PlaybackLogger.logEvent(context, "알람 [${schedule.title}] 비활성화됨 -> 상대 시간 제거")
                 }
                 repository.resetRelativeTime(schedule.copy(isEnabled = false))
@@ -1468,7 +1383,7 @@ class SoundViewModel(
 
     fun resetRelativeTime(schedule: SoundSchedule) {
         viewModelScope.launch(Dispatchers.IO) {
-            if (_developerModeEnabled.value && schedule.relativeHour != null) {
+            if (developerModeEnabled.value && schedule.relativeHour != null) {
                 PlaybackLogger.logEvent(getApplication(), "알람 [${schedule.title}] 상대 시간 리셋 -> 절대 시간 복구")
             }
             repository.resetRelativeTime(schedule)
@@ -1519,20 +1434,11 @@ class SoundViewModel(
                 }
             }
             editor.apply()
+            appSettingsRepository.refreshAll()
 
-            _themeMode.value = runCatching { prefs.getInt("themeMode", 0) }.getOrDefault(0).coerceIn(0, 2)
-            _dynamicColorEnabled.value = runCatching { prefs.getBoolean("dynamicColorEnabled", true) }.getOrDefault(true)
-            _defaultVibrate.value = runCatching { prefs.getBoolean("defaultVibrate", true) }.getOrDefault(true)
-            _defaultVolume.value = runCatching { prefs.getFloat("defaultVolume", 0.8f) }.getOrDefault(0.8f).coerceIn(0f, 1f)
-            _rememberGroupTimeoutMinutes.value = runCatching { prefs.getInt("rememberGroupTimeoutMinutes", 5) }.getOrDefault(5).coerceAtLeast(0)
-            _enableTempSaveSettings.value = runCatching { prefs.getBoolean("enableTempSaveSettings", true) }.getOrDefault(true)
             _playbackLoggingEnabled.value = runCatching { prefs.getBoolean("playback_logging_enabled", false) }.getOrDefault(false)
             _logCategoryStates.value = loadLogCategoryStatesFromPrefs()
             _playbackLoggingAppend.value = runCatching { prefs.getBoolean("playback_logging_append", false) }.getOrDefault(false)
-            _developerModeEnabled.value = runCatching { prefs.getBoolean("developer_mode_enabled", false) }.getOrDefault(false)
-            _blockNotificationSettingsRedirect.value = runCatching { prefs.getBoolean("block_notification_settings_redirect", false) }.getOrDefault(false)
-            _liveNotificationsEnabled.value = runCatching { prefs.getBoolean("live_notifications_enabled", true) }.getOrDefault(true)
-            _devDisableLiveNotifications.value = runCatching { prefs.getBoolean("dev_disable_live_notifications", false) }.getOrDefault(false)
             _autoSelectAmPmInEditor.value = runCatching { prefs.getBoolean("auto_select_am_pm_in_editor", false) }.getOrDefault(false)
             _showBtMacInEditor.value = runCatching { prefs.getBoolean("show_bt_mac_in_editor", true) }.getOrDefault(true)
             _testGroupPositionMode.value = runCatching { prefs.getString("test_group_position_mode", "BOTTOM") }.getOrNull() ?: "BOTTOM"
@@ -1540,15 +1446,6 @@ class SoundViewModel(
             _enableHapticOnToggle.value = runCatching { prefs.getBoolean("enableHapticOnToggle", true) }.getOrDefault(true)
             _globalSearchEnabled.value = runCatching { prefs.getBoolean("globalSearchEnabled", false) }.getOrDefault(false)
             _gestureSearchEnabled.value = runCatching { prefs.getBoolean("gestureSearchEnabled", true) }.getOrDefault(true)
-            _progressAllDisplayMode.value = com.example.data.model.progress.ProgressAllDisplayMode.fromKey(
-                runCatching { prefs.getString("progressAllDisplayMode", com.example.data.model.progress.ProgressAllDisplayMode.SIDE_BY_SIDE.name) }.getOrNull()
-            )
-            _progressPrimaryFirstType.value = runCatching {
-                com.example.data.model.progress.MaterialType.valueOf(
-                    prefs.getString("progressPrimaryFirstType", com.example.data.model.progress.MaterialType.COURSE.name)
-                        ?: com.example.data.model.progress.MaterialType.COURSE.name
-                )
-            }.getOrDefault(com.example.data.model.progress.MaterialType.COURSE)
             _ambientEnabled.value = runCatching { prefs.getBoolean("ambientEnabled", true) }.getOrDefault(true)
             _ambientIntensity.value = runCatching { prefs.getFloat("ambientIntensity", 1.0f) }.getOrDefault(1.0f).coerceIn(0.1f, 2.0f)
             _ambientColorPalette.value = runCatching { prefs.getInt("ambientColorPalette", 0) }.getOrDefault(0).coerceAtLeast(0)
@@ -1681,7 +1578,9 @@ class SoundViewModel(
                         materials = dao.getAllLearningMaterialsOnce(),
                         records = dao.getAllLearningRecordsOnce(),
                         recordSubjects = dao.getAllRecordSubjectsOnce(),
-                        studyPlans = dao.getAllStudyPlansOnce()
+                        studyPlans = dao.getAllStudyPlansOnce(),
+                        studyPlanItems = dao.getAllStudyPlanItemsOnce(),
+                        migrationQuarantines = dao.getAllQuarantinesOnce()
                     )
                     val sqlDb = runCatching { db.openHelper.writableDatabase }.getOrNull()
                     bundle to sqlDb
@@ -1875,7 +1774,9 @@ class SoundViewModel(
                                 materials = learningBundle.materials,
                                 records = learningBundle.records,
                                 recordSubjects = learningBundle.recordSubjects,
-                                studyPlans = learningBundle.studyPlans
+                                studyPlans = learningBundle.studyPlans,
+                                studyPlanItems = learningBundle.studyPlanItems,
+                                quarantines = learningBundle.migrationQuarantines
                             )
                         } else {
                             dao.replaceAllLearningDataTransactional(
@@ -1887,7 +1788,9 @@ class SoundViewModel(
                                 materials = learningBundle.materials,
                                 records = learningBundle.records,
                                 recordSubjects = learningBundle.recordSubjects,
-                                studyPlans = learningBundle.studyPlans
+                                studyPlans = learningBundle.studyPlans,
+                                studyPlanItems = learningBundle.studyPlanItems,
+                                quarantines = learningBundle.migrationQuarantines
                             )
                         }
                         dao.upsertMigrationState(
@@ -2047,18 +1950,7 @@ class SoundViewModel(
     }
 
     fun saveSchedule(schedule: SoundSchedule) {
-        lastSavedActiveDays = schedule.activeDays
-        lastSavedGroupId = schedule.groupId
-        lastSavedSoundUri = schedule.soundUri
-        lastSavedSoundTitle = schedule.soundTitle
-        lastSavedVolume = schedule.volume
-        lastSavedVibrate = schedule.vibrate
-        lastSavedAudioDevice = schedule.audioOutputDevice
-        lastSavedRepeatCount = schedule.repeatCount
-        lastSavedHour = schedule.hour
-        lastSavedMinute = schedule.minute
-        lastSavedReservationType = schedule.normalizedReservationType()
-        lastSavedGroupTimestamp = System.currentTimeMillis()
+        scheduleDraftRepository.saveFromSchedule(schedule)
 
         viewModelScope.launch(Dispatchers.IO) {
             val finalSchedule = schedule.copy(
@@ -2072,12 +1964,12 @@ class SoundViewModel(
                     val dataSize = PlaybackLogger.calculateEstimatedRamUsage(finalSchedule)
                     PlaybackLogger.logEventIfEnabled(application, "DATA_SIZE: 알람 추가 완료 (추정 용량: ${dataSize} Bytes)")
                 }
-                if (_developerModeEnabled.value) {
+                if (developerModeEnabled.value) {
                     PlaybackLogger.logEventIfEnabled(getApplication(), "ALARM_EDIT: 새 알람 생성: ${finalSchedule.title} (${finalSchedule.absoluteHour}:${finalSchedule.absoluteMinute})")
                 }
                 repository.insertSchedule(finalSchedule)
             } else {
-                if (_developerModeEnabled.value) {
+                if (developerModeEnabled.value) {
                     PlaybackLogger.logEventIfEnabled(getApplication(), "ALARM_EDIT: 알람 수정: ${finalSchedule.title} -> 절대 시간 [${finalSchedule.absoluteHour}:${finalSchedule.absoluteMinute}] 설정")
                 }
                 repository.updateSchedule(finalSchedule)
@@ -2149,7 +2041,7 @@ class SoundViewModel(
                         val nh = positiveMins / 60
                         val nm = positiveMins % 60
                         
-                        if (_developerModeEnabled.value) {
+                        if (developerModeEnabled.value) {
                             PlaybackLogger.logEvent(context, "알람 [${schedule.title}] 상대 시간 설정: 각 알람 기준 (${baseH}:${baseM} +${offsetMinutes}분) -> $nh:$nm")
                         }
                         
@@ -2195,7 +2087,7 @@ class SoundViewModel(
                             val nh = totalMins / 60
                             val nm = totalMins % 60
                             
-                            if (_developerModeEnabled.value) {
+                            if (developerModeEnabled.value) {
                                 PlaybackLogger.logEvent(context, "알람 [${schedule.title}] 상대 시간 설정: 시간 기준 (간격 유지, 목표 ${safeTargetHour}:${safeTargetMinute}, 차이 +${diffMinutes}분) -> $nh:$nm")
                             }
                             
@@ -2210,7 +2102,7 @@ class SoundViewModel(
                     } else {
                         // 시간 기준 미루기 (옵션: 선택한 알람 모두 동일 시각으로 변경, 예: 23:59)
                         currentSchedules.map { schedule ->
-                            if (_developerModeEnabled.value) {
+                            if (developerModeEnabled.value) {
                                 PlaybackLogger.logEvent(context, "알람 [${schedule.title}] 상대 시간 설정: 시간 기준 (동일 시각 일괄 변경) -> $safeTargetHour:$safeTargetMinute")
                             }
                             
@@ -2236,7 +2128,7 @@ class SoundViewModel(
                         val nh = positiveMins / 60
                         val nm = positiveMins % 60
                         
-                        if (_developerModeEnabled.value) {
+                        if (developerModeEnabled.value) {
                             PlaybackLogger.logEvent(context, "알람 [${schedule.title}] 상대 시간 설정: 현재 시각 기준 +${offsetMinutes}분 -> $nh:$nm")
                         }
                         
@@ -2876,113 +2768,32 @@ class SoundViewModel(
 
     // --- Realtime Timer Control Functions ---
     fun startTimer(seconds: Long, label: String = "타이머") {
-        if (seconds <= 0) return
-        _timerTotalSeconds.value = seconds
-        _timerRemainingSeconds.value = seconds
-        _timerLabel.value = label
-        _isTimerRunning.value = true
-        _isTimerPaused.value = false
-        timerTargetEndTimeMs = System.currentTimeMillis() + seconds * 1000L
-
-        PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_TIMER_START", "타이머 시작: ${seconds}초 ($label)")
-        startTimerTicker()
-    }
-
-    private fun startTimerTicker() {
-        timerJob?.cancel()
-        timerJob = viewModelScope.launch(Dispatchers.IO) {
-            while (_isTimerRunning.value && !_isTimerPaused.value) {
-                val remainingMs = timerTargetEndTimeMs - System.currentTimeMillis()
-                val remainingSec = kotlin.math.max(0L, (remainingMs + 999) / 1000L)
-                _timerRemainingSeconds.value = remainingSec
-                com.example.domain.alarm.TimerCoordinator.updateSnapshot(
-                    isRunning = _isTimerRunning.value,
-                    isPaused = _isTimerPaused.value,
-                    totalSeconds = _timerTotalSeconds.value,
-                    remainingSeconds = remainingSec,
-                    label = _timerLabel.value
-                )
-
-                if (remainingSec <= 0L) {
-                    _isTimerRunning.value = false
-                    _isTimerPaused.value = false
-                    com.example.domain.alarm.TimerCoordinator.updateSnapshot(false, false, _timerTotalSeconds.value, 0L, _timerLabel.value)
-                    PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_TIMER_FINISH", "타이머 완료! 알람 재생")
-                    withContext(Dispatchers.Main) {
-                        testPlaySound("builtin_chime", 0.9f)
-                    }
-                    break
-                }
-                delay(1000L)
-            }
-        }
+        timerRuntimeController.startCountdown(seconds, label)
     }
 
     fun pauseTimer() {
-        _isTimerPaused.value = true
-        timerJob?.cancel()
-        val remainingMs = kotlin.math.max(0L, timerTargetEndTimeMs - System.currentTimeMillis())
-        _timerRemainingSeconds.value = (remainingMs + 999) / 1000L
-        com.example.domain.alarm.TimerCoordinator.updateSnapshot(
-            isRunning = _isTimerRunning.value,
-            isPaused = true,
-            totalSeconds = _timerTotalSeconds.value,
-            remainingSeconds = _timerRemainingSeconds.value,
-            label = _timerLabel.value
-        )
-        PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_TIMER_PAUSE", "타이머 일시정지 (${_timerRemainingSeconds.value}초 남음)")
+        timerRuntimeController.pauseCountdown()
     }
 
     fun resumeTimer() {
-        if (!_isTimerRunning.value) return
-        _isTimerPaused.value = false
-        timerTargetEndTimeMs = System.currentTimeMillis() + _timerRemainingSeconds.value * 1000L
-        PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_TIMER_RESUME", "타이머 재개 (${_timerRemainingSeconds.value}초 남음)")
-        startTimerTicker()
+        timerRuntimeController.resumeCountdown()
     }
 
     fun resetTimer() {
-        timerJob?.cancel()
-        _isTimerRunning.value = false
-        _isTimerPaused.value = false
-        _timerRemainingSeconds.value = 0L
-        _timerTotalSeconds.value = 0L
-        timerTargetEndTimeMs = 0L
-        com.example.domain.alarm.TimerCoordinator.updateSnapshot(false, false, 0L, 0L, _timerLabel.value)
-        PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_TIMER_RESET", "타이머 리셋")
+        timerRuntimeController.resetCountdown()
     }
 
     // --- Realtime Stopwatch Control Functions ---
     fun startStopwatch() {
-        _isStopwatchRunning.value = true
-        stopwatchBaseStartTimeMs = System.currentTimeMillis() - _stopwatchElapsedMillis.value
-        PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_STOPWATCH_START", "스톱워치 측정 시작")
-        startStopwatchTicker()
-    }
-
-    private fun startStopwatchTicker() {
-        stopwatchJob?.cancel()
-        stopwatchJob = viewModelScope.launch(Dispatchers.IO) {
-            while (_isStopwatchRunning.value) {
-                _stopwatchElapsedMillis.value = System.currentTimeMillis() - stopwatchBaseStartTimeMs
-                delay(10L)
-            }
-        }
+        timerRuntimeController.launchStartStopwatch()
     }
 
     fun pauseStopwatch() {
-        _isStopwatchRunning.value = false
-        stopwatchJob?.cancel()
-        _stopwatchElapsedMillis.value = System.currentTimeMillis() - stopwatchBaseStartTimeMs
-        PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_STOPWATCH_PAUSE", "스톱워치 일시정지 (경과: ${_stopwatchElapsedMillis.value}ms)")
+        timerRuntimeController.launchPauseStopwatch()
     }
 
     fun resetStopwatch() {
-        _isStopwatchRunning.value = false
-        stopwatchJob?.cancel()
-        _stopwatchElapsedMillis.value = 0L
-        stopwatchBaseStartTimeMs = 0L
-        PlaybackLogger.logEventIfEnabled(getApplication(), "REALTIME_STOPWATCH_RESET", "스톱워치 리셋")
+        timerRuntimeController.launchCancelStopwatch()
     }
 
     override fun onCleared() {

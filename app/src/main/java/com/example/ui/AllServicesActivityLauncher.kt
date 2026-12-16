@@ -24,6 +24,10 @@ object AllServicesActivityLauncher {
     const val EXTRA_OPEN_INFO_SECTION = "extra_open_info_section"
     const val EXTRA_SUBJECT_ID = "extra_subject_id"
     const val EXTRA_MATERIAL_ID = "extra_material_id"
+    const val EXTRA_PLAN_ID = "extra_plan_id"
+    const val EXTRA_PLAN_ITEM_ID = "extra_plan_item_id"
+    const val EXTRA_CHAPTER_ID = "extra_chapter_id"
+    const val EXTRA_STOPWATCH_LABEL = "extra_stopwatch_label"
     const val EXTRA_SCHEDULE_ITEM = "extra_schedule_management_item"
 
     fun examOperationIntent(
@@ -48,8 +52,47 @@ object AllServicesActivityLauncher {
     fun stopwatchIntent(context: Context): Intent =
         Intent(context, StopwatchActivity::class.java)
 
+    fun stopwatchForPlanItemIntent(
+        context: Context,
+        planId: String?,
+        planItemId: String?,
+        subjectId: String? = null,
+        materialId: String? = null,
+        chapterId: String? = null,
+        label: String = ""
+    ): Intent = Intent(context, StopwatchActivity::class.java).apply {
+        if (!planId.isNullOrBlank()) putExtra(EXTRA_PLAN_ID, planId)
+        if (!planItemId.isNullOrBlank()) putExtra(EXTRA_PLAN_ITEM_ID, planItemId)
+        if (!subjectId.isNullOrBlank()) putExtra(EXTRA_SUBJECT_ID, subjectId)
+        if (!materialId.isNullOrBlank()) putExtra(EXTRA_MATERIAL_ID, materialId)
+        if (!chapterId.isNullOrBlank()) putExtra(EXTRA_CHAPTER_ID, chapterId)
+        if (label.isNotBlank()) putExtra(EXTRA_STOPWATCH_LABEL, label)
+    }
+
     fun launchStopwatch(context: Context) {
         context.startActivity(stopwatchIntent(context))
+    }
+
+    fun launchStopwatchForPlanItem(
+        context: Context,
+        planId: String?,
+        planItemId: String?,
+        subjectId: String? = null,
+        materialId: String? = null,
+        chapterId: String? = null,
+        label: String = ""
+    ) {
+        context.startActivity(
+            stopwatchForPlanItemIntent(
+                context = context,
+                planId = planId,
+                planItemId = planItemId,
+                subjectId = subjectId,
+                materialId = materialId,
+                chapterId = chapterId,
+                label = label
+            )
+        )
     }
 
     fun studyPlanIntent(context: Context): Intent =

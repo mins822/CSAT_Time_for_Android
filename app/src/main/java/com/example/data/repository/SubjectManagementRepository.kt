@@ -16,7 +16,10 @@ import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSourceType
 import com.example.data.model.subject.LearningRecordSubjectEntity
 import com.example.data.model.subject.MaterialRelationType
+import com.example.data.model.subject.MigrationQuarantineEntity
 import com.example.data.model.subject.StudyPlanEntity
+import com.example.data.model.subject.StudyPlanItemEntity
+import com.example.data.model.subject.StudyPlanItemProgress
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectDeleteImpact
@@ -32,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -63,6 +67,11 @@ class SubjectManagementRepository(
     val allLearningRecords: Flow<List<LearningRecordEntity>> = dao.observeAllLearningRecords()
     val allRecordSubjects: Flow<List<LearningRecordSubjectEntity>> = dao.observeAllRecordSubjects()
     val allStudyPlans: Flow<List<StudyPlanEntity>> = dao.observeAllStudyPlans()
+    val allStudyPlanItems: Flow<List<StudyPlanItemEntity>> = dao.observeAllStudyPlanItems()
+    val studyPlanItemProgressMap: Flow<Map<String, StudyPlanItemProgress>> =
+        dao.observeStudyPlanItemProgress().map { list -> list.associateBy { it.planItemId } }
+    val unresolvedQuarantines: Flow<List<MigrationQuarantineEntity>> = dao.observeUnresolvedQuarantines()
+    val unresolvedQuarantineCount: Flow<Int> = dao.observeUnresolvedQuarantineCount()
     val materials: StateFlow<List<LearningMaterialItem>> = progressRepository.materials
 
     private val progressListener = object : ProgressMaterialChangeListener {
@@ -107,6 +116,9 @@ class SubjectManagementRepository(
 
     fun observeChapterProgressBySubject(subjectId: String): Flow<List<SubjectChapterProgressEntity>> =
         dao.observeChapterProgressBySubject(subjectId)
+
+    fun observeStudyPlanItemsByPlan(planId: String): Flow<List<StudyPlanItemEntity>> =
+        dao.observeStudyPlanItemsByPlan(planId)
 
     // =========================================================================
     // 1. 과목 구성 관리 (표준 교육과정 추가 / 사용자 정의 추가 / 진도 관리에서 가져오기)
@@ -252,7 +264,9 @@ class SubjectManagementRepository(
             }
         }
 
-        migrateLegacyProgressMaterials()
+        imported.forEach { subj ->
+            syncRelationsForSubjectFromProgress(subj.id)
+        }
         return imported
     }
 
@@ -499,7 +513,8 @@ class SubjectManagementRepository(
         memo: String? = null,
         logDate: String? = null,
         amountStudied: Int = 0,
-        planId: String? = null
+        planId: String? = null,
+        planItemId: String? = null
     ): LearningRecordEntity {
         val now = System.currentTimeMillis()
         val resolvedDate = logDate?.trim()?.takeIf { it.isNotEmpty() } ?: formatKstDate(now)
@@ -519,19 +534,20 @@ class SubjectManagementRepository(
             createdAt = now,
             logDate = resolvedDate,
             memo = resolvedMemo,
-            sourceType = if (planId != null) {
+            sourceType = if (planId != null || planItemId != null) {
                 LearningRecordSourceType.STUDY_PLAN.name
             } else {
                 LearningRecordSourceType.DIRECT.name
             },
-            planId = planId
+            planId = planId,
+            planItemId = planItemId
         )
         dao.upsertLearningRecordWithSubjects(record)
         return record
     }
 
     // =========================================================================
-    // 5. 학습 계획(StudyPlan) 관리
+    // 5. 학습 계획(StudyPlan · StudyPlanItem) 관리
     // =========================================================================
 
     suspend fun addStudyPlan(
@@ -545,12 +561,16 @@ class SubjectManagementRepository(
         memo: String? = null
     ): StudyPlanEntity {
         val now = System.currentTimeMillis()
+        val planId = "plan_${UUID.randomUUID().toString().take(8)}"
+        val cleanSubj = subjectId?.takeIf { it.isNotBlank() }
+        val cleanMat = materialId?.takeIf { it.isNotBlank() }
+        val cleanChap = chapterId?.takeIf { it.isNotBlank() }
         val plan = StudyPlanEntity(
-            id = "plan_${UUID.randomUUID().toString().take(8)}",
+            id = planId,
             title = title.trim(),
-            subjectId = subjectId?.takeIf { it.isNotBlank() },
-            materialId = materialId?.takeIf { it.isNotBlank() },
-            chapterId = chapterId?.takeIf { it.isNotBlank() },
+            subjectId = cleanSubj,
+            materialId = cleanMat,
+            chapterId = cleanChap,
             targetDate = targetDate,
             plannedDurationMinutes = plannedDurationMinutes.coerceAtLeast(0),
             plannedAmount = plannedAmount.coerceAtLeast(0),
@@ -560,6 +580,21 @@ class SubjectManagementRepository(
             updatedAt = now
         )
         dao.upsertStudyPlan(plan)
+        if (cleanSubj != null || cleanMat != null || cleanChap != null ||
+            plannedDurationMinutes > 0 || plannedAmount > 0
+        ) {
+            val defaultItem = StudyPlanItemEntity(
+                id = "item_$planId",
+                planId = planId,
+                subjectId = cleanSubj,
+                materialId = cleanMat,
+                chapterId = cleanChap,
+                plannedDurationMinutes = plannedDurationMinutes.coerceAtLeast(0),
+                targetAmount = plannedAmount.coerceAtLeast(0),
+                sortOrder = 0
+            )
+            dao.upsertStudyPlanItem(defaultItem)
+        }
         return plan
     }
 
@@ -573,12 +608,48 @@ class SubjectManagementRepository(
         return updated
     }
 
+    suspend fun addStudyPlanItem(
+        planId: String,
+        subjectId: String? = null,
+        materialId: String? = null,
+        chapterId: String? = null,
+        plannedDurationMinutes: Int = 30,
+        plannedAmount: Int = 0
+    ): StudyPlanItemEntity {
+        val existingCount = dao.getStudyPlanItemsByPlanOnce(planId).size
+        val item = StudyPlanItemEntity(
+            id = "item_${UUID.randomUUID().toString().take(8)}",
+            planId = planId,
+            subjectId = subjectId?.takeIf { it.isNotBlank() },
+            materialId = materialId?.takeIf { it.isNotBlank() },
+            chapterId = chapterId?.takeIf { it.isNotBlank() },
+            plannedDurationMinutes = plannedDurationMinutes.coerceAtLeast(0),
+            targetAmount = plannedAmount.coerceAtLeast(0),
+            sortOrder = existingCount
+        )
+        dao.upsertStudyPlanItem(item)
+        return item
+    }
+
+    suspend fun updateStudyPlanItem(item: StudyPlanItemEntity) {
+        dao.upsertStudyPlanItem(
+            item.copy(
+                plannedDurationMinutes = item.plannedDurationMinutes.coerceAtLeast(0),
+                targetAmount = item.targetAmount.coerceAtLeast(0)
+            )
+        )
+    }
+
+    suspend fun deleteStudyPlanItem(itemId: String) {
+        dao.deleteStudyPlanItemTransactional(itemId)
+    }
+
     suspend fun toggleStudyPlanCompleted(planId: String, isCompleted: Boolean) {
         dao.setStudyPlanCompleted(planId, isCompleted, System.currentTimeMillis())
     }
 
     suspend fun deleteStudyPlan(planId: String) {
-        dao.deleteStudyPlanById(planId)
+        dao.deleteStudyPlanTransactional(planId)
     }
 
     /**

@@ -93,7 +93,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_14_15,
                 AppDatabase.MIGRATION_15_16,
                 AppDatabase.MIGRATION_16_17,
-                AppDatabase.MIGRATION_17_18
+                AppDatabase.MIGRATION_17_18,
+                AppDatabase.MIGRATION_18_19
             )
             .allowMainThreadQueries()
             .build()
@@ -128,10 +129,13 @@ class AppDatabaseMigrationTest {
                 recordSubjects.map { it.recordId to it.subjectId }.toSet()
             )
 
-            // v18 신규 테이블(learning_materials, study_plans, migration_state) 정상 동작 확인
+            // v18/v19 신규 테이블 정상 동작 확인
             assertTrue(subjectDao.getAllLearningMaterialsOnce().isEmpty())
             assertTrue(subjectDao.getAllStudyPlansOnce().isEmpty())
+            assertTrue(subjectDao.getAllStudyPlanItemsOnce().isEmpty())
             assertTrue(subjectDao.getAllMigrationStatesOnce().isEmpty())
+            assertTrue(subjectDao.getAllQuarantinesOnce().isEmpty())
+            assertTrue(subjectDao.getActiveTimerSessionsOnce().isEmpty())
         } finally {
             roomDb.close()
         }
@@ -182,9 +186,9 @@ class AppDatabaseMigrationTest {
         v17Db.close()
         helper.close()
 
-        // MIGRATION_17_18 실행
+        // MIGRATION_17_18 + MIGRATION_18_19 실행
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_17_18)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19)
             .allowMainThreadQueries()
             .build()
 
@@ -225,6 +229,166 @@ class AppDatabaseMigrationTest {
             assertEquals(123456789L, retrieved?.updatedAt)
         } finally {
             roomDb.close()
+        }
+    }
+
+    @Test
+    fun migrate17To18_preservesMalformedOrConflictingStudyLogs_generatesDeterministicIds_andBackfillsBlanks() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = tempFolder.newFile("migration_v17_v18_hardened.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(17) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                createV16Schema(db)
+                AppDatabase.MIGRATION_16_17.migrate(db)
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(callback)
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val v17Db = helper.writableDatabase
+
+        // 1) 손상 JSON 자료 (원본 보존 대상)
+        v17Db.execSQL(
+            """
+            INSERT INTO `learning_materials` (`id`, `materialType`, `title`, `institution`, `instructor`, `totalCount`, `completedCount`, `problemTotalCount`, `problemCompletedCount`, `quickActionTargetsJson`, `presetKindsJson`, `customKind`, `selectedAreasJson`, `selectedSubjectIdsJson`, `selectedChapterIdsBySubjectJson`, `linkedMaterialIdsJson`, `studyLogsJson`, `createdAt`, `updatedAt`)
+            VALUES ('mat_corrupt', 'BOOK', '손상자료', '', '', 10, 0, 0, 0, '[]', '[]', '', '["MATH"]', '["math_1"]', '{}', '[]', 'not-valid-json', 1765411200000, 1765411200000)
+            """.trimIndent()
+        )
+        // 2) ID 누락 로그 자료 (결정적 legacy_log_<hex16> ID 생성 + 검증 후 비움)
+        val noIdLogs = """[{"date":"2026-12-12","amountStudied":4,"studyDurationMinutes":25,"studyContent":"해시ID 테스트","memo":"해시메모","createdAt":1765500000000}]"""
+        v17Db.execSQL(
+            """
+            INSERT INTO `learning_materials` (`id`, `materialType`, `title`, `institution`, `instructor`, `totalCount`, `completedCount`, `problemTotalCount`, `problemCompletedCount`, `quickActionTargetsJson`, `presetKindsJson`, `customKind`, `selectedAreasJson`, `selectedSubjectIdsJson`, `selectedChapterIdsBySubjectJson`, `linkedMaterialIdsJson`, `studyLogsJson`, `createdAt`, `updatedAt`)
+            VALUES ('mat_noid', 'BOOK', '아이디누락교재', '', '', 20, 4, 0, 0, '[]', '[]', '', '["MATH"]', '["math_1"]', '{}', '[]', '$noIdLogs', 1765500000000, 1765500000000)
+            """.trimIndent()
+        )
+        // 3) 기존 레코드와 동일 ID 충돌 자료 (기존 값 보존 + 빈 필드만 보완 + 원본 JSON 보존)
+        val conflictLogs = """[{"id":"rec_collide_1","date":"2026-12-15","amountStudied":9,"studyDurationMinutes":90,"studyContent":"보완내용","memo":"새메모","createdAt":1765600000000}]"""
+        v17Db.execSQL(
+            """
+            INSERT INTO `learning_materials` (`id`, `materialType`, `title`, `institution`, `instructor`, `totalCount`, `completedCount`, `problemTotalCount`, `problemCompletedCount`, `quickActionTargetsJson`, `presetKindsJson`, `customKind`, `selectedAreasJson`, `selectedSubjectIdsJson`, `selectedChapterIdsBySubjectJson`, `linkedMaterialIdsJson`, `studyLogsJson`, `createdAt`, `updatedAt`)
+            VALUES ('mat_conflict', 'BOOK', '충돌교재', '', '', 20, 1, 0, 0, '[]', '[]', '', '["MATH"]', '["math_1"]', '{}', '[]', '$conflictLogs', 1765600000000, 1765600000000)
+            """.trimIndent()
+        )
+        v17Db.execSQL(
+            """
+            INSERT INTO `learning_records` (`id`, `materialId`, `materialTitleSnapshot`, `subjectId`, `linkedSubjectIdsCsv`, `chapterId`, `startedAt`, `completedAt`, `durationSeconds`, `amountStudied`, `content`, `createdAt`, `logDate`, `memo`)
+            VALUES ('rec_collide_1', 'mat_conflict', '충돌교재', 'math_1', 'math_1', NULL, NULL, 1765600000000, 1800, 2, NULL, 1765600000000, '2026-12-10', '기존메모')
+            """.trimIndent()
+        )
+        v17Db.close()
+        helper.close()
+
+        val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val dao = roomDb.subjectManagementDao()
+            val materialsById = dao.getAllLearningMaterialsOnce().associateBy { it.id }
+
+            // 손상 JSON과 충돌 자료는 studyLogsJson이 비워지지 않고 원본 보존
+            assertEquals("not-valid-json", materialsById.getValue("mat_corrupt").studyLogsJson)
+            assertEquals(conflictLogs, materialsById.getValue("mat_conflict").studyLogsJson)
+            // 정상 검증 통과 자료만 '[]'로 정리
+            assertEquals("[]", materialsById.getValue("mat_noid").studyLogsJson)
+
+            val recordsById = dao.getAllLearningRecordsOnce().associateBy { it.id }
+            val generatedRec = recordsById.values.firstOrNull { it.materialId == "mat_noid" }
+            assertTrue(generatedRec != null && generatedRec.id.startsWith("legacy_log_"))
+            assertEquals("해시ID 테스트", generatedRec?.content)
+
+            // 충돌 레코드: 기존 logDate/memo는 절대 덮어쓰지 않고 null이었던 content만 보완됨
+            val collided = recordsById.getValue("rec_collide_1")
+            assertEquals("2026-12-10", collided.logDate)
+            assertEquals("기존메모", collided.memo)
+            assertEquals("보완내용", collided.content)
+
+            val migrationState = dao.getMigrationState("v17_18_study_logs")
+            assertEquals(
+                com.example.data.model.subject.MigrationStateStatus.COMPLETED_WITH_ISSUES,
+                migrationState?.status
+            )
+        } finally {
+            roomDb.close()
+        }
+    }
+
+    @Test
+    fun migrate18To19_convertsSingleLinkPlansToItems_andInitializesTimerAndQuarantineTables() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = tempFolder.newFile("migration_v18_v19.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(18) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                createV16Schema(db)
+                AppDatabase.MIGRATION_16_17.migrate(db)
+                AppDatabase.MIGRATION_17_18.migrate(db)
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(callback)
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val v18Db = helper.writableDatabase
+
+        v18Db.execSQL(
+            """
+            INSERT INTO `study_plans` (`id`, `title`, `subjectId`, `materialId`, `chapterId`, `targetDate`, `plannedDurationMinutes`, `plannedAmount`, `isCompleted`, `memo`, `createdAt`, `updatedAt`)
+            VALUES ('plan_linked', '수특 미적분 15제', 'math_calc', 'mat_1', NULL, NULL, 50, 15, 0, '메모1', 1000, 1000),
+                   ('plan_unlinked', '자율 복습', NULL, NULL, NULL, NULL, 30, 0, 0, NULL, 1000, 1000)
+            """.trimIndent()
+        )
+        v18Db.close()
+        helper.close()
+
+        val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(AppDatabase.MIGRATION_18_19)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val dao = roomDb.subjectManagementDao()
+            val items = dao.getAllStudyPlanItemsOnce()
+            assertEquals(1, items.size)
+            val converted = items.first()
+            assertEquals("item_plan_linked", converted.id)
+            assertEquals("plan_linked", converted.planId)
+            assertEquals("math_calc", converted.subjectId)
+            assertEquals("mat_1", converted.materialId)
+            assertEquals(15, converted.targetAmount)
+            assertEquals("COUNT", converted.targetUnit)
+            assertEquals(50, converted.plannedDurationMinutes)
+        } finally {
+            roomDb.close()
+        }
+    }
+
+    @Test
+    fun schemaJsonFiles16Through19_existAndHaveValidVersions() {
+        val candidateRoots = listOf(
+            java.io.File("schemas/com.example.data.local.AppDatabase"),
+            java.io.File("app/schemas/com.example.data.local.AppDatabase")
+        )
+        val schemaDir = candidateRoots.firstOrNull { it.exists() && it.isDirectory }
+        assertTrue("schemas directory should exist", schemaDir != null)
+        listOf(16, 17, 18, 19).forEach { ver ->
+            val file = java.io.File(schemaDir, "$ver.json")
+            assertTrue("${file.name} should exist", file.exists())
+            val json = org.json.JSONObject(file.readText(Charsets.UTF_8))
+            assertEquals(1, json.getInt("formatVersion"))
+            assertEquals(ver, json.getJSONObject("database").getInt("version"))
         }
     }
 

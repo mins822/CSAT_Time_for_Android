@@ -30,6 +30,7 @@ import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.EditNote
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -72,6 +73,7 @@ import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.UserSubjectEntity
 import com.example.data.repository.SubjectManagementRepository
+import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.components.ClothLiftShape
 import com.example.utils.tr
 import kotlinx.coroutines.launch
@@ -130,10 +132,13 @@ internal fun StudyPlanPane(
     val repository = remember(context) { SubjectManagementRepository.getInstance(context) }
 
     val plans by repository.allStudyPlans.collectAsState(initial = emptyList())
+    val planItems by repository.allStudyPlanItems.collectAsState(initial = emptyList())
+    val itemProgressMap by repository.studyPlanItemProgressMap.collectAsState(initial = emptyMap())
     val subjects by repository.allSubjects.collectAsState(initial = emptyList())
     val materials by repository.materials.collectAsState()
     val chapters by repository.allChapters.collectAsState(initial = emptyList())
 
+    val itemsByPlanId = remember(planItems) { planItems.groupBy { it.planId } }
     val subjectById = remember(subjects) { subjects.associateBy { it.id } }
     val materialById = remember(materials) { materials.associateBy { it.id } }
     val chapterById = remember(chapters) { chapters.associateBy { it.id } }
@@ -351,9 +356,12 @@ internal fun StudyPlanPane(
                     verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
                     filteredPlans.forEach { plan ->
-                        val linkedSubject = plan.subjectId?.let { subjectById[it] }
-                        val linkedMaterial = plan.materialId?.let { materialById[it] }
-                        val linkedChapter = plan.chapterId?.let { chapterById[it] }
+                        val itemsForPlan = itemsByPlanId[plan.id].orEmpty()
+                        val primaryItem = itemsForPlan.firstOrNull()
+                        val linkedSubject = (primaryItem?.subjectId ?: plan.subjectId)?.let { subjectById[it] }
+                        val linkedMaterial = (primaryItem?.materialId ?: plan.materialId)?.let { materialById[it] }
+                        val linkedChapter = (primaryItem?.chapterId ?: plan.chapterId)?.let { chapterById[it] }
+                        val completedSeconds = itemsForPlan.sumOf { itemProgressMap[it.id]?.completedSeconds ?: 0L }
 
                         SettingsClothSubTile(
                             id = "study_plan_item_${plan.id}",
@@ -400,6 +408,7 @@ internal fun StudyPlanPane(
                                         linkedChapter?.let { add(it.name) }
                                         linkedMaterial?.let { add(it.title) }
                                         if (plan.plannedDurationMinutes > 0) add(tr("${plan.plannedDurationMinutes}분", "${plan.plannedDurationMinutes}m"))
+                                        if (completedSeconds > 0L) add(tr("누적 ${completedSeconds / 60L}분", "Logged ${completedSeconds / 60L}m"))
                                         if (plan.plannedAmount > 0) add(tr("${plan.plannedAmount}단위", "${plan.plannedAmount} units"))
                                         plan.targetDate?.let { add(formatKstDateLabel(it)) }
                                     }
@@ -423,6 +432,29 @@ internal fun StudyPlanPane(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        AllServicesActivityLauncher.launchStopwatchForPlanItem(
+                                            context = context,
+                                            planId = plan.id,
+                                            planItemId = primaryItem?.id,
+                                            subjectId = primaryItem?.subjectId ?: plan.subjectId,
+                                            materialId = primaryItem?.materialId ?: plan.materialId,
+                                            chapterId = primaryItem?.chapterId ?: plan.chapterId,
+                                            label = plan.title
+                                        )
+                                    },
+                                    modifier = Modifier
+                                        .minimumInteractiveComponentSize()
+                                        .testTag("study_plan_stopwatch_${plan.id}")
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Timer,
+                                        contentDescription = tr("스톱워치 시작", "Start Stopwatch"),
+                                        tint = MaterialTheme.colorScheme.primary,
+                                        modifier = Modifier.size(19.dp)
+                                    )
                                 }
                                 IconButton(
                                     onClick = {
@@ -1017,6 +1049,10 @@ internal fun StudyRecordPane(
                                         if (linkedSubjects.isNotEmpty()) add(linkedSubjects.joinToString(", "))
                                         if (!chapterTitle.isNullOrBlank()) add(chapterTitle)
                                         if (rec.amountStudied > 0) add(tr("${rec.amountStudied}단위", "${rec.amountStudied} units"))
+                                        if (rec.planItemId != null || rec.planId != null) add(tr("계획 연동", "Plan Linked"))
+                                        if (rec.sourceType == com.example.data.model.subject.LearningRecordSourceType.STOPWATCH.name) {
+                                            add(tr("스톱워치", "Stopwatch"))
+                                        }
                                         if (rec.isMultiSubjectRecord) add(tr("공유 기록", "Shared"))
                                     }
                                     if (subLineParts.isNotEmpty()) {

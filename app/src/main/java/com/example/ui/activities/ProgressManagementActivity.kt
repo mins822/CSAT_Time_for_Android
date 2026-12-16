@@ -1,12 +1,12 @@
 package com.example.ui.activities
 
-import android.content.Context
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
-import com.example.data.model.progress.MaterialType
-import com.example.data.model.progress.ProgressAllDisplayMode
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.data.local.AppContainer
 import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.FeatureActivityHost
 import com.example.ui.screens.ProgressManagementStandaloneScreen
@@ -18,15 +18,9 @@ class ProgressManagementActivity : ComponentActivity() {
 
         setContent {
             FeatureActivityHost(activity = this) {
-                val prefs = remember { getSharedPreferences("app_settings", Context.MODE_PRIVATE) }
-                val allDisplayMode = remember {
-                    ProgressAllDisplayMode.fromKey(prefs.getString("progressAllDisplayMode", ProgressAllDisplayMode.SIDE_BY_SIDE.name))
-                }
-                val primaryFirstType = remember {
-                    runCatching {
-                        MaterialType.valueOf(prefs.getString("progressPrimaryFirstType", MaterialType.COURSE.name) ?: MaterialType.COURSE.name)
-                    }.getOrDefault(MaterialType.COURSE)
-                }
+                val settingsRepo = remember { AppContainer.get(this@ProgressManagementActivity).appSettingsRepository }
+                val allDisplayMode by settingsRepo.progressAllDisplayMode.collectAsStateWithLifecycle()
+                val primaryFirstType by settingsRepo.progressPrimaryFirstType.collectAsStateWithLifecycle()
 
                 ProgressManagementStandaloneScreen(
                     initialMaterialId = initialMaterialId,

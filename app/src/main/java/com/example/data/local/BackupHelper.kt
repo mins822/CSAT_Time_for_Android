@@ -19,12 +19,15 @@ import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSourceType
 import com.example.data.model.subject.LearningRecordSubjectEntity
+import com.example.data.model.subject.MigrationQuarantineEntity
 import com.example.data.model.subject.StudyPlanEntity
+import com.example.data.model.subject.StudyPlanItemEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectGoalEntity
 import com.example.data.model.subject.UserSubjectEntity
 import com.example.data.model.subject.studyLogToLearningRecordEntity
+import com.example.data.repository.ScheduleDraftRepository
 import com.example.ui.screens.ServiceCategoryId
 import com.example.ui.screens.timer.CsatEmbeddedData
 import com.example.ui.screens.timer.CsatSequenceConfig
@@ -65,10 +68,12 @@ data class LearningBackupBundle(
     val materials: List<LearningMaterialEntity> = emptyList(),
     val records: List<LearningRecordEntity> = emptyList(),
     val recordSubjects: List<LearningRecordSubjectEntity> = emptyList(),
-    val studyPlans: List<StudyPlanEntity> = emptyList()
+    val studyPlans: List<StudyPlanEntity> = emptyList(),
+    val studyPlanItems: List<StudyPlanItemEntity> = emptyList(),
+    val migrationQuarantines: List<MigrationQuarantineEntity> = emptyList()
 ) {
     val totalItemCount: Int
-        get() = subjects.size + materials.size + records.size + studyPlans.size
+        get() = subjects.size + materials.size + records.size + studyPlans.size + studyPlanItems.size
 
     val isEmpty: Boolean
         get() = subjects.isEmpty() &&
@@ -79,7 +84,9 @@ data class LearningBackupBundle(
             materials.isEmpty() &&
             records.isEmpty() &&
             recordSubjects.isEmpty() &&
-            studyPlans.isEmpty()
+            studyPlans.isEmpty() &&
+            studyPlanItems.isEmpty() &&
+            migrationQuarantines.isEmpty()
 }
 
 enum class BackupIntegrityStatus {
@@ -101,7 +108,8 @@ data class BackupManifestFile(
 
 data class BackupManifest(
     val schemaVersion: Int = 2,
-    val roomDbVersion: Int = 18,
+    val backupFormatVersion: Int = 3,
+    val roomDbVersion: Int = 19,
     val createdAtKst: String = "",
     val appVersion: String = "",
     val files: Map<String, BackupManifestFile> = emptyMap()
@@ -145,7 +153,8 @@ object BackupHelper {
         "last_selected_group_id",
         "last_selected_group_timestamp",
         "google_play_premium_entitled",
-        "google_play_premium_purchase_token"
+        "google_play_premium_purchase_token",
+        ScheduleDraftRepository.KEY_SCHEDULE_DRAFT_V1
     )
 
     private val PORTABLE_CSAT_TIMER_KEYS = setOf(
@@ -605,15 +614,17 @@ object BackupHelper {
         val logDate: String? = null,
         val memo: String? = null,
         val sourceType: String? = null,
-        val planId: String? = null
+        val planId: String? = null,
+        val planItemId: String? = null
     ) {
         fun toEntity(now: Long): LearningRecordEntity? {
             val cleanId = id?.trim()?.takeIf { it.isNotEmpty() } ?: return null
             val cleanMatId = materialId?.trim()?.takeIf { it.isNotEmpty() }
             val cleanPlanId = planId?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanPlanItemId = planItemId?.trim()?.takeIf { it.isNotEmpty() }
             val resolvedSourceType = sourceType?.trim()?.takeIf { it.isNotEmpty() }
                 ?: when {
-                    cleanPlanId != null -> LearningRecordSourceType.STUDY_PLAN.name
+                    cleanPlanId != null || cleanPlanItemId != null -> LearningRecordSourceType.STUDY_PLAN.name
                     cleanMatId == null -> LearningRecordSourceType.DIRECT.name
                     else -> LearningRecordSourceType.MATERIAL_LOG.name
                 }
@@ -633,7 +644,8 @@ object BackupHelper {
                 logDate = logDate ?: "",
                 memo = memo,
                 sourceType = resolvedSourceType,
-                planId = cleanPlanId
+                planId = cleanPlanId,
+                planItemId = cleanPlanItemId
             )
         }
     }
@@ -682,7 +694,79 @@ object BackupHelper {
         }
     }
 
+    private data class StudyPlanItemBackupDto(
+        val id: String? = null,
+        val planId: String? = null,
+        val sortOrder: Int? = null,
+        val subjectId: String? = null,
+        val materialId: String? = null,
+        val chapterId: String? = null,
+        val targetAmount: Int? = null,
+        val targetUnit: String? = null,
+        val plannedDurationMinutes: Int? = null,
+        val memo: String? = null
+    ) {
+        fun toEntity(): StudyPlanItemEntity? {
+            val cleanId = id?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            val cleanPlanId = planId?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return StudyPlanItemEntity(
+                id = cleanId,
+                planId = cleanPlanId,
+                sortOrder = (sortOrder ?: 0).coerceAtLeast(0),
+                subjectId = subjectId?.trim()?.takeIf { it.isNotEmpty() },
+                materialId = materialId?.trim()?.takeIf { it.isNotEmpty() },
+                chapterId = chapterId?.trim()?.takeIf { it.isNotEmpty() },
+                targetAmount = (targetAmount ?: 0).coerceAtLeast(0),
+                targetUnit = targetUnit?.trim()?.ifEmpty { "COUNT" } ?: "COUNT",
+                plannedDurationMinutes = (plannedDurationMinutes ?: 0).coerceAtLeast(0),
+                memo = memo
+            )
+        }
+    }
+
+    private data class MigrationQuarantineBackupDto(
+        val id: String? = null,
+        val migrationKey: String? = null,
+        val sourceType: String? = null,
+        val sourceId: String? = null,
+        val sourcePayload: String? = null,
+        val errorCode: String? = null,
+        val errorMessage: String? = null,
+        val createdAt: Long? = null,
+        val resolvedAt: Long? = null
+    ) {
+        fun toEntity(now: Long): MigrationQuarantineEntity? {
+            val cleanId = id?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+            return MigrationQuarantineEntity(
+                id = cleanId,
+                migrationKey = migrationKey?.trim()?.ifEmpty { "backup_restore" } ?: "backup_restore",
+                sourceType = sourceType?.trim()?.ifEmpty { "UNKNOWN" } ?: "UNKNOWN",
+                sourceId = sourceId?.trim().orEmpty(),
+                sourcePayload = sourcePayload ?: "",
+                errorCode = errorCode?.trim()?.ifEmpty { "UNKNOWN" } ?: "UNKNOWN",
+                errorMessage = errorMessage ?: "",
+                createdAt = createdAt ?: now,
+                resolvedAt = resolvedAt
+            )
+        }
+    }
+
     fun sanitizeLearningBackupBundle(bundle: LearningBackupBundle): LearningBackupBundle {
+        val now = System.currentTimeMillis()
+        val quarantinesById = linkedMapOf<String, MigrationQuarantineEntity>()
+        (bundle.migrationQuarantines as? List<MigrationQuarantineEntity>).orEmpty().forEach { q ->
+            val qId = (q.id as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@forEach
+            quarantinesById[qId] = q.copy(
+                id = qId,
+                migrationKey = (q.migrationKey as? String)?.trim()?.ifEmpty { "backup_restore" } ?: "backup_restore",
+                sourceType = (q.sourceType as? String)?.trim()?.ifEmpty { "UNKNOWN" } ?: "UNKNOWN",
+                sourceId = (q.sourceId as? String)?.trim().orEmpty(),
+                sourcePayload = (q.sourcePayload as? String) ?: "",
+                errorCode = (q.errorCode as? String)?.trim()?.ifEmpty { "UNKNOWN" } ?: "UNKNOWN",
+                errorMessage = (q.errorMessage as? String) ?: ""
+            )
+        }
+
         val safeSubjects = (bundle.subjects as? List<UserSubjectEntity>).orEmpty().mapNotNull { s ->
             val id = (s.id as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             s.copy(
@@ -742,9 +826,10 @@ object BackupHelper {
             }
             val cleanMatId = rec.materialId?.trim()?.takeIf { it.isNotEmpty() }
             val cleanPlanId = rec.planId?.trim()?.takeIf { it.isNotEmpty() }
+            val cleanPlanItemId = rec.planItemId?.trim()?.takeIf { it.isNotEmpty() }
             val resolvedSourceType = (rec.sourceType as? String)?.trim()?.takeIf { it.isNotEmpty() }
                 ?: when {
-                    cleanPlanId != null -> LearningRecordSourceType.STUDY_PLAN.name
+                    cleanPlanId != null || cleanPlanItemId != null -> LearningRecordSourceType.STUDY_PLAN.name
                     cleanMatId == null -> LearningRecordSourceType.DIRECT.name
                     else -> LearningRecordSourceType.MATERIAL_LOG.name
                 }
@@ -755,11 +840,13 @@ object BackupHelper {
                 linkedSubjectIdsCsv = (rec.linkedSubjectIdsCsv as? String) ?: "",
                 logDate = resolvedLogDate,
                 sourceType = resolvedSourceType,
-                planId = cleanPlanId
+                planId = cleanPlanId,
+                planItemId = cleanPlanItemId
             )
         }
 
-        // v17 이전 백업 JSON의 materials[*].studyLogsJson 잔여 로그를 learning_records 단일 원본으로 통합하고 studyLogsJson 비우기
+        // v17 이전 백업 JSON의 materials[*].studyLogsJson 잔여 로그를 엄격 파싱해 learning_records에 통합하고,
+        // 오류가 없는 자료만 studyLogsJson을 비우며, 파싱 실패/충돌 로그는 격리 테이블에 원본 보존
         val safeMaterials = (bundle.materials as? List<LearningMaterialEntity>).orEmpty().mapNotNull { m ->
             val id = (m.id as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val normalizedMaterial = m.copy(
@@ -777,13 +864,15 @@ object BackupHelper {
                 linkedMaterialIdsJson = (m.linkedMaterialIdsJson as? String)?.ifBlank { "[]" } ?: "[]",
                 studyLogsJson = (m.studyLogsJson as? String)?.ifBlank { "[]" } ?: "[]"
             )
-            val embeddedLogs = LearningMaterialEntityCodec.extractLegacyStudyLogsFromJson(
-                normalizedMaterial.studyLogsJson,
-                normalizedMaterial.createdAt
+            val parseResult = LegacyStudyLogParser.parse(
+                rawStudyLogsJson = normalizedMaterial.studyLogsJson,
+                materialId = normalizedMaterial.id,
+                fallbackCreatedAt = normalizedMaterial.createdAt
             )
-            if (embeddedLogs.isNotEmpty()) {
+            if (parseResult.valid.isNotEmpty()) {
                 val domainMat = LearningMaterialEntityCodec.toDomain(normalizedMaterial)
-                embeddedLogs.forEach { log ->
+                parseResult.valid.forEach { parsed ->
+                    val log = parsed.entry
                     if (log.id !in consolidatedRecordsById) {
                         consolidatedRecordsById[log.id] = studyLogToLearningRecordEntity(
                             material = domainMat,
@@ -792,10 +881,144 @@ object BackupHelper {
                     }
                 }
             }
-            normalizedMaterial.copy(studyLogsJson = "[]")
+            if (parseResult.quarantined.isNotEmpty()) {
+                parseResult.quarantined.forEach { q ->
+                    val qId = "backup_mat_${normalizedMaterial.id}_${q.index}_${q.errorCode}"
+                    quarantinesById[qId] = MigrationQuarantineEntity(
+                        id = qId,
+                        migrationKey = "backup_restore",
+                        sourceType = "BACKUP_MATERIAL_STUDY_LOG",
+                        sourceId = normalizedMaterial.id,
+                        sourcePayload = q.rawPayload,
+                        errorCode = q.errorCode,
+                        errorMessage = q.errorMessage,
+                        createdAt = now
+                    )
+                }
+                normalizedMaterial
+            } else {
+                normalizedMaterial.copy(studyLogsJson = "[]")
+            }
         }
 
-        val safeRecords = consolidatedRecordsById.values.toList()
+        val safeStudyPlans = (bundle.studyPlans as? List<StudyPlanEntity>).orEmpty().mapNotNull { p ->
+            val id = (p.id as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            p.copy(
+                id = id,
+                title = (p.title as? String) ?: "",
+                subjectId = p.subjectId?.trim()?.takeIf { it.isNotEmpty() },
+                materialId = p.materialId?.trim()?.takeIf { it.isNotEmpty() },
+                chapterId = p.chapterId?.trim()?.takeIf { it.isNotEmpty() }
+            )
+        }
+        val validPlanIds = safeStudyPlans.mapTo(hashSetOf()) { it.id }
+
+        val rawItems = (bundle.studyPlanItems as? List<StudyPlanItemEntity>).orEmpty().mapNotNull { item ->
+            val id = (item.id as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            val planId = (item.planId as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
+            item.copy(
+                id = id,
+                planId = planId,
+                subjectId = item.subjectId?.trim()?.takeIf { it.isNotEmpty() },
+                materialId = item.materialId?.trim()?.takeIf { it.isNotEmpty() },
+                chapterId = item.chapterId?.trim()?.takeIf { it.isNotEmpty() },
+                targetUnit = (item.targetUnit as? String)?.trim()?.ifEmpty { "COUNT" } ?: "COUNT"
+            )
+        }
+
+        // FK(StudyPlanItemEntity -> StudyPlanEntity) 위반 방지를 위해 부모 계획이 없는 고아 항목은 격리 후 제외
+        val sanitizedItems = mutableListOf<StudyPlanItemEntity>()
+        rawItems.forEach { item ->
+            if (item.planId !in validPlanIds) {
+                val qId = "backup_orphan_plan_item_${item.id}"
+                quarantinesById[qId] = MigrationQuarantineEntity(
+                    id = qId,
+                    migrationKey = "backup_restore",
+                    sourceType = "BACKUP_STUDY_PLAN_ITEM",
+                    sourceId = item.id,
+                    sourcePayload = gson.toJson(item),
+                    errorCode = "ORPHAN_REFERENCE",
+                    errorMessage = "StudyPlanItem '${item.id}' references missing planId '${item.planId}'",
+                    createdAt = now
+                )
+            } else {
+                sanitizedItems.add(item)
+            }
+        }
+
+        // 구버전(v18 이하) 백업의 단일 연결 study_plans 를 study_plan_items 기본 항목으로 자동 변환
+        val existingItemPlanIds = sanitizedItems.mapTo(hashSetOf()) { it.planId }
+        safeStudyPlans.forEach { plan ->
+            val hasSingleLink = plan.subjectId != null || plan.materialId != null || plan.chapterId != null
+            if (hasSingleLink && plan.id !in existingItemPlanIds) {
+                sanitizedItems.add(
+                    StudyPlanItemEntity(
+                        id = "item_${plan.id}",
+                        planId = plan.id,
+                        sortOrder = 0,
+                        subjectId = plan.subjectId,
+                        materialId = plan.materialId,
+                        chapterId = plan.chapterId,
+                        targetAmount = plan.plannedAmount.coerceAtLeast(0),
+                        targetUnit = "COUNT",
+                        plannedDurationMinutes = plan.plannedDurationMinutes.coerceAtLeast(0),
+                        memo = plan.memo
+                    )
+                )
+            }
+        }
+
+        val validPlanItemIds = sanitizedItems.mapTo(hashSetOf()) { it.id }
+        val validMaterialIds = safeMaterials.mapTo(hashSetOf()) { it.id }
+        val safeRecords = consolidatedRecordsById.values.map { rec ->
+            var cleaned = rec
+            if (safeStudyPlans.isNotEmpty() && cleaned.planId != null && cleaned.planId !in validPlanIds) {
+                val qId = "backup_orphan_record_plan_${cleaned.id}"
+                quarantinesById[qId] = MigrationQuarantineEntity(
+                    id = qId,
+                    migrationKey = "backup_restore",
+                    sourceType = "BACKUP_LEARNING_RECORD",
+                    sourceId = cleaned.id,
+                    sourcePayload = gson.toJson(cleaned),
+                    errorCode = "ORPHAN_REFERENCE",
+                    errorMessage = "LearningRecord '${cleaned.id}' references missing planId '${cleaned.planId}'",
+                    createdAt = now
+                )
+                cleaned = cleaned.copy(planId = null)
+            }
+            if ((safeStudyPlans.isNotEmpty() || sanitizedItems.isNotEmpty()) &&
+                cleaned.planItemId != null &&
+                cleaned.planItemId !in validPlanItemIds
+            ) {
+                val qId = "backup_orphan_record_item_${cleaned.id}"
+                quarantinesById[qId] = MigrationQuarantineEntity(
+                    id = qId,
+                    migrationKey = "backup_restore",
+                    sourceType = "BACKUP_LEARNING_RECORD",
+                    sourceId = cleaned.id,
+                    sourcePayload = gson.toJson(cleaned),
+                    errorCode = "ORPHAN_REFERENCE",
+                    errorMessage = "LearningRecord '${cleaned.id}' references missing planItemId '${cleaned.planItemId}'",
+                    createdAt = now
+                )
+                cleaned = cleaned.copy(planItemId = null)
+            }
+            if (safeMaterials.isNotEmpty() && cleaned.materialId != null && cleaned.materialId !in validMaterialIds) {
+                val qId = "backup_orphan_record_mat_${cleaned.id}"
+                quarantinesById[qId] = MigrationQuarantineEntity(
+                    id = qId,
+                    migrationKey = "backup_restore",
+                    sourceType = "BACKUP_LEARNING_RECORD",
+                    sourceId = cleaned.id,
+                    sourcePayload = gson.toJson(cleaned),
+                    errorCode = "ORPHAN_REFERENCE",
+                    errorMessage = "LearningRecord '${cleaned.id}' references missing materialId '${cleaned.materialId}'",
+                    createdAt = now
+                )
+            }
+            cleaned
+        }
+
         val rawRecordSubjects = (bundle.recordSubjects as? List<LearningRecordSubjectEntity>).orEmpty().mapNotNull { rs ->
             val recId = (rs.recordId as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
             val subjId = (rs.subjectId as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
@@ -809,13 +1032,7 @@ object BackupHelper {
                 }
             }
         }.toList()
-        val safeStudyPlans = (bundle.studyPlans as? List<StudyPlanEntity>).orEmpty().mapNotNull { p ->
-            val id = (p.id as? String)?.trim()?.takeIf { it.isNotEmpty() } ?: return@mapNotNull null
-            p.copy(
-                id = id,
-                title = (p.title as? String) ?: ""
-            )
-        }
+
         return LearningBackupBundle(
             subjects = safeSubjects,
             chapters = safeChapters,
@@ -825,7 +1042,9 @@ object BackupHelper {
             materials = safeMaterials,
             records = safeRecords,
             recordSubjects = safeRecordSubjects,
-            studyPlans = safeStudyPlans
+            studyPlans = safeStudyPlans,
+            studyPlanItems = sanitizedItems,
+            migrationQuarantines = quarantinesById.values.toList()
         )
     }
 
@@ -1172,6 +1391,8 @@ object BackupHelper {
                         writeHashedZipEntry(zos, "data/learning_records.json", gson.toJson(learningData.records).toByteArray(Charsets.UTF_8), manifestFiles)
                         writeHashedZipEntry(zos, "data/record_subjects.json", gson.toJson(learningData.recordSubjects).toByteArray(Charsets.UTF_8), manifestFiles)
                         writeHashedZipEntry(zos, "data/study_plans.json", gson.toJson(learningData.studyPlans).toByteArray(Charsets.UTF_8), manifestFiles)
+                        writeHashedZipEntry(zos, "data/study_plan_items.json", gson.toJson(learningData.studyPlanItems).toByteArray(Charsets.UTF_8), manifestFiles)
+                        writeHashedZipEntry(zos, "data/migration_quarantines.json", gson.toJson(learningData.migrationQuarantines).toByteArray(Charsets.UTF_8), manifestFiles)
 
                         writeHashedZipEntry(
                             zos,
@@ -1199,9 +1420,9 @@ object BackupHelper {
                             zos,
                             "csv/learning_records.csv",
                             buildCsvBytes(
-                                listOf("id", "logDate", "subjectId", "linkedSubjectIdsCsv", "materialId", "materialTitleSnapshot", "durationSeconds", "amountStudied", "content", "memo"),
+                                listOf("id", "logDate", "subjectId", "linkedSubjectIdsCsv", "materialId", "materialTitleSnapshot", "planId", "planItemId", "durationSeconds", "amountStudied", "content", "memo"),
                                 learningData.records.map {
-                                    listOf(it.id, it.logDate, it.subjectId ?: "", it.linkedSubjectIdsCsv, it.materialId ?: "", it.materialTitleSnapshot, it.durationSeconds, it.amountStudied, it.content ?: "", it.memo ?: "")
+                                    listOf(it.id, it.logDate, it.subjectId ?: "", it.linkedSubjectIdsCsv, it.materialId ?: "", it.materialTitleSnapshot, it.planId ?: "", it.planItemId ?: "", it.durationSeconds, it.amountStudied, it.content ?: "", it.memo ?: "")
                                 }
                             ),
                             manifestFiles
@@ -1213,6 +1434,17 @@ object BackupHelper {
                                 listOf("id", "title", "subjectId", "materialId", "chapterId", "targetDate", "plannedDurationMinutes", "plannedAmount", "isCompleted", "memo"),
                                 learningData.studyPlans.map {
                                     listOf(it.id, it.title, it.subjectId ?: "", it.materialId ?: "", it.chapterId ?: "", it.targetDate ?: "", it.plannedDurationMinutes, it.plannedAmount, it.isCompleted, it.memo ?: "")
+                                }
+                            ),
+                            manifestFiles
+                        )
+                        writeHashedZipEntry(
+                            zos,
+                            "csv/study_plan_items.csv",
+                            buildCsvBytes(
+                                listOf("id", "planId", "sortOrder", "subjectId", "materialId", "chapterId", "targetAmount", "targetUnit", "plannedDurationMinutes", "memo"),
+                                learningData.studyPlanItems.map {
+                                    listOf(it.id, it.planId, it.sortOrder, it.subjectId ?: "", it.materialId ?: "", it.chapterId ?: "", it.targetAmount, it.targetUnit, it.plannedDurationMinutes, it.memo ?: "")
                                 }
                             ),
                             manifestFiles
@@ -1230,6 +1462,15 @@ object BackupHelper {
                                 cursor.moveToFirst()
                             }
                             if (snapFile.exists() && snapFile.length() > 0L) {
+                                runCatching {
+                                    android.database.sqlite.SQLiteDatabase.openDatabase(
+                                        snapFile.absolutePath,
+                                        null,
+                                        android.database.sqlite.SQLiteDatabase.OPEN_READWRITE
+                                    ).use { snapDb ->
+                                        snapDb.execSQL("DELETE FROM `timer_sessions`")
+                                    }
+                                }
                                 FileInputStream(snapFile).use { fis ->
                                     streamHashedZipEntry(zos, "snapshot/app.db", fis, manifestFiles)
                                 }
@@ -1307,13 +1548,13 @@ object BackupHelper {
 
                     // 8. README.txt & manifest.json (manifest written LAST with complete SHA-256 table)
                     val readmeText = """
-                        CSAT Time Backup Archive (Format v2)
+                        CSAT Time Backup Archive (Format v3)
                         Created (KST): ${kstNowFormatted("yyyy-MM-dd HH:mm:ss")}
                         
                         - manifest.json        : SHA-256 integrity verification manifest
                         - alarms_backup.json   : Schedules, groups, and audio metadata
-                        - settings_backup.json : Portable app & CSAT bell settings
-                        - data/*.json          : Structured learning management JSON (Restore Source)
+                        - settings_backup.json : Portable app & CSAT bell settings (excludes transient drafts)
+                        - data/*.json          : Structured learning management JSON (Restore Source, incl. study_plan_items & migration_quarantines)
                         - csv/*.csv            : UTF-8 BOM spreadsheets for external viewing (Excel/Sheets)
                         - snapshot/app.db      : SQLite database snapshot (when available on API 30+)
                     """.trimIndent()
@@ -1329,7 +1570,8 @@ object BackupHelper {
                     }.getOrDefault("")
                     val manifest = BackupManifest(
                         schemaVersion = 2,
-                        roomDbVersion = 18,
+                        backupFormatVersion = 3,
+                        roomDbVersion = 19,
                         createdAtKst = kstNowFormatted("yyyy-MM-dd HH:mm:ss"),
                         appVersion = appVersion,
                         files = manifestFiles
@@ -1375,6 +1617,8 @@ object BackupHelper {
         var records: List<LearningRecordEntity>? = null
         var recordSubjects: List<LearningRecordSubjectEntity>? = null
         var studyPlans: List<StudyPlanEntity>? = null
+        var studyPlanItems: List<StudyPlanItemEntity>? = null
+        var migrationQuarantines: List<MigrationQuarantineEntity>? = null
 
         val zipEntries = mutableSetOf<String>()
         val actualHashes = mutableMapOf<String, BackupManifestFile>()
@@ -1499,6 +1743,20 @@ object BackupHelper {
                                                 ) ?: emptyList()
                                                 studyPlans = dtos.mapNotNull { it.toEntity(now) }
                                             }
+                                            normalizedPath == "data/study_plan_items.json" -> {
+                                                val dtos: List<StudyPlanItemBackupDto> = gson.fromJson(
+                                                    text,
+                                                    object : TypeToken<List<StudyPlanItemBackupDto>>() {}.type
+                                                ) ?: emptyList()
+                                                studyPlanItems = dtos.mapNotNull { it.toEntity() }
+                                            }
+                                            normalizedPath == "data/migration_quarantines.json" -> {
+                                                val dtos: List<MigrationQuarantineBackupDto> = gson.fromJson(
+                                                    text,
+                                                    object : TypeToken<List<MigrationQuarantineBackupDto>>() {}.type
+                                                ) ?: emptyList()
+                                                migrationQuarantines = dtos.mapNotNull { it.toEntity(now) }
+                                            }
                                         }
                                     }
                                     if (parseRes.isFailure) {
@@ -1541,7 +1799,8 @@ object BackupHelper {
         }
 
         val hasLearningJson = listOf(
-            subjects, chapters, goals, chapterProgress, materials, relations, records, recordSubjects, studyPlans
+            subjects, chapters, goals, chapterProgress, materials, relations,
+            records, recordSubjects, studyPlans, studyPlanItems, migrationQuarantines
         ).any { it != null }
 
         val learningBundle = if (hasLearningJson) {
@@ -1555,7 +1814,9 @@ object BackupHelper {
                     materials = materials.orEmpty(),
                     records = records.orEmpty(),
                     recordSubjects = recordSubjects.orEmpty(),
-                    studyPlans = studyPlans.orEmpty()
+                    studyPlans = studyPlans.orEmpty(),
+                    studyPlanItems = studyPlanItems.orEmpty(),
+                    migrationQuarantines = migrationQuarantines.orEmpty()
                 )
             )
         } else {
@@ -1611,7 +1872,9 @@ object BackupHelper {
                 materials = dao.getAllLearningMaterialsOnce(),
                 records = dao.getAllLearningRecordsOnce(),
                 recordSubjects = dao.getAllRecordSubjectsOnce(),
-                studyPlans = dao.getAllStudyPlansOnce()
+                studyPlans = dao.getAllStudyPlansOnce(),
+                studyPlanItems = dao.getAllStudyPlanItemsOnce(),
+                migrationQuarantines = dao.getAllQuarantinesOnce()
             )
             if (current.isEmpty) return@withContext null
             val outFile = File(context.applicationContext.filesDir, "pre_restore_learning_backup.json")

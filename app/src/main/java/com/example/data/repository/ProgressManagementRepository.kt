@@ -84,6 +84,27 @@ class ProgressManagementRepository(
 
     private val initialSyncDeferred = CompletableDeferred<Unit>()
     private val changeListeners = CopyOnWriteArrayList<ProgressMaterialChangeListener>()
+    private val writeJobsLock = Any()
+    private val activeWriteJobs = mutableSetOf<kotlinx.coroutines.Job>()
+
+    private fun launchRoomWrite(block: suspend () -> Unit) {
+        val job = persistScope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
+            val self = coroutineContext[kotlinx.coroutines.Job]
+            try {
+                block()
+            } finally {
+                if (self != null) {
+                    synchronized(writeJobsLock) {
+                        activeWriteJobs.remove(self)
+                    }
+                }
+            }
+        }
+        synchronized(writeJobsLock) {
+            activeWriteJobs.add(job)
+        }
+        job.start()
+    }
 
     fun addChangeListener(listener: ProgressMaterialChangeListener) {
         if (!changeListeners.contains(listener)) {
@@ -148,6 +169,11 @@ class ProgressManagementRepository(
 
     suspend fun awaitPendingWrites() {
         if (roomDao == null) return
+        while (true) {
+            val snapshot = synchronized(writeJobsLock) { activeWriteJobs.toList() }
+            if (snapshot.isEmpty()) break
+            snapshot.forEach { it.join() }
+        }
         withContext(persistDispatcher) {}
     }
 
@@ -181,7 +207,7 @@ class ProgressManagementRepository(
 
     fun reloadFromStorage() {
         if (roomDao != null) {
-            persistScope.launch { reloadFromStorageAsync() }
+            launchRoomWrite { reloadFromStorageAsync() }
         } else {
             loadFromDiskSync()
         }
@@ -237,7 +263,7 @@ class ProgressManagementRepository(
             val newRelations = distinctChanged.flatMap { item ->
                 buildMaterialRelationsFor(item, item.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis())
             }
-            persistScope.launch {
+            launchRoomWrite {
                 try {
                     dao.upsertMaterialsWithRelationsAtomic(
                         materials = entities,
@@ -263,7 +289,7 @@ class ProgressManagementRepository(
             val linkedEntities = updatedLinkedItems.map {
                 LearningMaterialEntityCodec.toEntity(it, includeStudyLogsJson = false)
             }
-            persistScope.launch {
+            launchRoomWrite {
                 try {
                     dao.deleteMaterialAtomic(
                         materialId = deletedId,
@@ -286,7 +312,7 @@ class ProgressManagementRepository(
         val dao = roomDao
         if (dao != null) {
             val materialEntity = LearningMaterialEntityCodec.toEntity(updatedItem, includeStudyLogsJson = false)
-            persistScope.launch {
+            launchRoomWrite {
                 try {
                     dao.recordMaterialStudyLogAtomic(
                         updatedMaterial = materialEntity,

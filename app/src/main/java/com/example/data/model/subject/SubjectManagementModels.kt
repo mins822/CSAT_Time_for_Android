@@ -1,8 +1,10 @@
 package com.example.data.model.subject
 
 import androidx.room.Entity
+import androidx.room.ForeignKey
 import androidx.room.Index
 import androidx.room.PrimaryKey
+import com.example.data.local.LegacyStudyLogParser
 import com.example.data.model.progress.CurriculumCatalog
 import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
@@ -214,7 +216,9 @@ data class SubjectChapterProgressEntity(
 enum class LearningRecordSourceType {
     MATERIAL_LOG,
     DIRECT,
-    STUDY_PLAN;
+    STUDY_PLAN,
+    STOPWATCH,
+    BELL_PRACTICE;
 
     companion object {
         fun fromKey(key: String?): LearningRecordSourceType =
@@ -243,6 +247,30 @@ data class MigrationStateEntity(
 )
 
 /**
+ * 마이그레이션/복원 중 발생한 파싱 오류·충돌·고아 참조 격리 테이블 (원본 보존 및 재처리 지원)
+ */
+@Entity(
+    tableName = "migration_quarantine",
+    indices = [
+        Index(value = ["migrationKey"]),
+        Index(value = ["resolvedAt"]),
+        Index(value = ["sourceType", "sourceId"])
+    ]
+)
+data class MigrationQuarantineEntity(
+    @PrimaryKey
+    val id: String,
+    val migrationKey: String,
+    val sourceType: String,
+    val sourceId: String,
+    val sourcePayload: String,
+    val errorCode: String,
+    val errorMessage: String,
+    val createdAt: Long = System.currentTimeMillis(),
+    val resolvedAt: Long? = null
+)
+
+/**
  * F. 실제 학습 활동 기록 (원본 학습 시간은 1건만 저장하고, 복수 과목 연결 시 linkedSubjectIdsCsv로 참조)
  */
 @Entity(
@@ -254,7 +282,8 @@ data class MigrationStateEntity(
         Index(value = ["createdAt"]),
         Index(value = ["logDate"]),
         Index(value = ["sourceType"]),
-        Index(value = ["planId"])
+        Index(value = ["planId"]),
+        Index(value = ["planItemId"])
     ]
 )
 data class LearningRecordEntity(
@@ -274,7 +303,8 @@ data class LearningRecordEntity(
     val logDate: String = "",
     val memo: String? = null,
     val sourceType: String = LearningRecordSourceType.MATERIAL_LOG.name,
-    val planId: String? = null
+    val planId: String? = null,
+    val planItemId: String? = null
 ) {
     val allSubjectIds: Set<String>
         get() = buildSet {
@@ -342,7 +372,7 @@ data class LearningMaterialEntity(
 )
 
 /**
- * I. 학습 계획 Room 엔티티 (과목/자료/단원과 ID 기반 연결)
+ * I. 학습 계획 Room 엔티티 (헤더: 과목/자료/단원과 ID 기반 연결)
  */
 @Entity(
     tableName = "study_plans",
@@ -367,6 +397,72 @@ data class StudyPlanEntity(
     val memo: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val updatedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * J. 학습 계획 세부 항목 (완료량·완료 상태는 저장하지 않고 learning_records.planItemId에서 실시간 집계)
+ */
+@Entity(
+    tableName = "study_plan_items",
+    foreignKeys = [
+        ForeignKey(
+            entity = StudyPlanEntity::class,
+            parentColumns = ["id"],
+            childColumns = ["planId"],
+            onDelete = ForeignKey.CASCADE
+        )
+    ],
+    indices = [
+        Index(value = ["planId", "sortOrder"]),
+        Index(value = ["subjectId"]),
+        Index(value = ["materialId"]),
+        Index(value = ["chapterId"])
+    ]
+)
+data class StudyPlanItemEntity(
+    @PrimaryKey
+    val id: String,
+    val planId: String,
+    val sortOrder: Int = 0,
+    val subjectId: String? = null,
+    val materialId: String? = null,
+    val chapterId: String? = null,
+    val targetAmount: Int = 0,
+    val targetUnit: String = "COUNT",
+    val plannedDurationMinutes: Int = 0,
+    val memo: String? = null
+)
+
+data class StudyPlanItemProgress(
+    val planItemId: String,
+    val completedSeconds: Long,
+    val completedAmount: Int
+)
+
+/**
+ * K. 실행 중 타이머·스톱워치 세션 (복구·학습 연결용 최소 구성, 1초마다 저장 금지)
+ */
+@Entity(
+    tableName = "timer_sessions",
+    indices = [
+        Index(value = ["status"]),
+        Index(value = ["planItemId"])
+    ]
+)
+data class TimerSessionEntity(
+    @PrimaryKey
+    val id: String,
+    val sessionType: String,
+    val status: String,
+    val startedAtEpochMs: Long,
+    val startedAtElapsedMs: Long,
+    val accumulatedMs: Long = 0L,
+    val updatedAt: Long,
+    val planId: String? = null,
+    val planItemId: String? = null,
+    val subjectId: String? = null,
+    val materialId: String? = null,
+    val chapterId: String? = null
 )
 
 fun formatLearningKstDate(timestampMs: Long): String {
@@ -449,7 +545,8 @@ fun studyLogToLearningRecordEntity(
     material: LearningMaterialItem,
     log: com.example.data.model.progress.StudyLogEntry,
     chapterId: String? = null,
-    planId: String? = null
+    planId: String? = null,
+    planItemId: String? = null
 ): LearningRecordEntity {
     val subjectIds = material.selectedSubjectIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
     val resolvedDate = log.date.trim().ifEmpty {
@@ -472,12 +569,13 @@ fun studyLogToLearningRecordEntity(
         createdAt = log.createdAt,
         logDate = resolvedDate,
         memo = resolvedMemo,
-        sourceType = if (planId != null) {
+        sourceType = if (planId != null || planItemId != null) {
             LearningRecordSourceType.STUDY_PLAN.name
         } else {
             LearningRecordSourceType.MATERIAL_LOG.name
         },
-        planId = planId
+        planId = planId,
+        planItemId = planItemId
     )
 }
 
@@ -660,13 +758,20 @@ object LearningMaterialEntityCodec {
             }
         }
 
-        val logs = if (linkedRecords.isNotEmpty()) {
-            linkedRecords
-                .sortedBy { it.createdAt }
-                .map { it.toStudyLogEntry() }
-        } else {
-            extractLegacyStudyLogsFromJson(entity.studyLogsJson, entity.createdAt)
+        val legacyFallbackLogs = extractLegacyStudyLogsFromJson(
+            rawStudyLogsJson = entity.studyLogsJson,
+            fallbackCreatedAt = entity.createdAt,
+            materialId = entity.id
+        )
+        val mergedById = linkedMapOf<String, com.example.data.model.progress.StudyLogEntry>()
+        // 1) 미이관/부분이관 레거시 JSON 로그를 먼저 채우고
+        legacyFallbackLogs.forEach { mergedById[it.id] = it }
+        // 2) 단일 원본(learning_records)이 존재하면 DB 우선으로 덮어쓰기 (합집합 + ID 중복 제거)
+        linkedRecords.forEach { record ->
+            val entry = record.toStudyLogEntry()
+            mergedById[entry.id] = entry
         }
+        val logs = mergedById.values.sortedBy { it.createdAt }
 
         val hasSeries = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
         val safeProblemTotal = entity.problemTotalCount.coerceAtLeast(0)
@@ -703,30 +808,14 @@ object LearningMaterialEntityCodec {
 
     fun extractLegacyStudyLogsFromJson(
         rawStudyLogsJson: String?,
-        fallbackCreatedAt: Long
+        fallbackCreatedAt: Long,
+        materialId: String = ""
     ): List<com.example.data.model.progress.StudyLogEntry> {
-        val raw = rawStudyLogsJson?.trim().orEmpty()
-        if (raw.isEmpty() || raw == "[]") return emptyList()
-        val logs = mutableListOf<com.example.data.model.progress.StudyLogEntry>()
-        runCatching {
-            val logsArr = org.json.JSONArray(raw)
-            for (i in 0 until logsArr.length()) {
-                val lObj = logsArr.optJSONObject(i) ?: continue
-                val logId = lObj.optString("id").takeIf { it.isNotBlank() } ?: continue
-                logs.add(
-                    com.example.data.model.progress.StudyLogEntry(
-                        id = logId,
-                        date = lObj.optString("date", ""),
-                        amountStudied = lObj.optInt("amountStudied", 0),
-                        studyDurationMinutes = lObj.optInt("studyDurationMinutes", 0),
-                        studyContent = lObj.optString("studyContent", ""),
-                        memo = lObj.optString("memo", ""),
-                        createdAt = lObj.optLong("createdAt", fallbackCreatedAt)
-                    )
-                )
-            }
-        }
-        return logs
+        return LegacyStudyLogParser.parse(
+            rawStudyLogsJson = rawStudyLogsJson,
+            materialId = materialId,
+            fallbackCreatedAt = fallbackCreatedAt
+        ).valid.map { it.entry }
     }
 }
 
