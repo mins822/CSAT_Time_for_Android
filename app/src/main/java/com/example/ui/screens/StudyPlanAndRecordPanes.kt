@@ -129,10 +129,6 @@ internal fun StudyPlanPane(
     val scope = rememberCoroutineScope()
     val repository = remember(context) { SubjectManagementRepository.getInstance(context) }
 
-    LaunchedEffect(repository) {
-        runCatching { repository.migrateLegacyProgressMaterials() }
-    }
-
     val plans by repository.allStudyPlans.collectAsState(initial = emptyList())
     val subjects by repository.allSubjects.collectAsState(initial = emptyList())
     val materials by repository.materials.collectAsState()
@@ -163,6 +159,7 @@ internal fun StudyPlanPane(
             .padding(horizontal = contentHorizontalPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        LearningDataReadinessBanner(cardShape = cardShape)
         // 1. 요약 및 계획 추가 카드
         SettingsClothCard(
             id = "study_plan_summary_card",
@@ -718,10 +715,6 @@ internal fun StudyRecordPane(
     val scope = rememberCoroutineScope()
     val repository = remember(context) { SubjectManagementRepository.getInstance(context) }
 
-    LaunchedEffect(repository) {
-        runCatching { repository.migrateLegacyProgressMaterials() }
-    }
-
     val records by repository.allLearningRecords.collectAsState(initial = emptyList())
     val recordSubjects by repository.allRecordSubjects.collectAsState(initial = emptyList())
     val subjects by repository.allSubjects.collectAsState(initial = emptyList())
@@ -767,6 +760,7 @@ internal fun StudyRecordPane(
             .padding(horizontal = contentHorizontalPadding),
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
+        LearningDataReadinessBanner(cardShape = cardShape)
         // 1. 요약 및 필터 카드
         SettingsClothCard(
             id = "study_record_summary_card",

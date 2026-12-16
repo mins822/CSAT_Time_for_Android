@@ -43,7 +43,9 @@ fun RestoreSelectionDialog(
         selectedGroups: List<SoundGroup>,
         selectedSounds: List<CustomSound>,
         importSettings: Boolean,
-        importLearningData: Boolean
+        importLearningData: Boolean,
+        learningRestoreMode: com.example.data.local.LearningRestoreMode,
+        allowManifestMismatch: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -57,7 +59,10 @@ fun RestoreSelectionDialog(
         isLoading = true
         errorText = null
         try {
-            val data = BackupHelper.peekBackupData(context, uri)
+            var data = BackupHelper.peekBackupData(context, uri, allowManifestMismatch = false)
+            if (data == null) {
+                data = BackupHelper.peekBackupData(context, uri, allowManifestMismatch = true)
+            }
             if (data != null) {
                 backupData = data
             } else {
@@ -163,6 +168,7 @@ fun RestoreSelectionDialog(
         var settingsChecked by remember { mutableStateOf(data.settings != null) }
         val hasLearningData = data.learningData != null
         var learningChecked by remember { mutableStateOf(hasLearningData) }
+        var learningRestoreMode by remember { mutableStateOf(com.example.data.local.LearningRestoreMode.REPLACE) }
 
         // Accordion expanded states
         var alarmsExpanded by remember { mutableStateOf(false) }
@@ -289,6 +295,37 @@ fun RestoreSelectionDialog(
                                     Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
                                 }
                             )
+                        }
+
+                        if (data.integrityStatus == com.example.data.local.BackupIntegrityStatus.HASH_MISMATCH_WARNING) {
+                            Surface(
+                                color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.5f),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(vertical = 4.dp)
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(12.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        Icons.Default.Warning,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(8.dp))
+                                    Text(
+                                        text = tr(
+                                            "일부 파일의 체크섬 불일치가 감지되었습니다. 복원 시 안전한 항목만 선택 복원됩니다.",
+                                            "Checksum mismatch detected for some items. Only valid items will be restored."
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onErrorContainer
+                                    )
+                                }
+                            }
                         }
 
                         // Section Header 1: 알람 및 오디오 데이터
@@ -686,6 +723,27 @@ fun RestoreSelectionDialog(
                                                     )
                                                 }
                                             }
+
+                                            if (learningChecked) {
+                                                Row(
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .padding(start = 36.dp, top = 2.dp, bottom = 4.dp),
+                                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    FilterChip(
+                                                        selected = learningRestoreMode == com.example.data.local.LearningRestoreMode.REPLACE,
+                                                        onClick = { learningRestoreMode = com.example.data.local.LearningRestoreMode.REPLACE },
+                                                        label = { Text(tr("전체 교체", "Replace All"), style = MaterialTheme.typography.labelSmall) }
+                                                    )
+                                                    FilterChip(
+                                                        selected = learningRestoreMode == com.example.data.local.LearningRestoreMode.MERGE,
+                                                        onClick = { learningRestoreMode = com.example.data.local.LearningRestoreMode.MERGE },
+                                                        label = { Text(tr("기존 데이터에 병합", "Merge"), style = MaterialTheme.typography.labelSmall) }
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }
@@ -706,7 +764,9 @@ fun RestoreSelectionDialog(
                                 groupsToImport,
                                 soundsToImport,
                                 settingsChecked,
-                                hasLearningData && learningChecked
+                                hasLearningData && learningChecked,
+                                learningRestoreMode,
+                                data.integrityStatus == com.example.data.local.BackupIntegrityStatus.HASH_MISMATCH_WARNING
                             )
                         }
                     },

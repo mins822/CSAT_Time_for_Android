@@ -1,7 +1,8 @@
 package com.example.data.repository
 
 import android.content.Context
-import com.example.data.local.AppDatabase
+import com.example.data.local.AppContainer
+import com.example.data.local.LegacyProgressImporter
 import com.example.data.local.SubjectManagementDao
 import com.example.data.model.progress.CurriculumCatalog
 import com.example.data.model.progress.EpisodeUnitPreset
@@ -14,6 +15,12 @@ import com.example.data.model.progress.QuickProgressTarget
 import com.example.data.model.progress.SeriesSeasonSpec
 import com.example.data.model.progress.StudyLogEntry
 import com.example.data.model.subject.LearningMaterialEntityCodec
+import com.example.data.model.subject.LearningRecordEntity
+import com.example.data.model.subject.buildMaterialRelationsFor
+import com.example.data.model.subject.formatLearningKstDate
+import com.example.data.model.subject.studyLogToLearningRecordEntity
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -22,15 +29,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
-import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -41,31 +45,36 @@ interface ProgressMaterialChangeListener {
 }
 
 /**
- * 진도 관리(Progress Management) 강좌·교재 저장소 (Room learning_materials 단일 진실 공급원 + 테스트용 JSON 호환)
- * - 앱 런타임(context 전달): Room DB(`learning_materials`)를 단일 원본으로 사용하며 다중 Activity 간 실시간 동기화합니다.
- * - 최초 v17 진입 시 기존 `progress_management_store.json`(v2)이 존재하면 중복 없이 Room으로 1회 멱등 이전합니다.
- * - 단위 테스트(`customStorageFile` 직접 전달): 기존 JSON 파일 모드로 동기 동작합니다.
+ * 진도 관리(Progress Management) 강좌·교재 저장소
+ *
+ * - 앱 런타임(Room 모드): `learning_materials`와 `learning_records`를 단일 진실 공급원으로 결합 관찰합니다.
+ *   생성자에서 `runBlocking`이나 동기 디스크 I/O를 수행하지 않으며 `AppContainer`가 비동기로 초기화합니다.
+ *   모든 변경은 전체 테이블 삭제/재삽입 대신 변경 행 대상 `@Transaction`으로 관계·학습기록까지 원자적으로 반영합니다.
+ * - 단위 테스트(`customStorageFile` 직접 전달): 기존 파일 기반 동기 동작을 유지하되 v1 파일은 `.v1.bak`으로 보존합니다.
  */
 class ProgressManagementRepository(
     context: Context? = null,
     private val customStorageFile: File? = null,
-    private val overrideDao: SubjectManagementDao? = null
+    private val overrideDao: SubjectManagementDao? = null,
+    ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val persistDispatcher = Dispatchers.IO.limitedParallelism(1)
-    private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val persistDispatcher = runCatching { ioDispatcher.limitedParallelism(1) }.getOrDefault(ioDispatcher)
+    private val persistScope = CoroutineScope(SupervisorJob() + persistDispatcher)
+    private val observerScope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val stateLock = Any()
 
     private val appContext: Context? = context?.applicationContext
     private val roomDao: SubjectManagementDao? = overrideDao
-        ?: if (customStorageFile == null) {
-            AppDatabase.getDatabase(
-                requireNotNull(appContext) { "Context, overrideDao, or customStorageFile must be provided" }
-            ).subjectManagementDao()
+        ?: if (customStorageFile == null && appContext != null) {
+            com.example.data.local.AppDatabase.getDatabase(appContext).subjectManagementDao()
         } else {
             null
         }
+
+    val isRoomBacked: Boolean
+        get() = roomDao != null
 
     private val legacyJsonFile: File? = customStorageFile
         ?: appContext?.let { File(it.filesDir, STORE_FILE_NAME) }
@@ -73,6 +82,7 @@ class ProgressManagementRepository(
     private val _materials = MutableStateFlow<List<LearningMaterialItem>>(emptyList())
     val materials: StateFlow<List<LearningMaterialItem>> = _materials.asStateFlow()
 
+    private val initialSyncDeferred = CompletableDeferred<Unit>()
     private val changeListeners = CopyOnWriteArrayList<ProgressMaterialChangeListener>()
 
     fun addChangeListener(listener: ProgressMaterialChangeListener) {
@@ -87,78 +97,93 @@ class ProgressManagementRepository(
 
     init {
         if (roomDao != null) {
-            initializeRoomBackedStore()
+            startRoomObservers(roomDao)
+        } else {
+            loadFromDiskSync()
+            initialSyncDeferred.complete(Unit)
+        }
+    }
+
+    private fun startRoomObservers(dao: SubjectManagementDao) {
+        observerScope.launch {
+            try {
+                combine(
+                    dao.observeAllLearningMaterials(),
+                    dao.observeAllLearningRecords()
+                ) { materialEntities, recordEntities ->
+                    val recordsByMaterialId = recordEntities
+                        .filter { !it.materialId.isNullOrBlank() }
+                        .groupBy { it.materialId!! }
+                    LegacyProgressImporter.sanitizeMaterialLinks(
+                        materialEntities.map { entity ->
+                            LearningMaterialEntityCodec.toDomain(
+                                entity = entity,
+                                linkedRecords = recordsByMaterialId[entity.id].orEmpty()
+                            )
+                        }
+                    )
+                }.collectLatest { domainList ->
+                    synchronized(stateLock) {
+                        if (_materials.value != domainList) {
+                            _materials.value = domainList
+                        }
+                    }
+                    if (!initialSyncDeferred.isCompleted) {
+                        initialSyncDeferred.complete(Unit)
+                    }
+                }
+            } catch (t: Throwable) {
+                if (!initialSyncDeferred.isCompleted) {
+                    initialSyncDeferred.completeExceptionally(t)
+                }
+            }
+        }
+    }
+
+    suspend fun awaitInitialSync() {
+        if (roomDao == null) return
+        reloadFromStorageAsync()
+        initialSyncDeferred.await()
+    }
+
+    suspend fun awaitPendingWrites() {
+        if (roomDao == null) return
+        withContext(persistDispatcher) {}
+    }
+
+    suspend fun reloadFromStorageAsync() {
+        val dao = roomDao
+        if (dao != null) {
+            val loaded = withContext(persistDispatcher) {
+                val materials = dao.getAllLearningMaterialsOnce()
+                val recordsByMat = dao.getAllLearningRecordsOnce()
+                    .filter { !it.materialId.isNullOrBlank() }
+                    .groupBy { it.materialId!! }
+                LegacyProgressImporter.sanitizeMaterialLinks(
+                    materials.map { entity ->
+                        LearningMaterialEntityCodec.toDomain(
+                            entity = entity,
+                            linkedRecords = recordsByMat[entity.id].orEmpty()
+                        )
+                    }
+                )
+            }
+            synchronized(stateLock) {
+                _materials.value = loaded
+            }
+            if (!initialSyncDeferred.isCompleted) {
+                initialSyncDeferred.complete(Unit)
+            }
         } else {
             loadFromDiskSync()
         }
     }
 
-    private fun initializeRoomBackedStore() {
-        val dao = roomDao ?: return
-        synchronized(stateLock) {
-            migrateLegacyJsonFileToRoomOnceSync(dao)
-            val existing = runBlocking(persistDispatcher) {
-                dao.getAllLearningMaterialsOnce().map { LearningMaterialEntityCodec.toDomain(it) }
-            }
-            _materials.value = sanitizeLinks(existing)
-        }
-        observerScope.launch {
-            dao.observeAllLearningMaterials().collectLatest { entities ->
-                val domainList = sanitizeLinks(entities.map { LearningMaterialEntityCodec.toDomain(it) })
-                synchronized(stateLock) {
-                    if (_materials.value != domainList) {
-                        _materials.value = domainList
-                    }
-                }
-            }
-        }
-    }
-
     fun reloadFromStorage() {
-        val dao = roomDao
-        synchronized(stateLock) {
-            if (dao != null) {
-                val loaded = runBlocking(persistDispatcher) {
-                    dao.getAllLearningMaterialsOnce().map { LearningMaterialEntityCodec.toDomain(it) }
-                }
-                _materials.value = sanitizeLinks(loaded)
-            } else {
-                loadFromDiskSync()
-            }
-        }
-    }
-
-    private fun migrateLegacyJsonFileToRoomOnceSync(dao: SubjectManagementDao) {
-        val ctx = appContext
-        val prefs = ctx?.getSharedPreferences(MIGRATION_PREFS_NAME, Context.MODE_PRIVATE)
-        if (prefs?.getBoolean(KEY_LEGACY_PROGRESS_JSON_MIGRATED, false) == true) {
-            return
-        }
-        val file = legacyJsonFile
-        if (file == null || !file.exists() || file.length() == 0L) {
-            prefs?.edit()?.putBoolean(KEY_LEGACY_PROGRESS_JSON_MIGRATED, true)?.apply()
-            return
-        }
-        try {
-            val root = JSONObject(file.readText())
-            val schemaVersion = root.optInt("schemaVersion", 1)
-            if (schemaVersion >= SCHEMA_VERSION && root.has("materials")) {
-                val arr = root.optJSONArray("materials") ?: JSONArray()
-                val loaded = mutableListOf<LearningMaterialItem>()
-                for (i in 0 until arr.length()) {
-                    val obj = arr.optJSONObject(i) ?: continue
-                    parseMaterial(obj)?.let { loaded.add(it) }
-                }
-                val sanitized = sanitizeLinks(loaded)
-                if (sanitized.isNotEmpty()) {
-                    runBlocking(persistDispatcher) {
-                        dao.insertLearningMaterialsIgnore(sanitized.map { LearningMaterialEntityCodec.toEntity(it) })
-                    }
-                }
-            }
-            prefs?.edit()?.putBoolean(KEY_LEGACY_PROGRESS_JSON_MIGRATED, true)?.apply()
-        } catch (_: Exception) {
-            // Do not mark migrated on transient I/O errors unless corrupt JSON is unreadable
+        if (roomDao != null) {
+            persistScope.launch { reloadFromStorageAsync() }
+        } else {
+            loadFromDiskSync()
         }
     }
 
@@ -172,10 +197,15 @@ class ProgressManagementRepository(
             }
 
             try {
-                val root = JSONObject(dataFile.readText())
+                val rawText = dataFile.readText(Charsets.UTF_8)
+                val root = JSONObject(rawText)
                 val schemaVersion = root.optInt("schemaVersion", 1)
                 if (schemaVersion < SCHEMA_VERSION || !root.has("materials")) {
-                    // 기존 v1 예시 데이터(5대 범주/샘플 항목) 완전 삭제 후 v2 빈 상태로 마이그레이션
+                    // 기존 v1 데이터 백업(.v1.bak) 보존 후 v2 빈 상태로 전환
+                    val bakFile = File(dataFile.parentFile, "${dataFile.name}.v1.bak")
+                    runCatching {
+                        if (!bakFile.exists()) bakFile.writeText(rawText, Charsets.UTF_8)
+                    }
                     _materials.value = emptyList()
                     persistInternalSync(emptyList())
                     return
@@ -185,9 +215,9 @@ class ProgressManagementRepository(
                 val loaded = mutableListOf<LearningMaterialItem>()
                 for (i in 0 until arr.length()) {
                     val obj = arr.optJSONObject(i) ?: continue
-                    parseMaterial(obj)?.let { loaded.add(it) }
+                    LegacyProgressImporter.parseMaterialStrict(obj).getOrNull()?.let { loaded.add(it) }
                 }
-                _materials.value = sanitizeLinks(loaded)
+                _materials.value = LegacyProgressImporter.sanitizeMaterialLinks(loaded)
             } catch (_: Exception) {
                 _materials.value = emptyList()
                 persistInternalSync(emptyList())
@@ -195,14 +225,79 @@ class ProgressManagementRepository(
         }
     }
 
-    private fun schedulePersist(snapshot: List<LearningMaterialItem>) {
+    private fun persistRoomUpserts(changedItems: List<LearningMaterialItem>, fullSnapshot: List<LearningMaterialItem>) {
         val dao = roomDao
         if (dao != null) {
-            runBlocking(persistDispatcher) {
-                dao.replaceAllLearningMaterials(snapshot.map { LearningMaterialEntityCodec.toEntity(it) })
+            if (changedItems.isEmpty()) return
+            val distinctChanged = changedItems.distinctBy { it.id }
+            val entities = distinctChanged.map { item ->
+                LearningMaterialEntityCodec.toEntity(item, includeStudyLogsJson = false)
+            }
+            val resetIds = distinctChanged.map { it.id }
+            val newRelations = distinctChanged.flatMap { item ->
+                buildMaterialRelationsFor(item, item.updatedAt.takeIf { it > 0L } ?: System.currentTimeMillis())
+            }
+            persistScope.launch {
+                try {
+                    dao.upsertMaterialsWithRelationsAtomic(
+                        materials = entities,
+                        materialIdsToResetRelations = resetIds,
+                        newRelations = newRelations
+                    )
+                } catch (_: Exception) {
+                    runCatching { reloadFromStorageAsync() }
+                }
             }
         } else {
-            persistInternalSync(snapshot)
+            persistInternalSync(fullSnapshot)
+        }
+    }
+
+    private fun persistRoomDelete(
+        deletedId: String,
+        updatedLinkedItems: List<LearningMaterialItem>,
+        fullSnapshot: List<LearningMaterialItem>
+    ) {
+        val dao = roomDao
+        if (dao != null) {
+            val linkedEntities = updatedLinkedItems.map {
+                LearningMaterialEntityCodec.toEntity(it, includeStudyLogsJson = false)
+            }
+            persistScope.launch {
+                try {
+                    dao.deleteMaterialAtomic(
+                        materialId = deletedId,
+                        updatedLinkedMaterials = linkedEntities
+                    )
+                } catch (_: Exception) {
+                    runCatching { reloadFromStorageAsync() }
+                }
+            }
+        } else {
+            persistInternalSync(fullSnapshot)
+        }
+    }
+
+    private fun persistRoomStudyLog(
+        updatedItem: LearningMaterialItem,
+        record: LearningRecordEntity,
+        fullSnapshot: List<LearningMaterialItem>
+    ) {
+        val dao = roomDao
+        if (dao != null) {
+            val materialEntity = LearningMaterialEntityCodec.toEntity(updatedItem, includeStudyLogsJson = false)
+            persistScope.launch {
+                try {
+                    dao.recordMaterialStudyLogAtomic(
+                        updatedMaterial = materialEntity,
+                        record = record
+                    )
+                } catch (_: Exception) {
+                    runCatching { reloadFromStorageAsync() }
+                }
+            }
+        } else {
+            persistInternalSync(fullSnapshot)
         }
     }
 
@@ -297,15 +392,12 @@ class ProgressManagementRepository(
                 if (sourceItem != null) add(sourceItem.id)
             }.filter { it != newId }.distinct()
 
-            val cleanedInstitution = draft.institution.trim()
-            val cleanedInstructor = draft.instructor.trim()
-
             val savedItem = draft.copy(
                 id = newId,
                 title = resolvedTitle,
                 titleLinkedSourceId = effectiveTitleLinkSourceId,
-                institution = cleanedInstitution,
-                instructor = cleanedInstructor,
+                institution = draft.institution.trim(),
+                instructor = draft.instructor.trim(),
                 totalCount = safeTotal,
                 completedCount = safeCompleted,
                 problemTotalCount = safeProblemTotal,
@@ -321,6 +413,7 @@ class ProgressManagementRepository(
 
             currentList.add(0, savedItem)
 
+            var updatedSourceId: String? = null
             if (sourceItem != null) {
                 val updatedSourceIdx = currentList.indexOfFirst { it.id == sourceItem.id }
                 if (updatedSourceIdx >= 0) {
@@ -331,14 +424,21 @@ class ProgressManagementRepository(
                             .distinct(),
                         updatedAt = now
                     )
+                    updatedSourceId = existing.id
                 }
             }
 
-            val sanitized = sanitizeLinks(currentList)
+            val sanitized = LegacyProgressImporter.sanitizeMaterialLinks(currentList)
             _materials.value = sanitized
-            schedulePersist(sanitized)
             val persisted = sanitized.first { it.id == savedItem.id }
-            changeListeners.forEach { it.onMaterialUpserted(persisted) }
+            val changed = buildList {
+                add(persisted)
+                updatedSourceId?.let { srcId -> sanitized.firstOrNull { it.id == srcId }?.let(::add) }
+            }
+            persistRoomUpserts(changed, sanitized)
+            if (!isRoomBacked) {
+                changeListeners.forEach { it.onMaterialUpserted(persisted) }
+            }
             return persisted
         }
     }
@@ -417,8 +517,9 @@ class ProgressManagementRepository(
             )
 
             currentList[targetIdx] = savedItem
+            val changedIds = linkedSetOf(savedItem.id)
 
-            // 제목 연동을 켠 연계 항목들의 제목 및 시즌명·호 설정을 원본 변경에 맞춰 자동 동기화 (진도·완료 체크는 독립 유지)
+            // 제목 연동을 켠 연계 항목들의 제목 및 시즌명·호 설정을 원본 변경에 맞춰 자동 동기화
             for (i in currentList.indices) {
                 val other = currentList[i]
                 if (other.id != savedItem.id && other.titleLinkedSourceId == savedItem.id) {
@@ -445,21 +546,24 @@ class ProgressManagementRepository(
                         seriesConfig = syncedSeries,
                         updatedAt = now
                     )
+                    changedIds.add(other.id)
                 }
             }
 
-            val sanitized = sanitizeLinks(currentList)
+            val sanitized = LegacyProgressImporter.sanitizeMaterialLinks(currentList)
             _materials.value = sanitized
-            schedulePersist(sanitized)
             val persisted = sanitized.first { it.id == savedItem.id }
-            changeListeners.forEach { it.onMaterialUpserted(persisted) }
+            val changedItems = sanitized.filter { it.id in changedIds }
+            persistRoomUpserts(changedItems, sanitized)
+            if (!isRoomBacked) {
+                changeListeners.forEach { it.onMaterialUpserted(persisted) }
+            }
             return persisted
         }
     }
 
     /**
-     * 학습 자료와 특정 과목의 연결만 해제합니다.
-     * 자료 원본, 진도, 학습 기록은 유지됩니다.
+     * 학습 자료와 특정 과목의 연결만 해제합니다. 자료 원본, 진도, 학습 기록은 유지됩니다.
      */
     fun detachSubjectFromMaterial(materialId: String, subjectId: String): LearningMaterialItem? {
         synchronized(stateLock) {
@@ -478,11 +582,15 @@ class ProgressManagementRepository(
                     item
                 }
             }
-            if (updatedItem != null) {
+            val changed = updatedItem
+            if (changed != null) {
                 _materials.value = updated
-                schedulePersist(updated)
+                persistRoomUpserts(listOf(changed), updated)
+                if (!isRoomBacked) {
+                    changeListeners.forEach { it.onMaterialUpserted(changed) }
+                }
             }
-            return updatedItem
+            return changed
         }
     }
 
@@ -507,9 +615,10 @@ class ProgressManagementRepository(
                 updatedAt = now
             )
 
-            val sanitized = sanitizeLinks(currentList)
+            val sanitized = LegacyProgressImporter.sanitizeMaterialLinks(currentList)
             _materials.value = sanitized
-            schedulePersist(sanitized)
+            val changed = sanitized.filter { it.id == firstId || it.id == secondId }
+            persistRoomUpserts(changed, sanitized)
         }
     }
 
@@ -517,29 +626,33 @@ class ProgressManagementRepository(
         if (firstId == secondId) return
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            val changed = mutableListOf<LearningMaterialItem>()
             val updated = _materials.value.map { item ->
                 when (item.id) {
                     firstId -> item.copy(
                         linkedMaterialIds = item.linkedMaterialIds.filterNot { it == secondId },
                         titleLinkedSourceId = if (item.titleLinkedSourceId == secondId) null else item.titleLinkedSourceId,
                         updatedAt = now
-                    )
+                    ).also { changed.add(it) }
                     secondId -> item.copy(
                         linkedMaterialIds = item.linkedMaterialIds.filterNot { it == firstId },
                         titleLinkedSourceId = if (item.titleLinkedSourceId == firstId) null else item.titleLinkedSourceId,
                         updatedAt = now
-                    )
+                    ).also { changed.add(it) }
                     else -> item
                 }
             }
             _materials.value = updated
-            schedulePersist(updated)
+            if (changed.isNotEmpty()) {
+                persistRoomUpserts(changed, updated)
+            }
         }
     }
 
     fun deleteMaterial(materialId: String) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            val updatedLinked = mutableListOf<LearningMaterialItem>()
             val updated = _materials.value
                 .filterNot { it.id == materialId }
                 .map { item ->
@@ -550,36 +663,41 @@ class ProgressManagementRepository(
                             linkedMaterialIds = item.linkedMaterialIds.filterNot { it == materialId },
                             titleLinkedSourceId = if (item.titleLinkedSourceId == materialId) null else item.titleLinkedSourceId,
                             updatedAt = now
-                        )
+                        ).also { updatedLinked.add(it) }
                     } else {
                         item
                     }
                 }
             _materials.value = updated
-            schedulePersist(updated)
-            changeListeners.forEach { it.onMaterialDeleted(materialId) }
+            persistRoomDelete(materialId, updatedLinked, updated)
+            if (!isRoomBacked) {
+                changeListeners.forEach { it.onMaterialDeleted(materialId) }
+            }
         }
     }
 
     fun incrementProgress(materialId: String, delta: Int = 1) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            var changedItem: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 if (item.id == materialId) {
                     val nextCompleted = (item.completedCount + delta).coerceIn(0, item.safeTotalCount)
-                    item.copy(completedCount = nextCompleted, updatedAt = now)
+                    item.copy(completedCount = nextCompleted, updatedAt = now).also { changedItem = it }
                 } else {
                     item
                 }
             }
+            val changed = changedItem ?: return
             _materials.value = updated
-            schedulePersist(updated)
+            persistRoomUpserts(listOf(changed), updated)
         }
     }
 
     fun incrementProblemProgress(materialId: String, delta: Int = 1) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            var changedItem: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 if (item.id == materialId && item.supportsProblemCount) {
                     val nextCompleted = if (item.safeProblemTotalCount > 0) {
@@ -587,19 +705,21 @@ class ProgressManagementRepository(
                     } else {
                         (item.problemCompletedCount + delta).coerceAtLeast(0)
                     }
-                    item.copy(problemCompletedCount = nextCompleted, updatedAt = now)
+                    item.copy(problemCompletedCount = nextCompleted, updatedAt = now).also { changedItem = it }
                 } else {
                     item
                 }
             }
+            val changed = changedItem ?: return
             _materials.value = updated
-            schedulePersist(updated)
+            persistRoomUpserts(listOf(changed), updated)
         }
     }
 
     fun toggleSeriesUnit(materialId: String, seasonId: String, unitIndex: Int) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            var changedItem: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 val cfg = item.seriesConfig
                 if (item.id == materialId && cfg != null && cfg.enabled) {
@@ -613,12 +733,14 @@ class ProgressManagementRepository(
                         }
                     }
                     item.copy(seriesConfig = cfg.copy(seasons = updatedSeasons), updatedAt = now)
+                        .also { changedItem = it }
                 } else {
                     item
                 }
             }
+            val changed = changedItem ?: return
             _materials.value = updated
-            schedulePersist(updated)
+            persistRoomUpserts(listOf(changed), updated)
         }
     }
 
@@ -626,6 +748,7 @@ class ProgressManagementRepository(
         if (delta == 0) return
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            var changedItem: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 val cfg = item.seriesConfig
                 if (item.id == materialId && cfg != null && cfg.enabled && cfg.seasons.isNotEmpty()) {
@@ -669,18 +792,21 @@ class ProgressManagementRepository(
                         }
                     }
                     item.copy(seriesConfig = cfg.copy(seasons = mutableSeasons), updatedAt = now)
+                        .also { changedItem = it }
                 } else {
                     item
                 }
             }
+            val changed = changedItem ?: return
             _materials.value = updated
-            schedulePersist(updated)
+            persistRoomUpserts(listOf(changed), updated)
         }
     }
 
     fun updateQuickActionTargets(materialId: String, targets: Set<QuickProgressTarget>) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            var changedItem: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 if (item.id == materialId) {
                     val sanitizedTargets = sanitizeQuickTargets(
@@ -691,30 +817,34 @@ class ProgressManagementRepository(
                         hasSeries = item.hasSeriesProgress
                     )
                     item.copy(quickActionTargets = sanitizedTargets, updatedAt = now)
+                        .also { changedItem = it }
                 } else {
                     item
                 }
             }
+            val changed = changedItem ?: return
             _materials.value = updated
-            schedulePersist(updated)
+            persistRoomUpserts(listOf(changed), updated)
         }
     }
 
     fun setCompletedCount(materialId: String, completedCount: Int) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
+            var changedItem: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 if (item.id == materialId) {
                     item.copy(
                         completedCount = completedCount.coerceIn(0, item.safeTotalCount),
                         updatedAt = now
-                    )
+                    ).also { changedItem = it }
                 } else {
                     item
                 }
             }
+            val changed = changedItem ?: return
             _materials.value = updated
-            schedulePersist(updated)
+            persistRoomUpserts(listOf(changed), updated)
         }
     }
 
@@ -728,9 +858,7 @@ class ProgressManagementRepository(
     ) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
-            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).apply {
-                timeZone = TimeZone.getTimeZone("Asia/Seoul")
-            }.format(Date(now))
+            val todayStr = formatLearningKstDate(now)
             val safeAmount = amountStudied.coerceAtLeast(0)
             val newLog = StudyLogEntry(
                 id = "log_" + UUID.randomUUID().toString().take(8),
@@ -742,9 +870,10 @@ class ProgressManagementRepository(
                 createdAt = now
             )
 
+            var updatedMaterial: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 if (item.id == materialId) {
-                    if (!item.hasMainCountProgress && item.hasSeriesProgress && applyToProgress && safeAmount > 0) {
+                    val nextItem = if (!item.hasMainCountProgress && item.hasSeriesProgress && applyToProgress && safeAmount > 0) {
                         val cfg = item.seriesConfig!!
                         val mutableSeasons = cfg.seasons.toMutableList()
                         var remaining = safeAmount
@@ -780,34 +909,21 @@ class ProgressManagementRepository(
                             updatedAt = now
                         )
                     }
+                    updatedMaterial = nextItem
+                    nextItem
                 } else {
                     item
                 }
             }
-            _materials.value = updated
-            schedulePersist(updated)
-            updated.firstOrNull { it.id == materialId }?.let { updatedMaterial ->
-                changeListeners.forEach { it.onStudyLogRecorded(updatedMaterial, newLog) }
-            }
-        }
-    }
 
-    private fun sanitizeLinks(items: List<LearningMaterialItem>): List<LearningMaterialItem> {
-        val validIds = items.map { it.id }.toSet()
-        return items.map { item ->
-            val filteredLinks = item.linkedMaterialIds
-                .filter { it in validIds && it != item.id }
-                .distinct()
-            val validTitleSourceId = item.titleLinkedSourceId?.takeIf {
-                it in filteredLinks && it != item.id
-            }
-            if (filteredLinks != item.linkedMaterialIds || validTitleSourceId != item.titleLinkedSourceId) {
-                item.copy(
-                    linkedMaterialIds = filteredLinks,
-                    titleLinkedSourceId = validTitleSourceId
-                )
+            val changed = updatedMaterial ?: return
+            _materials.value = updated
+            if (isRoomBacked) {
+                val record = studyLogToLearningRecordEntity(changed, newLog)
+                persistRoomStudyLog(changed, record, updated)
             } else {
-                item
+                persistInternalSync(updated)
+                changeListeners.forEach { it.onStudyLogRecorded(changed, newLog) }
             }
         }
     }
@@ -853,10 +969,6 @@ class ProgressManagementRepository(
             seasons = cleanedSeasons
         )
     }
-
-    // =========================================================================
-    // JSON 직렬화 & 역직렬화
-    // =========================================================================
 
     private fun materialToJson(item: LearningMaterialItem): JSONObject = JSONObject().apply {
         put("id", item.id)
@@ -919,170 +1031,11 @@ class ProgressManagementRepository(
         put("updatedAt", item.updatedAt)
     }
 
-    private fun parseMaterial(obj: JSONObject): LearningMaterialItem? {
-        val id = obj.optString("id").takeIf { it.isNotBlank() } ?: return null
-        val type = runCatching {
-            MaterialType.valueOf(obj.optString("materialType", MaterialType.COURSE.name))
-        }.getOrDefault(MaterialType.COURSE)
-
-        val presetKindsArr = obj.optJSONArray("presetKinds") ?: JSONArray()
-        val presetKinds = linkedSetOf<MaterialKindPreset>()
-        for (i in 0 until presetKindsArr.length()) {
-            runCatching { MaterialKindPreset.valueOf(presetKindsArr.getString(i)) }
-                .getOrNull()
-                ?.let { presetKinds.add(it) }
-        }
-
-        val areasArr = obj.optJSONArray("selectedAreas") ?: JSONArray()
-        val selectedAreas = linkedSetOf<ExamAreaId>()
-        for (i in 0 until areasArr.length()) {
-            runCatching { ExamAreaId.valueOf(areasArr.getString(i)) }
-                .getOrNull()
-                ?.let { selectedAreas.add(it) }
-        }
-
-        val subjectsArr = obj.optJSONArray("selectedSubjectIds") ?: JSONArray()
-        val selectedSubjects = linkedSetOf<String>()
-        for (i in 0 until subjectsArr.length()) {
-            subjectsArr.optString(i).takeIf { it.isNotBlank() }?.let { selectedSubjects.add(it) }
-        }
-
-        val chaptersMap = linkedMapOf<String, List<String>>()
-        val chaptersObj = obj.optJSONObject("selectedChapterIdsBySubject")
-        if (chaptersObj != null) {
-            val keys = chaptersObj.keys()
-            while (keys.hasNext()) {
-                val subjId = keys.next()
-                val chArr = chaptersObj.optJSONArray(subjId) ?: JSONArray()
-                val chList = mutableListOf<String>()
-                for (i in 0 until chArr.length()) {
-                    chArr.optString(i).takeIf { it.isNotBlank() }?.let { chList.add(it) }
-                }
-                chaptersMap[subjId] = chList
-            }
-        }
-
-        val linkedArr = obj.optJSONArray("linkedMaterialIds") ?: JSONArray()
-        val linkedIds = mutableListOf<String>()
-        for (i in 0 until linkedArr.length()) {
-            linkedArr.optString(i).takeIf { it.isNotBlank() }?.let { linkedIds.add(it) }
-        }
-
-        val logsArr = obj.optJSONArray("studyLogs") ?: JSONArray()
-        val logs = mutableListOf<StudyLogEntry>()
-        for (i in 0 until logsArr.length()) {
-            val lObj = logsArr.optJSONObject(i) ?: continue
-            val logId = lObj.optString("id").takeIf { it.isNotBlank() } ?: continue
-            logs.add(
-                StudyLogEntry(
-                    id = logId,
-                    date = lObj.optString("date", ""),
-                    amountStudied = lObj.optInt("amountStudied", 0),
-                    studyDurationMinutes = lObj.optInt("studyDurationMinutes", 0),
-                    studyContent = lObj.optString("studyContent", ""),
-                    memo = lObj.optString("memo", ""),
-                    createdAt = lObj.optLong("createdAt", System.currentTimeMillis())
-                )
-            )
-        }
-
-        val titleLinkedSourceId = if (obj.has("titleLinkedSourceId") && !obj.isNull("titleLinkedSourceId")) {
-            obj.optString("titleLinkedSourceId").takeIf { it.isNotBlank() }
-        } else {
-            null
-        }
-
-        val quickTargets = if (obj.has("quickActionTargets")) {
-            val arr = obj.optJSONArray("quickActionTargets") ?: JSONArray()
-            val set = linkedSetOf<QuickProgressTarget>()
-            for (i in 0 until arr.length()) {
-                QuickProgressTarget.fromKey(arr.optString(i))?.let { set.add(it) }
-            }
-            set
-        } else {
-            setOf(QuickProgressTarget.MAIN)
-        }
-
-        val seriesObj = obj.optJSONObject("seriesConfig")
-        val seriesConfig = if (seriesObj != null && seriesObj.optBoolean("enabled", false)) {
-            val seasonsArr = seriesObj.optJSONArray("seasons") ?: JSONArray()
-            val seasons = mutableListOf<SeriesSeasonSpec>()
-            for (i in 0 until seasonsArr.length()) {
-                val sObj = seasonsArr.optJSONObject(i) ?: continue
-                val sId = sObj.optString("id").takeIf { it.isNotBlank() } ?: "season_${i + 1}"
-                val sTotal = sObj.optInt("totalUnits", 1).coerceAtLeast(1)
-                val compArr = sObj.optJSONArray("completedUnitIndices") ?: JSONArray()
-                val compSet = linkedSetOf<Int>()
-                for (j in 0 until compArr.length()) {
-                    val idx = compArr.optInt(j, -1)
-                    if (idx in 1..sTotal) compSet.add(idx)
-                }
-                seasons.add(
-                    SeriesSeasonSpec(
-                        id = sId,
-                        name = sObj.optString("name", ""),
-                        totalUnits = sTotal,
-                        completedUnitIndices = compSet
-                    )
-                )
-            }
-            MaterialSeriesConfig(
-                enabled = true,
-                seriesName = seriesObj.optString("seriesName", ""),
-                unitPreset = EpisodeUnitPreset.fromKey(seriesObj.optString("unitPreset")),
-                customUnitLabel = seriesObj.optString("customUnitLabel", ""),
-                unitPrefix = seriesObj.optString("unitPrefix", ""),
-                seasons = seasons
-            )
-        } else {
-            null
-        }
-
-        val hasSeries = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
-        val parsedProblemTotal = obj.optInt("problemTotalCount", 0).coerceAtLeast(0)
-        val parsedTotal = obj.optInt("totalCount", if (hasSeries || parsedProblemTotal > 0) 0 else 1)
-            .let { if (hasSeries || parsedProblemTotal > 0) it.coerceAtLeast(0) else it.coerceAtLeast(1) }
-
-        return LearningMaterialItem(
-            id = id,
-            materialType = type,
-            title = obj.optString("title", ""),
-            titleLinkedSourceId = titleLinkedSourceId,
-            institution = obj.optString("institution", ""),
-            instructor = obj.optString("instructor", ""),
-            totalCount = parsedTotal,
-            completedCount = obj.optInt("completedCount", 0).coerceIn(0, parsedTotal),
-            problemTotalCount = parsedProblemTotal,
-            problemCompletedCount = obj.optInt("problemCompletedCount", 0).coerceAtLeast(0),
-            quickActionTargets = quickTargets,
-            seriesConfig = seriesConfig,
-            presetKinds = presetKinds,
-            customKind = obj.optString("customKind", ""),
-            selectedAreas = selectedAreas,
-            selectedSubjectIds = selectedSubjects,
-            selectedChapterIdsBySubject = chaptersMap,
-            linkedMaterialIds = linkedIds,
-            studyLogs = logs,
-            createdAt = obj.optLong("createdAt", System.currentTimeMillis()),
-            updatedAt = obj.optLong("updatedAt", System.currentTimeMillis())
-        )
-    }
-
     companion object {
         const val SCHEMA_VERSION = 2
-        private const val STORE_FILE_NAME = "progress_management_store.json"
-        private const val MIGRATION_PREFS_NAME = "learning_migration_prefs"
-        private const val KEY_LEGACY_PROGRESS_JSON_MIGRATED = "progress_json_v2_migrated_to_room"
+        private const val STORE_FILE_NAME = LegacyProgressImporter.STORE_FILE_NAME
 
-        @Volatile
-        private var instance: ProgressManagementRepository? = null
-
-        fun getInstance(context: Context): ProgressManagementRepository {
-            return instance ?: synchronized(this) {
-                instance ?: ProgressManagementRepository(context = context.applicationContext).also {
-                    instance = it
-                }
-            }
-        }
+        fun getInstance(context: Context): ProgressManagementRepository =
+            AppContainer.get(context).progressRepository
     }
 }

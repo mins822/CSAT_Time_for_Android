@@ -79,7 +79,7 @@ class AppDatabaseMigrationTest {
         v16Db.close()
         helper.close()
 
-        // fallbackToDestructiveMigration 없이 v17 Room 오픈 + 전체 마이그레이션 적용
+        // fallbackToDestructiveMigration 없이 v18 Room 오픈 + 전체 마이그레이션 적용
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
             .addMigrations(
                 AppDatabase.MIGRATION_6_7,
@@ -92,7 +92,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_13_14,
                 AppDatabase.MIGRATION_14_15,
                 AppDatabase.MIGRATION_15_16,
-                AppDatabase.MIGRATION_16_17
+                AppDatabase.MIGRATION_16_17,
+                AppDatabase.MIGRATION_17_18
             )
             .allowMainThreadQueries()
             .build()
@@ -113,6 +114,7 @@ class AppDatabaseMigrationTest {
             val migratedRecord1 = records.getValue("rec_legacy_1")
             assertEquals("2026-11-19", migratedRecord1.logDate)
             assertEquals(null, migratedRecord1.memo)
+            assertEquals("MATERIAL_LOG", migratedRecord1.sourceType)
             val migratedRecord2 = records.getValue("rec_legacy_2")
             assertEquals("2026-11-19", migratedRecord2.logDate)
 
@@ -126,9 +128,101 @@ class AppDatabaseMigrationTest {
                 recordSubjects.map { it.recordId to it.subjectId }.toSet()
             )
 
-            // v17 신규 테이블(learning_materials, study_plans) 정상 동작 확인
+            // v18 신규 테이블(learning_materials, study_plans, migration_state) 정상 동작 확인
             assertTrue(subjectDao.getAllLearningMaterialsOnce().isEmpty())
             assertTrue(subjectDao.getAllStudyPlansOnce().isEmpty())
+            assertTrue(subjectDao.getAllMigrationStatesOnce().isEmpty())
+        } finally {
+            roomDb.close()
+        }
+    }
+
+    @Test
+    fun migrate17To18_addsSourceTypeAndConsolidatesStudyLogs() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = tempFolder.newFile("migration_v17_v18.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(17) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                createV16Schema(db)
+                AppDatabase.MIGRATION_16_17.migrate(db)
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(callback)
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val v17Db = helper.writableDatabase
+
+        // v17 상태: learning_materials에 studyLogsJson이 존재하는 데이터 삽입
+        v17Db.execSQL(
+            """
+            INSERT INTO `user_subjects` (`id`, `curriculumSubjectId`, `areaId`, `name`, `displayName`, `curriculumId`, `sortOrder`, `isActive`, `createdAt`, `updatedAt`)
+            VALUES ('sub_kor', 'sub_kor', 'KOREAN', '국어', NULL, 'KR_2015', 0, 1, 1000, 1000)
+            """.trimIndent()
+        )
+        val studyLogsJson = """[{"id":"log_mat_1","date":"2026-12-11","amountStudied":3,"studyDurationMinutes":60,"studyContent":"문학 3지문","memo":"고전문학 오답정리","createdAt":1765411200000}]"""
+        v17Db.execSQL(
+            """
+            INSERT INTO `learning_materials` (`id`, `materialType`, `title`, `institution`, `instructor`, `totalCount`, `completedCount`, `problemTotalCount`, `problemCompletedCount`, `quickActionTargetsJson`, `presetKindsJson`, `customKind`, `selectedAreasJson`, `selectedSubjectIdsJson`, `selectedChapterIdsBySubjectJson`, `linkedMaterialIdsJson`, `studyLogsJson`, `createdAt`, `updatedAt`)
+            VALUES ('mat_kor_1', 'BOOK', '수능특강 문학', 'EBS', '김강사', 30, 10, 0, 0, '[]', '[]', '', '["KOREAN"]', '["sub_kor"]', '{}', '[]', '$studyLogsJson', 1765411200000, 1765411200000)
+            """.trimIndent()
+        )
+        // v17 learning_records (sourceType, planId 컬럼이 없음)
+        v17Db.execSQL(
+            """
+            INSERT INTO `learning_records` (`id`, `materialId`, `materialTitleSnapshot`, `subjectId`, `linkedSubjectIdsCsv`, `chapterId`, `startedAt`, `completedAt`, `durationSeconds`, `amountStudied`, `content`, `createdAt`, `logDate`, `memo`)
+            VALUES ('rec_v17_existing', 'mat_kor_1', '수능특강 문학', 'sub_kor', 'sub_kor', NULL, NULL, 1765411200000, 3600, 1, '독서 지문', 1765411200000, '2026-12-11', '메모')
+            """.trimIndent()
+        )
+        v17Db.close()
+        helper.close()
+
+        // MIGRATION_17_18 실행
+        val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(AppDatabase.MIGRATION_17_18)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val dao = roomDb.subjectManagementDao()
+
+            // 1. learning_records에 레거시 studyLogsJson이 단일 원본(SSoT)으로 통합 이전되었는지 확인
+            val records = dao.getAllLearningRecordsOnce().associateBy { it.id }
+            assertEquals(2, records.size)
+
+            val existing = records.getValue("rec_v17_existing")
+            assertEquals("MATERIAL_LOG", existing.sourceType)
+            assertEquals(null, existing.planId)
+
+            val consolidatedLog = records.getValue("log_mat_1")
+            assertEquals("MATERIAL_LOG", consolidatedLog.sourceType)
+            assertEquals("mat_kor_1", consolidatedLog.materialId)
+            assertEquals("2026-12-11", consolidatedLog.logDate)
+            assertEquals("고전문학 오답정리", consolidatedLog.memo)
+            assertEquals(3600L, consolidatedLog.durationSeconds) // 60분 -> 3600초
+            assertEquals(3, consolidatedLog.amountStudied)
+
+            // 2. learning_materials의 studyLogsJson은 '[]'로 초기화되어 이중 저장이 해소되었는지 확인
+            val materials = dao.getAllLearningMaterialsOnce()
+            assertEquals(1, materials.size)
+            assertEquals("[]", materials.first().studyLogsJson)
+
+            // 3. migration_state 테이블 생성 및 CRUD 검증
+            val migrationState = com.example.data.model.subject.MigrationStateEntity(
+                key = "v18_test_key",
+                status = "SUCCESS",
+                updatedAt = 123456789L,
+                detailsJson = """{"status":"ok"}"""
+            )
+            dao.upsertMigrationState(migrationState)
+            val retrieved = dao.getMigrationState("v18_test_key")
+            assertEquals("SUCCESS", retrieved?.status)
+            assertEquals(123456789L, retrieved?.updatedAt)
         } finally {
             roomDb.close()
         }

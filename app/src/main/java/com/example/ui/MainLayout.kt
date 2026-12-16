@@ -1982,7 +1982,7 @@ private fun MainContentScreen(
         RestoreSelectionDialog(
             uri = pendingRestoreUri!!,
             developerModeEnabled = developerModeEnabled,
-            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, importLearning ->
+            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, importLearning, restoreMode, allowMismatch ->
                 showRestoreSelectionDialog = false
                 pendingRestoreUri?.let { uri ->
                     viewModel.importBackupSelective(
@@ -1992,7 +1992,9 @@ private fun MainContentScreen(
                         selectedGroups = selectedGroups,
                         selectedSounds = selectedSounds,
                         importSettings = settings,
-                        importLearningData = importLearning
+                        importLearningData = importLearning,
+                        learningRestoreMode = restoreMode,
+                        allowManifestMismatch = allowMismatch
                     ) { success ->
                         android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("복원 성공!", "Restore succeeded!") else localCtx.tr("복원 실패", "Restore failed"), android.widget.Toast.LENGTH_SHORT).show()
                     }

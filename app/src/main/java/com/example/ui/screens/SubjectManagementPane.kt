@@ -138,10 +138,6 @@ internal fun SubjectManagementPane(
     var showInactiveSubjects by rememberSaveable { mutableStateOf(false) }
     var detailSubjectId by remember { mutableStateOf<String?>(null) }
 
-    LaunchedEffect(Unit) {
-        repository.migrateLegacyProgressMaterials()
-    }
-
     LaunchedEffect(initialSubjectId) {
         if (!initialSubjectId.isNullOrBlank()) {
             detailSubjectId = initialSubjectId
@@ -161,15 +157,20 @@ internal fun SubjectManagementPane(
         SubjectManagementRepository.findImportableSubjectsFromProgress(allSubjects, materials)
     }
 
-    AnimatedContent(
-        targetState = detailSubject,
-        transitionSpec = {
-            (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
-                .using(SizeTransform(clip = false))
-        },
-        label = "subjectDetailPaneTransition",
-        modifier = modifier.fillMaxWidth()
-    ) { activeSubject ->
+    Column(modifier = modifier.fillMaxWidth()) {
+        LearningDataReadinessBanner(
+            cardShape = cardShape,
+            modifier = Modifier.padding(horizontal = contentHorizontalPadding)
+        )
+        AnimatedContent(
+            targetState = detailSubject,
+            transitionSpec = {
+                (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
+                    .using(SizeTransform(clip = false))
+            },
+            label = "subjectDetailPaneTransition",
+            modifier = Modifier.fillMaxWidth()
+        ) { activeSubject ->
         if (activeSubject != null) {
             SubjectDetailPane(
                 subject = activeSubject,
@@ -410,6 +411,7 @@ internal fun SubjectManagementPane(
                     )
                 }
             }
+        }
         }
     }
 }

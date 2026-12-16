@@ -107,7 +107,16 @@ class ProgressRoomMigrationTest {
         )
 
         val dao = db.subjectManagementDao()
-        val repo1 = ProgressManagementRepository(context = context, overrideDao = dao)
+        com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile
+        )
+        val repo1 = ProgressManagementRepository(
+            context = context,
+            overrideDao = dao
+        )
+        repo1.awaitInitialSync()
         val subjectRepo = SubjectManagementRepository(
             dao = dao,
             progressRepository = repo1,
@@ -122,17 +131,20 @@ class ProgressRoomMigrationTest {
         )
 
         // 관계/학습기록 테이블 백필 검증 (logDate, memo, record_subjects 포함)
-        subjectRepo.migrateLegacyProgressMaterials()
         val migratedRecords = subjectRepo.allLearningRecords.first()
         assertEquals(1, migratedRecords.size)
         assertEquals("2026-12-10", migratedRecords.first().logDate)
         assertEquals("미분 핵심 정리", migratedRecords.first().memo)
 
         // 레거시 JSON에 다른 항목이 있어도 플래그가 true면 재중복/재덮어쓰기 하지 않음
-        val repo2 = ProgressManagementRepository(context = context, overrideDao = dao)
+        val repo2 = ProgressManagementRepository(
+            context = context,
+            overrideDao = dao
+        )
+        repo2.awaitInitialSync()
         assertEquals(1, repo2.materials.value.size)
 
-        // repo1에서 신규 자료 등록 시 DB를 공유하는 repo2.reloadFromStorage()에서도 즉시 동일 상태 조회
+        // repo1에서 신규 자료 등록 시 DB를 공유하는 repo2.reloadFromStorageAsync()에서도 즉시 동일 상태 조회
         repo1.registerMaterial(
             LearningMaterialItem(
                 id = "mat_new_room",
@@ -143,7 +155,8 @@ class ProgressRoomMigrationTest {
                 selectedSubjectIds = setOf("eng_1")
             )
         )
-        repo2.reloadFromStorage()
+        repo1.awaitPendingWrites()
+        repo2.reloadFromStorageAsync()
         assertEquals(2, repo2.materials.value.size)
         assertNotNull(repo2.materials.value.firstOrNull { it.id == "mat_new_room" })
     }
@@ -201,5 +214,96 @@ class ProgressRoomMigrationTest {
 
         subjectRepo.deleteStudyPlan(plan.id)
         assertTrue(subjectRepo.allStudyPlans.first().isEmpty())
+    }
+
+    @Test
+    fun legacyProgressImporter_backfillsIdempotentlyAndQuarantinesCorruptData() = runBlocking {
+        val dao = db.subjectManagementDao()
+        val quarantineFile = File(context.filesDir, "legacy_import_quarantine.json")
+        val backupFile = File(context.filesDir, "progress_management_store.json.bak")
+        if (quarantineFile.exists()) quarantineFile.delete()
+        if (backupFile.exists()) backupFile.delete()
+
+        // 정상 항목 1개 + 손상된 항목(title 공백 등) 1개 준비
+        legacyJsonFile.writeText(
+            """
+            {
+              "schemaVersion": 2,
+              "materials": [
+                {
+                  "id": "mat_valid_1",
+                  "materialType": "BOOK",
+                  "title": "유효한 교재",
+                  "totalCount": 50,
+                  "completedCount": 10,
+                  "studyLogs": [
+                    {
+                      "id": "log_valid_1",
+                      "date": "2026-12-14",
+                      "amountStudied": 5,
+                      "studyDurationMinutes": 30,
+                      "studyContent": "1단원",
+                      "memo": "잘 풀림",
+                      "createdAt": 1765670400000
+                    }
+                  ]
+                },
+                {
+                  "id": "",
+                  "materialType": "COURSE",
+                  "title": "",
+                  "totalCount": -1
+                }
+              ]
+            }
+            """.trimIndent()
+        )
+
+        // 1. 임포터 실행
+        val result = com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile
+        )
+        assertEquals(com.example.data.model.subject.MigrationStateStatus.COMPLETED_WITH_ISSUES, result.status)
+        assertEquals(1, result.migratedCount)
+        assertEquals(1, result.quarantinedCount)
+
+        // DB에 정상 항목만 들어갔는지 확인
+        val materials = dao.getAllLearningMaterialsOnce()
+        assertEquals(1, materials.size)
+        assertEquals("mat_valid_1", materials.first().id)
+        assertEquals("유효한 교재", materials.first().title)
+        // studyLogsJson은 '[]'로 비워져 단일 원본 확립되었는지 확인
+        assertEquals("[]", materials.first().studyLogsJson)
+
+        // learning_records에 studyLogs가 단일 원본으로 등록되었는지 확인
+        val records = dao.getAllLearningRecordsOnce()
+        assertEquals(1, records.size)
+        assertEquals("log_valid_1", records.first().id)
+        assertEquals("MATERIAL_LOG", records.first().sourceType)
+        assertEquals("2026-12-14", records.first().logDate)
+        assertEquals("잘 풀림", records.first().memo)
+
+        // 격리 파일 및 .bak 파일 생성 검증
+        assertTrue(quarantineFile.exists())
+        assertTrue(backupFile.exists())
+
+        // migration_state 테이블에 상태 기록 확인
+        val state = dao.getMigrationState(com.example.data.local.LegacyProgressImporter.MIGRATION_KEY_PROGRESS_V2)
+        assertNotNull(state)
+        assertEquals(com.example.data.model.subject.MigrationStateStatus.COMPLETED_WITH_ISSUES, state!!.status)
+
+        // 2. 2회차 호출 시 멱등하게 스킵되는지 확인
+        val secondResult = com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile
+        )
+        assertEquals(com.example.data.model.subject.MigrationStateStatus.COMPLETED_WITH_ISSUES, secondResult.status)
+
+        // 정리
+        if (quarantineFile.exists()) quarantineFile.delete()
+        if (backupFile.exists()) backupFile.delete()
     }
 }

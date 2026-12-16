@@ -131,10 +131,6 @@ internal fun ProgressManagementPane(
     var postSaveLinkedPromptSource by remember { mutableStateOf<LearningMaterialItem?>(null) }
     var logTargetMaterial by remember { mutableStateOf<LearningMaterialItem?>(null) }
 
-    LaunchedEffect(Unit) {
-        subjectRepository.migrateLegacyProgressMaterials()
-    }
-
     LaunchedEffect(initialMaterialId) {
         if (!initialMaterialId.isNullOrBlank()) {
             detailStartInEditMode = false
@@ -157,15 +153,20 @@ internal fun ProgressManagementPane(
         onRequestScrollToTop()
     }
 
-    AnimatedContent(
-        targetState = detailMaterial,
-        transitionSpec = {
-            (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
-                .using(SizeTransform(clip = false))
-        },
-        label = "progressDetailPaneTransition",
-        modifier = modifier.fillMaxWidth()
-    ) { activeDetail ->
+    Column(modifier = modifier.fillMaxWidth()) {
+        LearningDataReadinessBanner(
+            cardShape = cardShape,
+            modifier = Modifier.padding(horizontal = contentHorizontalPadding)
+        )
+        AnimatedContent(
+            targetState = detailMaterial,
+            transitionSpec = {
+                (fadeIn(tween(180)) togetherWith fadeOut(tween(130)))
+                    .using(SizeTransform(clip = false))
+            },
+            label = "progressDetailPaneTransition",
+            modifier = Modifier.fillMaxWidth()
+        ) { activeDetail ->
         if (activeDetail != null) {
             ProgressMaterialDetailPane(
                 material = activeDetail,
@@ -430,6 +431,7 @@ internal fun ProgressManagementPane(
                     )
                 }
             }
+        }
         }
     }
 

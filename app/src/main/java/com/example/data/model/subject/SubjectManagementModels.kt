@@ -211,6 +211,37 @@ data class SubjectChapterProgressEntity(
     }
 }
 
+enum class LearningRecordSourceType {
+    MATERIAL_LOG,
+    DIRECT,
+    STUDY_PLAN;
+
+    companion object {
+        fun fromKey(key: String?): LearningRecordSourceType =
+            entries.firstOrNull { it.name == key } ?: MATERIAL_LOG
+    }
+}
+
+object MigrationStateStatus {
+    const val COMPLETED = "COMPLETED"
+    const val COMPLETED_WITH_ISSUES = "COMPLETED_WITH_ISSUES"
+    const val FAILED = "FAILED"
+}
+
+/**
+ * 레거시 데이터 이전 상태 추적 테이블 (검증·원자적 완료 기록용)
+ */
+@Entity(tableName = "migration_state")
+data class MigrationStateEntity(
+    @PrimaryKey
+    val key: String,
+    val status: String,
+    val migratedCount: Int = 0,
+    val quarantinedCount: Int = 0,
+    val detailsJson: String = "{}",
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
 /**
  * F. 실제 학습 활동 기록 (원본 학습 시간은 1건만 저장하고, 복수 과목 연결 시 linkedSubjectIdsCsv로 참조)
  */
@@ -221,7 +252,9 @@ data class SubjectChapterProgressEntity(
         Index(value = ["subjectId"]),
         Index(value = ["chapterId"]),
         Index(value = ["createdAt"]),
-        Index(value = ["logDate"])
+        Index(value = ["logDate"]),
+        Index(value = ["sourceType"]),
+        Index(value = ["planId"])
     ]
 )
 data class LearningRecordEntity(
@@ -239,7 +272,9 @@ data class LearningRecordEntity(
     val content: String? = null,
     val createdAt: Long = System.currentTimeMillis(),
     val logDate: String = "",
-    val memo: String? = null
+    val memo: String? = null,
+    val sourceType: String = LearningRecordSourceType.MATERIAL_LOG.name,
+    val planId: String? = null
 ) {
     val allSubjectIds: Set<String>
         get() = buildSet {
@@ -334,8 +369,123 @@ data class StudyPlanEntity(
     val updatedAt: Long = System.currentTimeMillis()
 )
 
+fun formatLearningKstDate(timestampMs: Long): String {
+    val sdf = java.text.SimpleDateFormat("yyyy-MM-dd", java.util.Locale.KOREA)
+    sdf.timeZone = java.util.TimeZone.getTimeZone("Asia/Seoul")
+    return sdf.format(java.util.Date(timestampMs))
+}
+
+fun buildMaterialRelationsFor(
+    material: LearningMaterialItem,
+    timestamp: Long
+): List<LearningMaterialRelationEntity> {
+    val rows = linkedMapOf<String, LearningMaterialRelationEntity>()
+    for (subjectId in material.selectedSubjectIds) {
+        val trimmedSubjectId = subjectId.trim()
+        if (trimmedSubjectId.isEmpty()) continue
+        val explicitChapters = material.selectedChapterIdsBySubject[trimmedSubjectId]
+            .orEmpty()
+            .map { it.trim() }
+            .filter { it.isNotEmpty() }
+            .distinct()
+
+        if (explicitChapters.isEmpty()) {
+            val id = LearningMaterialRelationEntity.buildId(
+                materialId = material.id,
+                subjectId = trimmedSubjectId,
+                chapterId = null,
+                relationType = MaterialRelationType.SUBJECT
+            )
+            rows[id] = LearningMaterialRelationEntity(
+                id = id,
+                materialId = material.id,
+                subjectId = trimmedSubjectId,
+                chapterId = null,
+                relationType = MaterialRelationType.SUBJECT.name,
+                createdAt = timestamp
+            )
+        } else {
+            for (chId in explicitChapters) {
+                val id = LearningMaterialRelationEntity.buildId(
+                    materialId = material.id,
+                    subjectId = trimmedSubjectId,
+                    chapterId = chId,
+                    relationType = MaterialRelationType.CHAPTER
+                )
+                rows[id] = LearningMaterialRelationEntity(
+                    id = id,
+                    materialId = material.id,
+                    subjectId = trimmedSubjectId,
+                    chapterId = chId,
+                    relationType = MaterialRelationType.CHAPTER.name,
+                    createdAt = timestamp
+                )
+            }
+        }
+    }
+    return rows.values.toList()
+}
+
+fun LearningRecordEntity.toStudyLogEntry(): com.example.data.model.progress.StudyLogEntry {
+    val fallbackTs = createdAt.takeIf { it > 0L }
+        ?: completedAt?.takeIf { it > 0L }
+        ?: startedAt?.takeIf { it > 0L }
+        ?: 0L
+    val resolvedDate = logDate.trim().ifEmpty {
+        if (fallbackTs > 0L) formatLearningKstDate(fallbackTs) else ""
+    }
+    return com.example.data.model.progress.StudyLogEntry(
+        id = id,
+        date = resolvedDate,
+        amountStudied = amountStudied.coerceAtLeast(0),
+        studyDurationMinutes = (durationSeconds.coerceAtLeast(0L) / 60L).toInt(),
+        studyContent = content?.trim().orEmpty(),
+        memo = memo?.trim().orEmpty(),
+        createdAt = createdAt
+    )
+}
+
+fun studyLogToLearningRecordEntity(
+    material: LearningMaterialItem,
+    log: com.example.data.model.progress.StudyLogEntry,
+    chapterId: String? = null,
+    planId: String? = null
+): LearningRecordEntity {
+    val subjectIds = material.selectedSubjectIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    val resolvedDate = log.date.trim().ifEmpty {
+        if (log.createdAt > 0L) formatLearningKstDate(log.createdAt) else formatLearningKstDate(System.currentTimeMillis())
+    }
+    val resolvedMemo = log.memo.trim().takeIf { it.isNotEmpty() }
+    val resolvedContent = log.studyContent.trim().ifBlank { resolvedMemo.orEmpty() }.takeIf { it.isNotBlank() }
+    return LearningRecordEntity(
+        id = log.id,
+        materialId = material.id,
+        materialTitleSnapshot = material.title,
+        subjectId = subjectIds.firstOrNull(),
+        linkedSubjectIdsCsv = subjectIds.joinToString(","),
+        chapterId = chapterId,
+        startedAt = null,
+        completedAt = log.createdAt,
+        durationSeconds = log.studyDurationMinutes.coerceAtLeast(0) * 60L,
+        amountStudied = log.amountStudied.coerceAtLeast(0),
+        content = resolvedContent,
+        createdAt = log.createdAt,
+        logDate = resolvedDate,
+        memo = resolvedMemo,
+        sourceType = if (planId != null) {
+            LearningRecordSourceType.STUDY_PLAN.name
+        } else {
+            LearningRecordSourceType.MATERIAL_LOG.name
+        },
+        planId = planId
+    )
+}
+
 object LearningMaterialEntityCodec {
-    fun toEntity(item: LearningMaterialItem): LearningMaterialEntity {
+    fun toEntity(
+        item: LearningMaterialItem,
+        includeStudyLogsJson: Boolean = false
+    ): LearningMaterialEntity {
         val quickJson = org.json.JSONArray(item.quickActionTargets.map { it.name }).toString()
         val seriesJson = item.seriesConfig?.let { cfg ->
             org.json.JSONObject().apply {
@@ -365,19 +515,24 @@ object LearningMaterialEntityCodec {
             }
         }.toString()
         val linkedJson = org.json.JSONArray(item.linkedMaterialIds).toString()
-        val logsJson = org.json.JSONArray().apply {
-            item.studyLogs.forEach { log ->
-                put(org.json.JSONObject().apply {
-                    put("id", log.id)
-                    put("date", log.date)
-                    put("amountStudied", log.amountStudied)
-                    put("studyDurationMinutes", log.studyDurationMinutes)
-                    put("studyContent", log.studyContent)
-                    put("memo", log.memo)
-                    put("createdAt", log.createdAt)
-                })
-            }
-        }.toString()
+        // v18+: 학습 기록 단일 원본은 learning_records이므로 Room 엔티티에는 빈 JSON([])을 기록
+        val logsJson = if (includeStudyLogsJson && item.studyLogs.isNotEmpty()) {
+            org.json.JSONArray().apply {
+                item.studyLogs.forEach { log ->
+                    put(org.json.JSONObject().apply {
+                        put("id", log.id)
+                        put("date", log.date)
+                        put("amountStudied", log.amountStudied)
+                        put("studyDurationMinutes", log.studyDurationMinutes)
+                        put("studyContent", log.studyContent)
+                        put("memo", log.memo)
+                        put("createdAt", log.createdAt)
+                    })
+                }
+            }.toString()
+        } else {
+            "[]"
+        }
 
         return LearningMaterialEntity(
             id = item.id,
@@ -404,7 +559,10 @@ object LearningMaterialEntityCodec {
         )
     }
 
-    fun toDomain(entity: LearningMaterialEntity): LearningMaterialItem {
+    fun toDomain(
+        entity: LearningMaterialEntity,
+        linkedRecords: List<LearningRecordEntity> = emptyList()
+    ): LearningMaterialItem {
         val type = runCatching { MaterialType.valueOf(entity.materialType) }.getOrDefault(MaterialType.COURSE)
 
         val quickTargets = linkedSetOf<com.example.data.model.progress.QuickProgressTarget>()
@@ -502,24 +660,12 @@ object LearningMaterialEntityCodec {
             }
         }
 
-        val logs = mutableListOf<com.example.data.model.progress.StudyLogEntry>()
-        runCatching {
-            val logsArr = org.json.JSONArray(entity.studyLogsJson)
-            for (i in 0 until logsArr.length()) {
-                val lObj = logsArr.optJSONObject(i) ?: continue
-                val logId = lObj.optString("id").takeIf { it.isNotBlank() } ?: continue
-                logs.add(
-                    com.example.data.model.progress.StudyLogEntry(
-                        id = logId,
-                        date = lObj.optString("date", ""),
-                        amountStudied = lObj.optInt("amountStudied", 0),
-                        studyDurationMinutes = lObj.optInt("studyDurationMinutes", 0),
-                        studyContent = lObj.optString("studyContent", ""),
-                        memo = lObj.optString("memo", ""),
-                        createdAt = lObj.optLong("createdAt", entity.createdAt)
-                    )
-                )
-            }
+        val logs = if (linkedRecords.isNotEmpty()) {
+            linkedRecords
+                .sortedBy { it.createdAt }
+                .map { it.toStudyLogEntry() }
+        } else {
+            extractLegacyStudyLogsFromJson(entity.studyLogsJson, entity.createdAt)
         }
 
         val hasSeries = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
@@ -553,6 +699,34 @@ object LearningMaterialEntityCodec {
             createdAt = entity.createdAt,
             updatedAt = entity.updatedAt
         )
+    }
+
+    fun extractLegacyStudyLogsFromJson(
+        rawStudyLogsJson: String?,
+        fallbackCreatedAt: Long
+    ): List<com.example.data.model.progress.StudyLogEntry> {
+        val raw = rawStudyLogsJson?.trim().orEmpty()
+        if (raw.isEmpty() || raw == "[]") return emptyList()
+        val logs = mutableListOf<com.example.data.model.progress.StudyLogEntry>()
+        runCatching {
+            val logsArr = org.json.JSONArray(raw)
+            for (i in 0 until logsArr.length()) {
+                val lObj = logsArr.optJSONObject(i) ?: continue
+                val logId = lObj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                logs.add(
+                    com.example.data.model.progress.StudyLogEntry(
+                        id = logId,
+                        date = lObj.optString("date", ""),
+                        amountStudied = lObj.optInt("amountStudied", 0),
+                        studyDurationMinutes = lObj.optInt("studyDurationMinutes", 0),
+                        studyContent = lObj.optString("studyContent", ""),
+                        memo = lObj.optString("memo", ""),
+                        createdAt = lObj.optLong("createdAt", fallbackCreatedAt)
+                    )
+                )
+            }
+        }
+        return logs
     }
 }
 

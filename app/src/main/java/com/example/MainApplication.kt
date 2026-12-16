@@ -42,8 +42,9 @@ class MainApplication : Application(), ComponentCallbacks2 {
         
         // 1. Initialize PlaybackLogger System Cache & Settings (최소 필수 전역 초기화만 수행)
         PlaybackLogger.initLogger(this)
-        // Vulkan 역량 감지·SPIR-V 셰이더 사전 컴파일·ClothLift 공용 셰이더는
-        // MainActivity 첫 프레임 표시 이후 저우선순위 백그라운드 단계로 분리합니다.
+
+        // 1-b. 학습 관리 계층 백그라운드 비동기 초기화 및 레거시 JSON 무손실 이관 시작
+        com.example.data.local.AppContainer.get(this)
 
         // 2. Check First Launch vs Subsequent Launch
         val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)

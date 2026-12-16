@@ -1670,9 +1670,6 @@ class SoundViewModel(
             }
             val (learningBundle, writableDb) = if (includeLearningData) {
                 withContext(Dispatchers.IO) {
-                    val subjectRepo = com.example.data.repository.SubjectManagementRepository.getInstance(application)
-                    com.example.data.repository.ProgressManagementRepository.getInstance(application)
-                    runCatching { subjectRepo.migrateLegacyProgressMaterials() }
                     val db = AppDatabase.getDatabase(application)
                     val dao = db.subjectManagementDao()
                     val bundle = com.example.data.local.LearningBackupBundle(
@@ -1746,19 +1743,30 @@ class SoundViewModel(
         importSettings: Boolean,
         importLearningData: Boolean = true,
         skipInvalidReferences: Boolean = true,
+        learningRestoreMode: com.example.data.local.LearningRestoreMode = com.example.data.local.LearningRestoreMode.REPLACE,
+        allowManifestMismatch: Boolean = false,
         onResult: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
             _backupProgress.value = null
             val restoringTitle = context.tr("데이터 복구 중", "Restoring Data")
             updateBackupProgress(restoringTitle, context.tr("백업 파일 분석 중...", "Analyzing backup file..."), 0.05f)
+
+            if (importLearningData) {
+                withContext(Dispatchers.IO) {
+                    val dao = AppDatabase.getDatabase(application).subjectManagementDao()
+                    com.example.data.local.BackupHelper.savePreRestoreLearningSnapshot(application, dao)
+                }
+            }
+
             val backupData = com.example.data.local.BackupHelper.importData(
                 context = context,
                 uri = uri,
                 selectedAlarms = selectedAlarms,
                 selectedGroups = selectedGroups,
                 selectedSounds = selectedSounds,
-                skipInvalidReferences = skipInvalidReferences
+                skipInvalidReferences = skipInvalidReferences,
+                allowManifestMismatch = allowManifestMismatch
             ) { status, frac ->
                 updateBackupProgress(restoringTitle, status, frac)
             }
@@ -1857,16 +1865,37 @@ class SoundViewModel(
                     if (importLearningData && learningBundle != null) {
                         updateBackupProgress(restoringTitle, context.tr("학습 관리 데이터 복구 중...", "Restoring learning data..."), 0.96f)
                         val dao = AppDatabase.getDatabase(application).subjectManagementDao()
-                        dao.replaceAllLearningDataTransactional(
-                            subjects = learningBundle.subjects,
-                            chapters = learningBundle.chapters,
-                            goals = learningBundle.goals,
-                            relations = learningBundle.relations,
-                            chapterProgress = learningBundle.chapterProgress,
-                            materials = learningBundle.materials,
-                            records = learningBundle.records,
-                            recordSubjects = learningBundle.recordSubjects,
-                            studyPlans = learningBundle.studyPlans
+                        if (learningRestoreMode == com.example.data.local.LearningRestoreMode.MERGE) {
+                            dao.mergeLearningDataTransactional(
+                                subjects = learningBundle.subjects,
+                                chapters = learningBundle.chapters,
+                                goals = learningBundle.goals,
+                                relations = learningBundle.relations,
+                                chapterProgress = learningBundle.chapterProgress,
+                                materials = learningBundle.materials,
+                                records = learningBundle.records,
+                                recordSubjects = learningBundle.recordSubjects,
+                                studyPlans = learningBundle.studyPlans
+                            )
+                        } else {
+                            dao.replaceAllLearningDataTransactional(
+                                subjects = learningBundle.subjects,
+                                chapters = learningBundle.chapters,
+                                goals = learningBundle.goals,
+                                relations = learningBundle.relations,
+                                chapterProgress = learningBundle.chapterProgress,
+                                materials = learningBundle.materials,
+                                records = learningBundle.records,
+                                recordSubjects = learningBundle.recordSubjects,
+                                studyPlans = learningBundle.studyPlans
+                            )
+                        }
+                        dao.upsertMigrationState(
+                            com.example.data.model.subject.MigrationStateEntity(
+                                key = com.example.data.local.LegacyProgressImporter.MIGRATION_KEY_PROGRESS_V2,
+                                status = com.example.data.model.subject.MigrationStateStatus.COMPLETED,
+                                detailsJson = """{"source":"backup_restore","mode":"$learningRestoreMode"}"""
+                            )
                         )
                         application.getSharedPreferences("learning_migration_prefs", android.content.Context.MODE_PRIVATE)
                             .edit()

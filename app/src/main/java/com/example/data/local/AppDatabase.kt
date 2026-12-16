@@ -14,14 +14,17 @@ import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSubjectEntity
+import com.example.data.model.subject.MigrationStateEntity
 import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectGoalEntity
 import com.example.data.model.subject.UserSubjectEntity
+import com.example.data.model.subject.formatLearningKstDate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import org.json.JSONArray
 
 @Database(
     entities = [
@@ -36,9 +39,10 @@ import kotlinx.coroutines.launch
         LearningRecordEntity::class,
         LearningRecordSubjectEntity::class,
         LearningMaterialEntity::class,
-        StudyPlanEntity::class
+        StudyPlanEntity::class,
+        MigrationStateEntity::class
     ],
-    version = 17,
+    version = 18,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -48,6 +52,111 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun subjectManagementDao(): SubjectManagementDao
 
     companion object {
+        val MIGRATION_17_18 = object : Migration(17, 18) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `migration_state` (
+                        `key` TEXT NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `migratedCount` INTEGER NOT NULL,
+                        `quarantinedCount` INTEGER NOT NULL,
+                        `detailsJson` TEXT NOT NULL DEFAULT '{}',
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`key`)
+                    )
+                    """.trimIndent()
+                )
+
+                database.execSQL("ALTER TABLE `learning_records` ADD COLUMN `sourceType` TEXT NOT NULL DEFAULT 'MATERIAL_LOG'")
+                database.execSQL("ALTER TABLE `learning_records` ADD COLUMN `planId` TEXT DEFAULT NULL")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_sourceType` ON `learning_records` (`sourceType`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_planId` ON `learning_records` (`planId`)")
+                database.execSQL(
+                    """
+                    UPDATE `learning_records`
+                    SET `sourceType` = 'DIRECT'
+                    WHERE `id` LIKE 'rec_%' AND `materialId` IS NULL
+                    """.trimIndent()
+                )
+
+                // v17 learning_materials.studyLogsJson -> learning_records 단일 원본 통합 (원본 log.date 우선)
+                database.query(
+                    "SELECT `id`, `title`, `selectedSubjectIdsJson`, `studyLogsJson`, `createdAt` FROM `learning_materials` WHERE `studyLogsJson` IS NOT NULL AND `studyLogsJson` != '' AND `studyLogsJson` != '[]'"
+                ).use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val materialId = cursor.getString(0)?.takeIf { it.isNotBlank() } ?: continue
+                        val materialTitle = cursor.getString(1) ?: ""
+                        val subjectsJson = cursor.getString(2) ?: "[]"
+                        val studyLogsJson = cursor.getString(3) ?: "[]"
+                        val matCreatedAt = cursor.getLong(4)
+
+                        val subjectIds = mutableListOf<String>()
+                        runCatching {
+                            val sArr = JSONArray(subjectsJson)
+                            for (i in 0 until sArr.length()) {
+                                sArr.optString(i).trim().takeIf { it.isNotEmpty() }?.let { subjectIds.add(it) }
+                            }
+                        }
+                        val distinctSubjects = subjectIds.distinct()
+                        val primarySubject = distinctSubjects.firstOrNull()
+                        val subjectsCsv = distinctSubjects.joinToString(",")
+
+                        runCatching {
+                            val lArr = JSONArray(studyLogsJson)
+                            for (i in 0 until lArr.length()) {
+                                val obj = lArr.optJSONObject(i) ?: continue
+                                val logId = obj.optString("id").trim().takeIf { it.isNotEmpty() } ?: continue
+                                val createdAt = obj.optLong("createdAt", matCreatedAt).let {
+                                    if (it > 0L) it else matCreatedAt
+                                }
+                                val rawDate = obj.optString("date", "").trim()
+                                val logDate = rawDate.ifEmpty {
+                                    if (createdAt > 0L) formatLearningKstDate(createdAt) else ""
+                                }
+                                val amountStudied = obj.optInt("amountStudied", 0).coerceAtLeast(0)
+                                val durationMin = obj.optInt("studyDurationMinutes", 0).coerceAtLeast(0)
+                                val memo = obj.optString("memo", "").trim().takeIf { it.isNotEmpty() }
+                                val rawContent = obj.optString("studyContent", "").trim()
+                                val content = rawContent.ifBlank { memo.orEmpty() }.takeIf { it.isNotBlank() }
+
+                                database.execSQL(
+                                    """
+                                    INSERT OR IGNORE INTO `learning_records` (
+                                        `id`, `materialId`, `materialTitleSnapshot`, `subjectId`, `linkedSubjectIdsCsv`,
+                                        `chapterId`, `startedAt`, `completedAt`, `durationSeconds`, `amountStudied`,
+                                        `content`, `createdAt`, `logDate`, `memo`, `sourceType`, `planId`
+                                    ) VALUES (?, ?, ?, ?, ?, NULL, NULL, ?, ?, ?, ?, ?, ?, ?, 'MATERIAL_LOG', NULL)
+                                    """.trimIndent(),
+                                    arrayOf<Any?>(
+                                        logId,
+                                        materialId,
+                                        materialTitle,
+                                        primarySubject,
+                                        subjectsCsv,
+                                        createdAt,
+                                        durationMin * 60L,
+                                        amountStudied,
+                                        content,
+                                        createdAt,
+                                        logDate,
+                                        memo
+                                    )
+                                )
+                                for (sid in distinctSubjects) {
+                                    database.execSQL(
+                                        "INSERT OR IGNORE INTO `record_subjects` (`recordId`, `subjectId`) VALUES (?, ?)",
+                                        arrayOf<Any>(logId, sid)
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                database.execSQL("UPDATE `learning_materials` SET `studyLogsJson` = '[]' WHERE `studyLogsJson` != '[]'")
+            }
+        }
+
         val MIGRATION_16_17 = object : Migration(16, 17) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL("CREATE INDEX IF NOT EXISTS `index_sound_schedules_absoluteHour_absoluteMinute` ON `sound_schedules` (`absoluteHour`, `absoluteMinute`)")
@@ -173,7 +282,7 @@ abstract class AppDatabase : RoomDatabase() {
 
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(database: SupportSQLiteDatabase) {
-                // Schema 7->8 무변경 구간 연결용 멱등 마이그레이션
+                // 초기 6->7 인덱스 추가 이후 v8에서 스키마 변경 없이 버전만 상향되어 마이그레이션 체인을 무손실 연결합니다.
             }
         }
 
@@ -391,8 +500,11 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_13_14,
                     MIGRATION_14_15,
                     MIGRATION_15_16,
-                    MIGRATION_16_17
+                    MIGRATION_16_17,
+                    MIGRATION_17_18
                 )
+                // 초기 미배포·개발 구버전(v1~v5) DB만 안전하게 재성성하고 v6 이상 모든 실데이터는 마이그레이션으로 보존
+                .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5)
                 .addCallback(DatabaseCallback(context))
                 .build()
                 INSTANCE = instance

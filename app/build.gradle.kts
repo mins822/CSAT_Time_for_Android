@@ -18,8 +18,8 @@ android {
     applicationId = "com.mins822.csattime"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2165038
-    versionName = "1.1.36769.20261216131916"
+    versionCode = 2165039
+    versionName = "1.1.37147.20261216171240"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

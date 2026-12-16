@@ -266,4 +266,99 @@ class BackupV2IntegrityTest {
             learning.recordSubjects.map { it.recordId to it.subjectId }.toSet()
         )
     }
+
+    @Test
+    fun dtoDefaults_hashMismatchWarning_andPreRestoreSnapshot() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+
+        // 1. DTO 기본값 보정 테스트 (study_plans.json에서 plannedDurationMinutes, plannedAmount가 누락된 경우)
+        val missingFieldsZip = tempFolder.newFile("missing_fields.zip")
+        val partialStudyPlanJson = """
+            [
+              {
+                "id": "plan_def_1",
+                "title": "국어 지문 3개",
+                "subjectId": "sub_kor"
+              }
+            ]
+        """.trimIndent()
+
+        ZipOutputStream(FileOutputStream(missingFieldsZip)).use { zos ->
+            zos.putNextEntry(ZipEntry("data/study_plans.json"))
+            zos.write(partialStudyPlanJson.toByteArray(Charsets.UTF_8))
+            zos.closeEntry()
+        }
+
+        val restoredFromMissing = BackupHelper.importData(context, Uri.fromFile(missingFieldsZip))
+        assertNotNull(restoredFromMissing)
+        val restoredPlan = restoredFromMissing!!.learningData?.studyPlans?.firstOrNull()
+        assertNotNull(restoredPlan)
+        assertEquals("plan_def_1", restoredPlan!!.id)
+        assertEquals(30, restoredPlan.plannedDurationMinutes) // DTO 디폴트 30분 적용 확인
+        assertEquals(0, restoredPlan.plannedAmount) // DTO 디폴트 0 적용 확인
+        assertFalse(restoredPlan.isCompleted)
+
+        // 2. 변조된 ZIP에서 allowManifestMismatch = true 호출 시 HASH_MISMATCH_WARNING 검증
+        val validZip = tempFolder.newFile("valid_source.zip")
+        val exportResult = BackupHelper.exportBackupSelective(
+            context = context,
+            groups = listOf(SoundGroup(id = 10L, name = "테스트 그룹")),
+            schedules = emptyList(),
+            customSounds = emptyList(),
+            customUriStr = Uri.fromFile(validZip).toString()
+        )
+        assertTrue(exportResult.success)
+
+        val tamperedZip = tempFolder.newFile("tampered_for_warning.zip")
+        ZipInputStream(FileInputStream(validZip)).use { zis ->
+            ZipOutputStream(FileOutputStream(tamperedZip)).use { zos ->
+                var entry = zis.nextEntry
+                while (entry != null) {
+                    val bytes = zis.readBytes()
+                    zos.putNextEntry(ZipEntry(entry.name))
+                    if (entry.name == "alarms_backup.json") {
+                        val modified = String(bytes, Charsets.UTF_8).replace("테스트 그룹", "수정된 그룹").toByteArray(Charsets.UTF_8)
+                        zos.write(modified)
+                    } else {
+                        zos.write(bytes)
+                    }
+                    zos.closeEntry()
+                    zis.closeEntry()
+                    entry = zis.nextEntry
+                }
+            }
+        }
+
+        // 기본 검증: 불일치로 null 반환
+        assertNull(BackupHelper.peekBackupData(context, Uri.fromFile(tamperedZip), allowManifestMismatch = false))
+
+        // allowManifestMismatch = true: 데이터 반환 및 HASH_MISMATCH_WARNING 플래그 검증
+        val mismatchAllowed = BackupHelper.peekBackupData(context, Uri.fromFile(tamperedZip), allowManifestMismatch = true)
+        assertNotNull(mismatchAllowed)
+        assertEquals(com.example.data.local.BackupIntegrityStatus.HASH_MISMATCH_WARNING, mismatchAllowed!!.integrityStatus)
+
+        // 3. 복원 전 자동 스냅샷 저장 검증
+        val inMemoryDb = androidx.room.Room.inMemoryDatabaseBuilder(context, com.example.data.local.AppDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        val dao = inMemoryDb.subjectManagementDao()
+        dao.upsertSubject(
+            UserSubjectEntity(
+                id = "sub_snap_1",
+                curriculumSubjectId = "sub_snap_1",
+                areaId = "KOREAN",
+                name = "국어",
+                curriculumId = "KR_2015",
+                sortOrder = 0
+            )
+        )
+
+        val snapshotFile = BackupHelper.savePreRestoreLearningSnapshot(context, dao)
+        assertNotNull(snapshotFile)
+        assertTrue(snapshotFile!!.exists())
+        assertEquals("pre_restore_learning_backup.json", snapshotFile.name)
+        assertTrue(snapshotFile.readText().contains("sub_snap_1"))
+
+        inMemoryDb.close()
+    }
 }
