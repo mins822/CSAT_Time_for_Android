@@ -81,6 +81,14 @@ enum class EpisodeUnitPreset(
     val samplePreviewKo: String,
     val samplePreviewEn: String
 ) {
+    PROBLEM(
+        labelKo = "문제",
+        labelEn = "Problems",
+        suffixKo = "문제",
+        suffixEn = "Q",
+        samplePreviewKo = "1문제 · 2문제 · 3문제",
+        samplePreviewEn = "Q1 · Q2 · Q3"
+    ),
     ROUND(
         labelKo = "회",
         labelEn = "Round",
@@ -159,7 +167,9 @@ data class SeriesSeasonSpec(
     val id: String,
     val name: String = "",
     val totalUnits: Int = 1,
-    val completedUnitIndices: Set<Int> = emptySet()
+    val completedUnitIndices: Set<Int> = emptySet(),
+    val pageCount: Int = 0,
+    val problemCount: Int = 0
 ) {
     val safeTotalUnits: Int
         get() = totalUnits.coerceAtLeast(1)
@@ -214,6 +224,12 @@ data class MaterialSeriesConfig(
 
     val isSeriesCompleted: Boolean
         get() = totalUnitsCount > 0 && completedUnitsCount >= totalUnitsCount
+
+    val totalPagesCount: Int
+        get() = if (!enabled) 0 else seasons.sumOf { it.pageCount }
+
+    val totalProblemsCount: Int
+        get() = if (!enabled) 0 else seasons.sumOf { if (it.problemCount > 0) it.problemCount else if (unitPreset == EpisodeUnitPreset.PROBLEM) it.totalUnits else 0 }
 
     fun resolvedUnitSuffix(
         isKo: Boolean = true,
@@ -511,6 +527,26 @@ data class LearningMaterialItem(
             else -> false
         }
 
+    fun resolveCardProgressVisibility(): MaterialCardProgressVisibility {
+        val selected = effectiveQuickActionTargets
+        val showMain = hasMainCountProgress && QuickProgressTarget.MAIN in selected
+        val showProblem = QuickProgressTarget.PROBLEM in selected &&
+            (hasProblemProgress || safeProblemCompletedCount > 0)
+        val showSeries = hasSeriesProgress && QuickProgressTarget.EPISODE in selected
+        val headline = when {
+            showMain -> progressPercent
+            showSeries -> seriesConfig?.seriesProgressPercent ?: headlineProgressPercent
+            showProblem && hasProblemProgress -> problemProgressPercent
+            else -> headlineProgressPercent
+        }
+        return MaterialCardProgressVisibility(
+            showMain = showMain,
+            showProblem = showProblem,
+            showSeries = showSeries,
+            headlinePercent = headline
+        )
+    }
+
     companion object {
         fun buildSyncedTitle(sourceTitle: String, targetType: MaterialType): String {
             val cleaned = sourceTitle.trim()
@@ -519,6 +555,16 @@ data class LearningMaterialItem(
         }
     }
 }
+
+/**
+ * 학습 자료 카드에서 표시할 개별 프로그래스 바 및 진도율 가시성
+ */
+data class MaterialCardProgressVisibility(
+    val showMain: Boolean,
+    val showProblem: Boolean,
+    val showSeries: Boolean,
+    val headlinePercent: Int
+)
 
 /**
  * 좌우 병렬 표시 모드에서 연계 강좌·교재를 동일 행 양 옆에 배치하기 위한 행 모델

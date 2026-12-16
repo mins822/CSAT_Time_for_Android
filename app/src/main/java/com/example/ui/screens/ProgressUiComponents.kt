@@ -76,6 +76,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.data.model.progress.EpisodeUnitPreset
+import com.example.data.model.progress.MaterialKindPreset
 import com.example.data.model.progress.MaterialSeriesConfig
 import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.QuickProgressTarget
@@ -98,6 +99,7 @@ internal fun ClothPillTextField(
     modifier: Modifier = Modifier,
     readOnly: Boolean = false,
     suffixLabel: String? = null,
+    onSuffixClick: (() -> Unit)? = null,
     badgeLabel: String? = null,
     helperText: String? = null,
     suggestions: List<String> = emptyList(),
@@ -173,7 +175,7 @@ internal fun ClothPillTextField(
                 )
                 .clip(CircleShape)
                 .background(fieldSurfaceColor)
-                .padding(horizontal = 18.dp, vertical = 12.dp),
+                .padding(horizontal = 18.dp, vertical = 10.dp),
             contentAlignment = Alignment.CenterStart
         ) {
             Row(
@@ -206,26 +208,63 @@ internal fun ClothPillTextField(
                         .onFocusChanged { isFocused = it.isFocused }
                 )
 
+                // 입시 기관, 강사 등 추천 목록을 텍스트 입력창 내부, 'x' 버튼 옆에 배치
+                if (!readOnly && suggestions.isNotEmpty()) {
+                    Spacer(modifier = Modifier.width(6.dp))
+                    Row(
+                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        suggestions.take(3).forEachIndexed { idx, candidate ->
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.primary.copy(alpha = 0.12f),
+                                modifier = Modifier
+                                    .clip(CircleShape)
+                                    .clickable { onValueChange(candidate) }
+                                    .testTag("${id}_suggestion_$idx")
+                            ) {
+                                Text(
+                                    text = candidate,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colorScheme.primary,
+                                    maxLines = 1,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+
                 if (!suffixLabel.isNullOrBlank()) {
-                    Spacer(modifier = Modifier.width(8.dp))
+                    Spacer(modifier = Modifier.width(6.dp))
                     Surface(
                         shape = CircleShape,
-                        color = colorScheme.surfaceVariant.copy(alpha = 0.78f)
+                        color = if (onSuffixClick != null) colorScheme.primary.copy(alpha = 0.15f) else colorScheme.surfaceVariant.copy(alpha = 0.78f),
+                        modifier = if (onSuffixClick != null) {
+                            Modifier
+                                .clip(CircleShape)
+                                .clickable(onClick = onSuffixClick)
+                        } else Modifier
                     ) {
-                        Text(
-                            text = suffixLabel,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                            color = colorScheme.onSurfaceVariant,
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
                             modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
-                        )
+                        ) {
+                            Text(
+                                text = suffixLabel,
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                color = if (onSuffixClick != null) colorScheme.primary else colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 
                 if (value.isNotEmpty() && !readOnly) {
-                    Spacer(modifier = Modifier.width(6.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
                     IconButton(
                         onClick = { onValueChange("") },
-                        modifier = Modifier.size(28.dp)
+                        modifier = Modifier.size(32.dp)
                     ) {
                         Icon(
                             imageVector = Icons.Filled.Clear,
@@ -234,31 +273,6 @@ internal fun ClothPillTextField(
                             modifier = Modifier.size(16.dp)
                         )
                     }
-                }
-            }
-        }
-
-        AnimatedVisibility(
-            visible = !readOnly && suggestions.isNotEmpty(),
-            enter = fadeIn(tween(140)) + expandVertically(),
-            exit = fadeOut(tween(110)) + shrinkVertically()
-        ) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(top = 2.dp),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                suggestions.forEachIndexed { idx, candidate ->
-                    ClothPillChip(
-                        id = "${id}_suggestion_$idx",
-                        text = candidate,
-                        selected = false,
-                        showCheckIcon = false,
-                        onClick = { onValueChange(candidate) },
-                        modifier = Modifier.testTag("${id}_suggestion_$idx")
-                    )
                 }
             }
         }
@@ -363,7 +377,7 @@ internal fun QuickProgressTargetsSelector(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         Text(
-            text = tr("카드 빠른 +1 버튼", "Card Quick +1 Buttons"),
+            text = tr("빠른 관리", "Quick Controls"),
             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
             color = colorScheme.onSurfaceVariant
         )
@@ -424,20 +438,37 @@ internal fun ProgressCountAndSeriesSection(
     isKo: Boolean,
     completedCountValue: String? = null,
     onCompletedCountChange: ((String) -> Unit)? = null,
+    selectedPresets: Set<MaterialKindPreset> = emptySet(),
+    showProblemCountField: Boolean = false,
     modifier: Modifier = Modifier
 ) {
     val colorScheme = MaterialTheme.colorScheme
     val isCourse = materialType == MaterialType.COURSE
+    val unitIsProblem = seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM
     val countLabel = if (isCourse) {
         tr("강의 수", "Lectures")
+    } else if (unitIsProblem) {
+        tr("문제 수", "Problems")
     } else {
         tr("회차 수", "Rounds")
     }
     val unitSuffix = if (isCourse) {
         tr("강", "Lec")
     } else {
-        seriesConfig.resolvedUnitSuffix(isKo, materialType).ifBlank { tr("회차", "Ep") }
+        seriesConfig.resolvedUnitSuffix(isKo, materialType).ifBlank {
+            if (unitIsProblem) tr("문제", "Q") else tr("회차", "Ep")
+        }
     }
+    val toggleUnitClick: (() -> Unit)? = if (!isCourse) {
+        {
+            val nextPreset = if (seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM) {
+                EpisodeUnitPreset.ROUND_STEP
+            } else {
+                EpisodeUnitPreset.PROBLEM
+            }
+            onSeriesConfigChange(seriesConfig.copy(unitPreset = nextPreset))
+        }
+    } else null
 
     val firstSeason = seriesConfig.seasons.firstOrNull() ?: SeriesSeasonSpec(
         id = "season_1",
@@ -492,211 +523,274 @@ internal fun ProgressCountAndSeriesSection(
                 val currentDeleteWidth = deleteBtnWidth * deleteFraction
                 val currentDeleteGap = 4.dp * deleteFraction
                 val fieldsAreaWidth = (maxWidth - currentDeleteWidth - currentDeleteGap).coerceAtLeast(0.dp)
+                val targetLeftWidth = ((fieldsAreaWidth - gap) * 0.54f).coerceAtLeast(0.dp)
+                val currentLeftWidth = targetLeftWidth * expandFraction
+                val currentGap = gap * expandFraction
+                val currentRightWidth = (fieldsAreaWidth - currentLeftWidth - currentGap).coerceAtLeast(0.dp)
 
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.Bottom
-                ) {
-                    if (hasEditCompletedSlot) {
-                        val leftRatio = 0.50f + 0.04f * expandFraction
-                        val leftWidth = ((fieldsAreaWidth - gap) * leftRatio).coerceAtLeast(0.dp)
-                        val rightWidth = (fieldsAreaWidth - leftWidth - gap).coerceAtLeast(0.dp)
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.Bottom
+                    ) {
+                        if (hasEditCompletedSlot) {
+                            val leftRatio = 0.50f + 0.04f * expandFraction
+                            val leftWidth = ((fieldsAreaWidth - gap) * leftRatio).coerceAtLeast(0.dp)
+                            val rightWidth = (fieldsAreaWidth - leftWidth - gap).coerceAtLeast(0.dp)
 
-                        AnimatedContent(
-                            targetState = seriesConfig.enabled,
-                            transitionSpec = {
-                                val enter = fadeIn(tween(180)) + slideInHorizontally(
-                                    animationSpec = spring(
-                                        dampingRatio = Spring.DampingRatioNoBouncy,
-                                        stiffness = Spring.StiffnessMediumLow
+                            AnimatedContent(
+                                targetState = seriesConfig.enabled,
+                                transitionSpec = {
+                                    val enter = fadeIn(tween(180)) + slideInHorizontally(
+                                        animationSpec = spring(
+                                            dampingRatio = Spring.DampingRatioNoBouncy,
+                                            stiffness = Spring.StiffnessMediumLow
+                                        )
+                                    ) { width -> if (targetState) -width / 3 else width / 3 }
+                                    val exit = fadeOut(tween(130)) + slideOutHorizontally(
+                                        animationSpec = tween(160)
+                                    ) { width -> if (targetState) width / 3 else -width / 3 }
+                                    enter togetherWith exit
+                                },
+                                label = "editCourseLeftFieldMorph",
+                                modifier = Modifier.width(leftWidth)
+                            ) { seasonMode ->
+                                if (seasonMode) {
+                                    ClothPillTextField(
+                                        id = "${idPrefix}_season_name_0",
+                                        value = firstSeason.name,
+                                        onValueChange = { newName ->
+                                            val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
+                                            val updated = base.mapIndexed { i, s ->
+                                                if (i == 0) s.copy(name = newName) else s
+                                            }
+                                            onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                        },
+                                        label = tr("시즌명", "Season"),
+                                        modifier = Modifier.testTag("${idPrefix}_season_name_input_0")
                                     )
-                                ) { width -> if (targetState) -width / 3 else width / 3 }
-                                val exit = fadeOut(tween(130)) + slideOutHorizontally(
-                                    animationSpec = tween(160)
-                                ) { width -> if (targetState) width / 3 else -width / 3 }
-                                enter togetherWith exit
-                            },
-                            label = "editCourseLeftFieldMorph",
-                            modifier = Modifier.width(leftWidth)
-                        ) { seasonMode ->
-                            if (seasonMode) {
-                                ClothPillTextField(
-                                    id = "${idPrefix}_season_name_0",
-                                    value = firstSeason.name,
-                                    onValueChange = { newName ->
+                                } else {
+                                    ClothPillTextField(
+                                        id = "${idPrefix}_completed",
+                                        value = completedCountValue.orEmpty(),
+                                        onValueChange = { raw ->
+                                            onCompletedCountChange?.invoke(raw.filter { it.isDigit() })
+                                        },
+                                        label = tr("완료 강의", "Completed"),
+                                        suffixLabel = unitSuffix,
+                                        keyboardType = KeyboardType.Number
+                                    )
+                                }
+                            }
+
+                            Spacer(modifier = Modifier.width(gap))
+
+                            ClothPillTextField(
+                                id = "${idPrefix}_primary_count_field",
+                                value = if (seriesConfig.enabled) {
+                                    firstSeason.totalUnits.takeIf { it > 0 }?.toString().orEmpty()
+                                } else {
+                                    singleCountValue
+                                },
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }
+                                    if (seriesConfig.enabled) {
+                                        val parsed = digits.toIntOrNull() ?: 0
                                         val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
                                         val updated = base.mapIndexed { i, s ->
-                                            if (i == 0) s.copy(name = newName) else s
+                                            if (i == 0) {
+                                                s.copy(
+                                                    totalUnits = parsed,
+                                                    completedUnitIndices = if (parsed > 0) {
+                                                        s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
+                                                    } else {
+                                                        emptySet()
+                                                    }
+                                                )
+                                            } else {
+                                                s
+                                            }
                                         }
                                         onSeriesConfigChange(seriesConfig.copy(seasons = updated))
-                                    },
-                                    label = tr("시즌명", "Season"),
-                                    modifier = Modifier.testTag("${idPrefix}_season_name_input_0")
-                                )
-                            } else {
-                                ClothPillTextField(
-                                    id = "${idPrefix}_completed",
-                                    value = completedCountValue.orEmpty(),
-                                    onValueChange = { raw ->
-                                        onCompletedCountChange?.invoke(raw.filter { it.isDigit() })
-                                    },
-                                    label = tr("완료 강의", "Completed"),
-                                    suffixLabel = unitSuffix,
-                                    keyboardType = KeyboardType.Number
-                                )
-                            }
-                        }
-
-                        Spacer(modifier = Modifier.width(gap))
-
-                        ClothPillTextField(
-                            id = "${idPrefix}_primary_count_field",
-                            value = if (seriesConfig.enabled) {
-                                firstSeason.totalUnits.takeIf { it > 0 }?.toString().orEmpty()
-                            } else {
-                                singleCountValue
-                            },
-                            onValueChange = { raw ->
-                                val digits = raw.filter { it.isDigit() }
-                                if (seriesConfig.enabled) {
-                                    val parsed = digits.toIntOrNull() ?: 0
-                                    val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
-                                    val updated = base.mapIndexed { i, s ->
-                                        if (i == 0) {
-                                            s.copy(
-                                                totalUnits = parsed,
-                                                completedUnitIndices = if (parsed > 0) {
-                                                    s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
-                                                } else {
-                                                    emptySet()
-                                                }
-                                            )
-                                        } else {
-                                            s
+                                        if (updated.size == 1) {
+                                            onSingleCountChange(digits)
                                         }
-                                    }
-                                    onSeriesConfigChange(seriesConfig.copy(seasons = updated))
-                                    if (updated.size == 1) {
+                                    } else {
                                         onSingleCountChange(digits)
-                                    }
-                                } else {
-                                    onSingleCountChange(digits)
-                                }
-                            },
-                            label = countLabel,
-                            suffixLabel = unitSuffix,
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier
-                                .width(rightWidth)
-                                .testTag(if (seriesConfig.enabled) "${idPrefix}_season_count_input_0" else singleCountTestTag)
-                        )
-                    } else {
-                        val targetLeftWidth = ((fieldsAreaWidth - gap) * 0.54f).coerceAtLeast(0.dp)
-                        val currentLeftWidth = targetLeftWidth * expandFraction
-                        val currentGap = gap * expandFraction
-                        val currentRightWidth = (fieldsAreaWidth - currentLeftWidth - currentGap).coerceAtLeast(0.dp)
-
-                        if (expandFraction > 0.005f) {
-                            Box(
-                                modifier = Modifier
-                                    .width(currentLeftWidth)
-                                    .then(if (expandFraction < 0.995f) Modifier.clipToBounds() else Modifier)
-                                    .graphicsLayer {
-                                        alpha = ((expandFraction - 0.08f) / 0.92f).coerceIn(0f, 1f)
-                                        translationX = -(1f - expandFraction) * 14.dp.toPx()
-                                    },
-                                contentAlignment = Alignment.BottomStart
-                            ) {
-                                ClothPillTextField(
-                                    id = "${idPrefix}_season_name_0",
-                                    value = firstSeason.name,
-                                    onValueChange = { newName ->
-                                        val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
-                                        val updated = base.mapIndexed { i, s ->
-                                            if (i == 0) s.copy(name = newName) else s
-                                        }
-                                        onSeriesConfigChange(seriesConfig.copy(seasons = updated))
-                                    },
-                                    label = tr("시즌명", "Season"),
-                                    modifier = Modifier
-                                        .requiredWidth(targetLeftWidth)
-                                        .testTag("${idPrefix}_season_name_input_0")
-                                )
-                            }
-                        }
-
-                        if (currentGap > 0.dp) {
-                            Spacer(modifier = Modifier.width(currentGap))
-                        }
-
-                        ClothPillTextField(
-                            id = "${idPrefix}_primary_count_field",
-                            value = if (seriesConfig.enabled) {
-                                firstSeason.totalUnits.takeIf { it > 0 }?.toString().orEmpty()
-                            } else {
-                                singleCountValue
-                            },
-                            onValueChange = { raw ->
-                                val digits = raw.filter { it.isDigit() }
-                                if (seriesConfig.enabled) {
-                                    val parsed = digits.toIntOrNull() ?: 0
-                                    val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
-                                    val updated = base.mapIndexed { i, s ->
-                                        if (i == 0) {
-                                            s.copy(
-                                                totalUnits = parsed,
-                                                completedUnitIndices = if (parsed > 0) {
-                                                    s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
-                                                } else {
-                                                    emptySet()
-                                                }
-                                            )
-                                        } else {
-                                            s
-                                        }
-                                    }
-                                    onSeriesConfigChange(seriesConfig.copy(seasons = updated))
-                                    if (updated.size == 1) {
-                                        onSingleCountChange(digits)
-                                    }
-                                } else {
-                                    onSingleCountChange(digits)
-                                }
-                            },
-                            label = countLabel,
-                            suffixLabel = unitSuffix,
-                            keyboardType = KeyboardType.Number,
-                            modifier = Modifier
-                                .width(currentRightWidth)
-                                .testTag(if (seriesConfig.enabled) "${idPrefix}_season_count_input_0" else singleCountTestTag)
-                        )
-                    }
-
-                    if (deleteFraction > 0.01f) {
-                        Spacer(modifier = Modifier.width(currentDeleteGap))
-                        Box(
-                            modifier = Modifier
-                                .width(currentDeleteWidth)
-                                .height(52.dp)
-                                .then(if (deleteFraction < 0.995f) Modifier.clipToBounds() else Modifier)
-                                .graphicsLayer { alpha = deleteFraction },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            IconButton(
-                                onClick = {
-                                    if (seriesConfig.seasons.size > 1) {
-                                        val remaining = seriesConfig.seasons.drop(1)
-                                        onSeriesConfigChange(seriesConfig.copy(seasons = remaining))
                                     }
                                 },
-                                modifier = Modifier.size(48.dp)
+                                label = countLabel,
+                                suffixLabel = unitSuffix,
+                                onSuffixClick = toggleUnitClick,
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier
+                                    .width(rightWidth)
+                                    .testTag(if (seriesConfig.enabled) "${idPrefix}_season_count_input_0" else singleCountTestTag)
+                            )
+                        } else {
+                            if (expandFraction > 0.005f) {
+                                Box(
+                                    modifier = Modifier
+                                        .width(currentLeftWidth)
+                                        .then(if (expandFraction < 0.995f) Modifier.clipToBounds() else Modifier)
+                                        .graphicsLayer {
+                                            alpha = ((expandFraction - 0.08f) / 0.92f).coerceIn(0f, 1f)
+                                            translationX = -(1f - expandFraction) * 14.dp.toPx()
+                                        },
+                                    contentAlignment = Alignment.BottomStart
+                                ) {
+                                    ClothPillTextField(
+                                        id = "${idPrefix}_season_name_0",
+                                        value = firstSeason.name,
+                                        onValueChange = { newName ->
+                                            val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
+                                            val updated = base.mapIndexed { i, s ->
+                                                if (i == 0) s.copy(name = newName) else s
+                                            }
+                                            onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                        },
+                                        label = tr("시즌명", "Season"),
+                                        modifier = Modifier
+                                            .requiredWidth(targetLeftWidth)
+                                            .testTag("${idPrefix}_season_name_input_0")
+                                    )
+                                }
+                            }
+
+                            if (currentGap > 0.dp) {
+                                Spacer(modifier = Modifier.width(currentGap))
+                            }
+
+                            ClothPillTextField(
+                                id = "${idPrefix}_primary_count_field",
+                                value = if (seriesConfig.enabled) {
+                                    firstSeason.totalUnits.takeIf { it > 0 }?.toString().orEmpty()
+                                } else {
+                                    singleCountValue
+                                },
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }
+                                    if (seriesConfig.enabled) {
+                                        val parsed = digits.toIntOrNull() ?: 0
+                                        val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
+                                        val updated = base.mapIndexed { i, s ->
+                                            if (i == 0) {
+                                                s.copy(
+                                                    totalUnits = parsed,
+                                                    completedUnitIndices = if (parsed > 0) {
+                                                        s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
+                                                    } else {
+                                                        emptySet()
+                                                    }
+                                                )
+                                            } else {
+                                                s
+                                            }
+                                        }
+                                        onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                        if (updated.size == 1) {
+                                            onSingleCountChange(digits)
+                                        }
+                                    } else {
+                                        onSingleCountChange(digits)
+                                    }
+                                },
+                                label = countLabel,
+                                suffixLabel = unitSuffix,
+                                onSuffixClick = toggleUnitClick,
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier
+                                    .width(currentRightWidth)
+                                    .testTag(if (seriesConfig.enabled) "${idPrefix}_season_count_input_0" else singleCountTestTag)
+                            )
+                        }
+
+                        if (deleteFraction > 0.01f) {
+                            Spacer(modifier = Modifier.width(currentDeleteGap))
+                            Box(
+                                modifier = Modifier
+                                    .width(currentDeleteWidth)
+                                    .height(52.dp)
+                                    .then(if (deleteFraction < 0.995f) Modifier.clipToBounds() else Modifier)
+                                    .graphicsLayer { alpha = deleteFraction },
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.DeleteOutline,
-                                    contentDescription = tr("시즌 삭제", "Remove season"),
-                                    tint = colorScheme.error,
-                                    modifier = Modifier.size(20.dp)
+                                IconButton(
+                                    onClick = {
+                                        if (seriesConfig.seasons.size > 1) {
+                                            val remaining = seriesConfig.seasons.drop(1)
+                                            onSeriesConfigChange(seriesConfig.copy(seasons = remaining))
+                                        }
+                                    },
+                                    modifier = Modifier.size(48.dp)
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.DeleteOutline,
+                                        contentDescription = tr("시즌 삭제", "Remove season"),
+                                        tint = colorScheme.error,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                        }
+                    }
+
+                    // 교재: 시즌 1의 문제 수(왼쪽) 및 페이지 수(오른쪽 — 항상 '회차 수' 바로 아래 배치)
+                    if (materialType == MaterialType.BOOK && seriesConfig.enabled) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            if (showProblemCountField && !unitIsProblem) {
+                                ClothPillTextField(
+                                    id = "${idPrefix}_season_problem_0",
+                                    value = if (firstSeason.problemCount > 0) firstSeason.problemCount.toString() else "",
+                                    onValueChange = { raw ->
+                                        val digits = raw.filter { it.isDigit() }
+                                        val parsed = digits.toIntOrNull() ?: 0
+                                        val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
+                                        val updated = base.mapIndexed { i, s ->
+                                            if (i == 0) s.copy(problemCount = parsed) else s
+                                        }
+                                        onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                    },
+                                    label = tr("문제 수", "Problems"),
+                                    suffixLabel = tr("문제", "Q"),
+                                    keyboardType = KeyboardType.Number,
+                                    modifier = Modifier
+                                        .width(currentLeftWidth)
+                                        .testTag("${idPrefix}_season_problem_input_0")
                                 )
+                            } else {
+                                Spacer(modifier = Modifier.width(currentLeftWidth))
+                            }
+
+                            if (currentGap > 0.dp) {
+                                Spacer(modifier = Modifier.width(currentGap))
+                            }
+
+                            ClothPillTextField(
+                                id = "${idPrefix}_season_page_0",
+                                value = if (firstSeason.pageCount > 0) firstSeason.pageCount.toString() else "",
+                                onValueChange = { raw ->
+                                    val digits = raw.filter { it.isDigit() }
+                                    val parsed = digits.toIntOrNull() ?: 0
+                                    val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
+                                    val updated = base.mapIndexed { i, s ->
+                                        if (i == 0) s.copy(pageCount = parsed) else s
+                                    }
+                                    onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                },
+                                label = tr("페이지 수", "Pages"),
+                                suffixLabel = if (isKo) "쪽" else "p",
+                                keyboardType = KeyboardType.Number,
+                                modifier = Modifier
+                                    .width(currentRightWidth)
+                                    .testTag("${idPrefix}_season_page_input_0")
+                            )
+
+                            if (deleteFraction > 0.01f) {
+                                Spacer(modifier = Modifier.width(currentDeleteGap + currentDeleteWidth))
                             }
                         }
                     }
@@ -732,74 +826,131 @@ internal fun ProgressCountAndSeriesSection(
                             val leftWidth = ((fieldsAreaWidth - gap) * 0.54f).coerceAtLeast(0.dp)
                             val rightWidth = (fieldsAreaWidth - leftWidth - gap).coerceAtLeast(0.dp)
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.Bottom
-                            ) {
-                                ClothPillTextField(
-                                    id = "${idPrefix}_season_name_$idx",
-                                    value = season.name,
-                                    onValueChange = { newName ->
-                                        val updated = seriesConfig.seasons.mapIndexed { i, s ->
-                                            if (i == idx) s.copy(name = newName) else s
-                                        }
-                                        onSeriesConfigChange(seriesConfig.copy(seasons = updated))
-                                    },
-                                    label = tr("시즌명", "Season"),
-                                    modifier = Modifier
-                                        .width(leftWidth)
-                                        .testTag("${idPrefix}_season_name_input_$idx")
-                                )
-                                Spacer(modifier = Modifier.width(gap))
-                                ClothPillTextField(
-                                    id = "${idPrefix}_season_count_$idx",
-                                    value = if (season.totalUnits > 0) season.totalUnits.toString() else "",
-                                    onValueChange = { raw ->
-                                        val digits = raw.filter { it.isDigit() }
-                                        val parsed = digits.toIntOrNull() ?: 0
-                                        val updated = seriesConfig.seasons.mapIndexed { i, s ->
-                                            if (i == idx) {
-                                                s.copy(
-                                                    totalUnits = parsed,
-                                                    completedUnitIndices = if (parsed > 0) {
-                                                        s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
-                                                    } else {
-                                                        emptySet()
-                                                    }
-                                                )
-                                            } else {
-                                                s
-                                            }
-                                        }
-                                        onSeriesConfigChange(seriesConfig.copy(seasons = updated))
-                                    },
-                                    label = countLabel,
-                                    suffixLabel = unitSuffix,
-                                    keyboardType = KeyboardType.Number,
-                                    modifier = Modifier
-                                        .width(rightWidth)
-                                        .testTag("${idPrefix}_season_count_input_$idx")
-                                )
-                                Spacer(modifier = Modifier.width(deleteGap))
-                                Box(
-                                    modifier = Modifier
-                                        .width(deleteBtnWidth)
-                                        .height(52.dp),
-                                    contentAlignment = Alignment.Center
+                            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    verticalAlignment = Alignment.Bottom
                                 ) {
-                                    IconButton(
-                                        onClick = {
-                                            val remaining = seriesConfig.seasons.filterIndexed { i, _ -> i != idx }
-                                            onSeriesConfigChange(seriesConfig.copy(seasons = remaining))
+                                    ClothPillTextField(
+                                        id = "${idPrefix}_season_name_$idx",
+                                        value = season.name,
+                                        onValueChange = { newName ->
+                                            val updated = seriesConfig.seasons.mapIndexed { i, s ->
+                                                if (i == idx) s.copy(name = newName) else s
+                                            }
+                                            onSeriesConfigChange(seriesConfig.copy(seasons = updated))
                                         },
-                                        modifier = Modifier.size(48.dp)
+                                        label = tr("시즌명", "Season"),
+                                        modifier = Modifier
+                                            .width(leftWidth)
+                                            .testTag("${idPrefix}_season_name_input_$idx")
+                                    )
+                                    Spacer(modifier = Modifier.width(gap))
+                                    ClothPillTextField(
+                                        id = "${idPrefix}_season_count_$idx",
+                                        value = if (season.totalUnits > 0) season.totalUnits.toString() else "",
+                                        onValueChange = { raw ->
+                                            val digits = raw.filter { it.isDigit() }
+                                            val parsed = digits.toIntOrNull() ?: 0
+                                            val updated = seriesConfig.seasons.mapIndexed { i, s ->
+                                                if (i == idx) {
+                                                    s.copy(
+                                                        totalUnits = parsed,
+                                                        completedUnitIndices = if (parsed > 0) {
+                                                            s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
+                                                        } else {
+                                                            emptySet()
+                                                        }
+                                                    )
+                                                } else {
+                                                    s
+                                                }
+                                            }
+                                            onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                        },
+                                        label = countLabel,
+                                        suffixLabel = unitSuffix,
+                                        onSuffixClick = toggleUnitClick,
+                                        keyboardType = KeyboardType.Number,
+                                        modifier = Modifier
+                                            .width(rightWidth)
+                                            .testTag("${idPrefix}_season_count_input_$idx")
+                                    )
+                                    Spacer(modifier = Modifier.width(deleteGap))
+                                    Box(
+                                        modifier = Modifier
+                                            .width(deleteBtnWidth)
+                                            .height(52.dp),
+                                        contentAlignment = Alignment.Center
                                     ) {
-                                        Icon(
-                                            imageVector = Icons.Filled.DeleteOutline,
-                                            contentDescription = tr("시즌 삭제", "Remove season"),
-                                            tint = colorScheme.error,
-                                            modifier = Modifier.size(20.dp)
+                                        IconButton(
+                                            onClick = {
+                                                val remaining = seriesConfig.seasons.filterIndexed { i, _ -> i != idx }
+                                                onSeriesConfigChange(seriesConfig.copy(seasons = remaining))
+                                            },
+                                            modifier = Modifier.size(48.dp)
+                                        ) {
+                                            Icon(
+                                                imageVector = Icons.Filled.DeleteOutline,
+                                                contentDescription = tr("시즌 삭제", "Remove season"),
+                                                tint = colorScheme.error,
+                                                modifier = Modifier.size(20.dp)
+                                            )
+                                        }
+                                    }
+                                }
+
+                                // 교재: 각 추가 시즌별 문제 수(왼쪽) 및 페이지 수(오른쪽 — 항상 '회차 수' 바로 아래 배치)
+                                if (materialType == MaterialType.BOOK) {
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (showProblemCountField && !unitIsProblem) {
+                                            ClothPillTextField(
+                                                id = "${idPrefix}_season_problem_$idx",
+                                                value = if (season.problemCount > 0) season.problemCount.toString() else "",
+                                                onValueChange = { raw ->
+                                                    val digits = raw.filter { it.isDigit() }
+                                                    val parsed = digits.toIntOrNull() ?: 0
+                                                    val updated = seriesConfig.seasons.mapIndexed { i, s ->
+                                                        if (i == idx) s.copy(problemCount = parsed) else s
+                                                    }
+                                                    onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                                },
+                                                label = tr("문제 수", "Problems"),
+                                                suffixLabel = tr("문제", "Q"),
+                                                keyboardType = KeyboardType.Number,
+                                                modifier = Modifier
+                                                    .width(leftWidth)
+                                                    .testTag("${idPrefix}_season_problem_input_$idx")
+                                            )
+                                        } else {
+                                            Spacer(modifier = Modifier.width(leftWidth))
+                                        }
+
+                                        Spacer(modifier = Modifier.width(gap))
+
+                                        ClothPillTextField(
+                                            id = "${idPrefix}_season_page_$idx",
+                                            value = if (season.pageCount > 0) season.pageCount.toString() else "",
+                                            onValueChange = { raw ->
+                                                val digits = raw.filter { it.isDigit() }
+                                                val parsed = digits.toIntOrNull() ?: 0
+                                                val updated = seriesConfig.seasons.mapIndexed { i, s ->
+                                                    if (i == idx) s.copy(pageCount = parsed) else s
+                                                }
+                                                onSeriesConfigChange(seriesConfig.copy(seasons = updated))
+                                            },
+                                            label = tr("페이지 수", "Pages"),
+                                            suffixLabel = if (isKo) "쪽" else "p",
+                                            keyboardType = KeyboardType.Number,
+                                            modifier = Modifier
+                                                .width(rightWidth)
+                                                .testTag("${idPrefix}_season_page_input_$idx")
                                         )
+
+                                        Spacer(modifier = Modifier.width(deleteGap + deleteBtnWidth))
                                     }
                                 }
                             }
@@ -816,11 +967,16 @@ internal fun ProgressCountAndSeriesSection(
                         onClick = {
                             val baseSeasons = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
                             val nextIndex = baseSeasons.size + 1
-                            val defaultTotal = baseSeasons.lastOrNull()?.totalUnits?.takeIf { it > 0 } ?: 0
+                            val lastSeason = baseSeasons.lastOrNull()
+                            val defaultTotal = lastSeason?.totalUnits?.takeIf { it > 0 } ?: 0
+                            val defaultPage = lastSeason?.pageCount?.takeIf { it > 0 } ?: 0
+                            val defaultProblem = lastSeason?.problemCount?.takeIf { it > 0 } ?: 0
                             val nextSeason = SeriesSeasonSpec(
                                 id = "season_${System.currentTimeMillis()}_$nextIndex",
                                 name = if (isKo) "시즌 $nextIndex" else "Season $nextIndex",
-                                totalUnits = defaultTotal
+                                totalUnits = defaultTotal,
+                                pageCount = defaultPage,
+                                problemCount = defaultProblem
                             )
                             onSeriesConfigChange(
                                 seriesConfig.copy(seasons = baseSeasons + nextSeason)
@@ -910,21 +1066,32 @@ internal fun ProgressCountAndSeriesSection(
                 )
                 if (seriesConfig.enabled && seriesConfig.totalUnitsCount > 0) {
                     val activeSeasons = seriesConfig.activeSeasons
-                    val totalText = seriesConfig.formatTotalCountText(
+                    val totalCountText = seriesConfig.formatTotalCountText(
                         isKo = isKo,
                         materialType = materialType
                     )
+                    val parts = mutableListOf<String>()
+                    parts.add(totalCountText)
+                    if (materialType == MaterialType.BOOK) {
+                        if (seriesConfig.totalPagesCount > 0) {
+                            parts.add(if (isKo) "총 ${seriesConfig.totalPagesCount}쪽" else "${seriesConfig.totalPagesCount} pages")
+                        }
+                        if (seriesConfig.totalProblemsCount > 0 && !unitIsProblem) {
+                            parts.add(if (isKo) "총 ${seriesConfig.totalProblemsCount}문제" else "${seriesConfig.totalProblemsCount} Qs")
+                        }
+                    }
+                    val combinedTotals = parts.joinToString(" · ")
                     val summaryText = if (activeSeasons.size > 1) {
                         tr(
-                            "시즌 ${activeSeasons.size}개 · 총 $totalText",
-                            "${activeSeasons.size} seasons · $totalText"
+                            "시즌 ${activeSeasons.size}개 · $combinedTotals",
+                            "${activeSeasons.size} seasons · $combinedTotals"
                         )
                     } else {
                         val singleSeasonName = activeSeasons.firstOrNull()?.name?.trim().orEmpty()
                         if (singleSeasonName.isNotEmpty()) {
-                            "$singleSeasonName · $totalText"
+                            "$singleSeasonName · $combinedTotals"
                         } else {
-                            totalText
+                            combinedTotals
                         }
                     }
                     Text(

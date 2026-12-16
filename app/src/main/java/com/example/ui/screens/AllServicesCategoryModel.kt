@@ -23,7 +23,7 @@ import com.example.utils.tr
 /**
  * 전체 서비스(All Services) 최상위 3대 범주:
  * - 시험 운영 (EXAM_OPERATION): 시험 진행 및 타종 시스템 관리
- * - 학습 관리 (LEARNING_MANAGEMENT): 학습 계획, 과목, 진도, 학습 기록 관리
+ * - 학습 관리 (LEARNING_MANAGEMENT): 학습 계획, 학습 기록, 진도, 과목 관리
  * - 일정 관리 (SCHEDULE_MANAGEMENT): 시험·수업·학원·개인 일정, D-Day 및 일정 알림 관리
  * 공통 설정 화면은 전체 서비스 우측 상단 바로가기를 통해 종속 진입합니다.
  */
@@ -44,8 +44,8 @@ enum class ServiceCategoryId(
     LEARNING_MANAGEMENT(
         title = "학습 관리",
         enTitle = "Learning Management",
-        shortDescription = "학습 계획, 과목, 진도 및 학습 기록을 관리합니다.",
-        enShortDescription = "Manage study plans, subjects, progress, and study records.",
+        shortDescription = "학습 계획, 학습 기록, 진도 및 과목 관리를 제공합니다.",
+        enShortDescription = "Manage study plans, study records, progress, and subjects.",
         icon = Icons.Default.School
     ),
     SCHEDULE_MANAGEMENT(
@@ -168,12 +168,12 @@ enum class LearningManagementItemId(
         enShortDescription = "Manage study goals and weekly plans",
         icon = Icons.Default.EditCalendar
     ),
-    SUBJECT_MANAGEMENT(
-        title = "과목 관리",
-        enTitle = "Subject Management",
-        shortDescription = "과목별 학습 항목 관리",
-        enShortDescription = "Manage study items by subject",
-        icon = Icons.AutoMirrored.Filled.MenuBook
+    STUDY_RECORD(
+        title = "학습 기록",
+        enTitle = "Study Records",
+        shortDescription = "학습 내역 및 결과 기록",
+        enShortDescription = "Log study history and outcomes",
+        icon = Icons.Default.EditNote
     ),
     PROGRESS_MANAGEMENT(
         title = "진도 관리",
@@ -182,12 +182,12 @@ enum class LearningManagementItemId(
         enShortDescription = "Track study progress and milestones",
         icon = Icons.AutoMirrored.Filled.TrendingUp
     ),
-    STUDY_RECORD(
-        title = "학습 기록",
-        enTitle = "Study Records",
-        shortDescription = "학습 내역 및 결과 기록",
-        enShortDescription = "Log study history and outcomes",
-        icon = Icons.Default.EditNote
+    SUBJECT_MANAGEMENT(
+        title = "과목 관리",
+        enTitle = "Subject Management",
+        shortDescription = "과목별 학습 항목 관리",
+        enShortDescription = "Manage study items by subject",
+        icon = Icons.AutoMirrored.Filled.MenuBook
     );
 
     @Composable

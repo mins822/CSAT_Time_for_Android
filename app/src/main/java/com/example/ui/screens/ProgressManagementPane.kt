@@ -1276,6 +1276,7 @@ private fun LearningMaterialCard(
     val seriesUnitLabel = seriesCfg?.quickButtonUnitLabel(isKo, item.materialType)
         ?: if (item.materialType == MaterialType.COURSE) tr("강", "Lec") else tr("회차", "Unit")
     val quickTargets = item.effectiveQuickActionTargets
+    val progressVisibility = item.resolveCardProgressVisibility()
 
     SettingsClothCard(
         id = "progress_material_card_${item.id}",
@@ -1417,7 +1418,7 @@ private fun LearningMaterialCard(
 
                 Spacer(modifier = Modifier.width(8.dp))
                 Text(
-                    text = "${item.headlineProgressPercent}%",
+                    text = "${progressVisibility.headlinePercent}%",
                     style = (if (isCompact) MaterialTheme.typography.titleSmall else MaterialTheme.typography.titleMedium)
                         .copy(fontWeight = FontWeight.Bold),
                     color = colorScheme.primary
@@ -1488,95 +1489,99 @@ private fun LearningMaterialCard(
                 }
             }
 
-            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                if (item.hasMainCountProgress) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LinearProgressIndicator(
-                            progress = { item.progressPercent / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (isCompact) 6.dp else 7.dp)
-                                .clip(CircleShape)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${item.safeCompletedCount} / ${item.safeTotalCount} $unitLabel",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colorScheme.onSurfaceVariant
+            if (progressVisibility.showMain || progressVisibility.showProblem || progressVisibility.showSeries) {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (progressVisibility.showMain) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { item.progressPercent / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (isCompact) 6.dp else 7.dp)
+                                    .clip(CircleShape)
                             )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = "${item.safeCompletedCount} / ${item.safeTotalCount} $unitLabel",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${item.progressPercent}%",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colorScheme.primary
+                                )
+                            }
+                        }
+                    }
+
+                    if (progressVisibility.showProblem) {
+                        if (item.hasProblemProgress) {
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                LinearProgressIndicator(
+                                    progress = { item.problemProgressPercent / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(if (isCompact) 6.dp else 7.dp)
+                                        .clip(CircleShape)
+                                )
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = "${tr("문제", "Q")} ${item.safeProblemCompletedCount} / ${item.safeProblemTotalCount}${tr("문제", "Q")}",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = "${item.problemProgressPercent}%",
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = colorScheme.primary
+                                    )
+                                }
+                            }
+                        } else if (item.safeProblemCompletedCount > 0) {
                             Text(
-                                text = "${item.progressPercent}%",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                text = "${tr("완료 문제", "Solved")} ${item.safeProblemCompletedCount}${tr("문제", "Q")}",
+                                style = MaterialTheme.typography.labelMedium,
                                 color = colorScheme.primary
                             )
                         }
                     }
-                }
 
-                if (item.hasProblemProgress) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LinearProgressIndicator(
-                            progress = { item.problemProgressPercent / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (isCompact) 6.dp else 7.dp)
-                                .clip(CircleShape)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = "${tr("문제", "Q")} ${item.safeProblemCompletedCount} / ${item.safeProblemTotalCount}${tr("문제", "Q")}",
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colorScheme.onSurfaceVariant
+                    if (progressVisibility.showSeries && seriesCfg != null) {
+                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                            LinearProgressIndicator(
+                                progress = { seriesCfg.seriesProgressPercent / 100f },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(if (isCompact) 6.dp else 7.dp)
+                                    .clip(CircleShape)
                             )
-                            Text(
-                                text = "${item.problemProgressPercent}%",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colorScheme.primary
-                            )
-                        }
-                    }
-                } else if (item.safeProblemCompletedCount > 0) {
-                    Text(
-                        text = "${tr("완료 문제", "Solved")} ${item.safeProblemCompletedCount}${tr("문제", "Q")}",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colorScheme.primary
-                    )
-                }
-
-                if (item.hasSeriesProgress && seriesCfg != null) {
-                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        LinearProgressIndicator(
-                            progress = { seriesCfg.seriesProgressPercent / 100f },
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .height(if (isCompact) 6.dp else 7.dp)
-                                .clip(CircleShape)
-                        )
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween
-                        ) {
-                            Text(
-                                text = seriesCfg.formatProgressRatio(
-                                    completed = seriesCfg.completedUnitsCount,
-                                    total = seriesCfg.totalUnitsCount,
-                                    isKo = isKo,
-                                    materialType = item.materialType
-                                ),
-                                style = MaterialTheme.typography.labelMedium,
-                                color = colorScheme.onSurfaceVariant
-                            )
-                            Text(
-                                text = "${seriesCfg.seriesProgressPercent}%",
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = colorScheme.primary
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = seriesCfg.formatProgressRatio(
+                                        completed = seriesCfg.completedUnitsCount,
+                                        total = seriesCfg.totalUnitsCount,
+                                        isKo = isKo,
+                                        materialType = item.materialType
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${seriesCfg.seriesProgressPercent}%",
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colorScheme.primary
+                                )
+                            }
                         }
                     }
                 }

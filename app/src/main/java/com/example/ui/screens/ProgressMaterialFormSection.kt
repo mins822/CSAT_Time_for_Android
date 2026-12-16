@@ -57,6 +57,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
 import com.example.data.model.progress.LinkedMaterialDraft
@@ -463,11 +464,18 @@ internal fun ProgressMaterialFormSection(
                                         MaterialKindPreset.N_JE in nextPresets
                                     if (supportsProb) {
                                         quickActionTargets = quickActionTargets + QuickProgressTarget.PROBLEM
+                                        if (MaterialKindPreset.MOCK_EXAM !in nextPresets && seriesConfig.unitPreset == EpisodeUnitPreset.ROUND_STEP) {
+                                            seriesConfig = seriesConfig.copy(unitPreset = EpisodeUnitPreset.PROBLEM)
+                                        }
                                     } else if (problemTotalCountInput.isBlank()) {
                                         quickActionTargets = quickActionTargets - QuickProgressTarget.PROBLEM
+                                        if (seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM) {
+                                            seriesConfig = seriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
+                                        }
                                     }
 
                                     if (preset == MaterialKindPreset.MOCK_EXAM && !selected) {
+                                        seriesConfig = seriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
                                         if (episodeCountInput.isNotBlank()) {
                                             quickActionTargets = quickActionTargets + QuickProgressTarget.EPISODE
                                         }
@@ -523,8 +531,8 @@ internal fun ProgressMaterialFormSection(
                         modifier = Modifier.testTag("progress_form_total_count_input")
                     )
                 } else {
-                    if (materialType == MaterialType.BOOK) {
-                        // 교재: 전체 페이지 수
+                    if (materialType == MaterialType.BOOK && !seriesConfig.enabled) {
+                        // 교재: 전체 페이지 수 (시즌 설정이 꺼져 있을 때만 단일칸 노출)
                         ClothPillTextField(
                             id = "progress_form_total_count_field",
                             value = totalCountInput,
@@ -538,7 +546,7 @@ internal fun ProgressMaterialFormSection(
                             modifier = Modifier.testTag("progress_form_total_count_input")
                         )
 
-                        // 교재: 기출문제 / N제 -> 전체 문제 수
+                        // 교재: 기출문제 / N제 -> 전체 문제 수 (시즌 설정이 꺼져 있을 때만 단일칸 노출)
                         AnimatedVisibility(
                             visible = showProblemCountField,
                             enter = fadeIn() + expandVertically(),
@@ -584,8 +592,23 @@ internal fun ProgressMaterialFormSection(
                         seriesConfig = seriesConfig,
                         onSeriesConfigChange = { nextCfg ->
                             val wasEnabled = seriesConfig.enabled
-                            seriesConfig = nextCfg
-                            if (!wasEnabled && nextCfg.enabled) {
+                            val updatedCfg = if (!wasEnabled && nextCfg.enabled) {
+                                val seededPages = totalCountInput.toIntOrNull() ?: 0
+                                val seededProblems = problemTotalCountInput.toIntOrNull() ?: 0
+                                val updatedSeasons = nextCfg.seasons.mapIndexed { idx, s ->
+                                    if (idx == 0) {
+                                        s.copy(
+                                            pageCount = if (s.pageCount > 0) s.pageCount else seededPages,
+                                            problemCount = if (s.problemCount > 0) s.problemCount else seededProblems
+                                        )
+                                    } else s
+                                }
+                                nextCfg.copy(seasons = updatedSeasons)
+                            } else {
+                                nextCfg
+                            }
+                            seriesConfig = updatedCfg
+                            if (!wasEnabled && updatedCfg.enabled) {
                                 quickActionTargets = if (materialType == MaterialType.COURSE) {
                                     if (QuickProgressTarget.MAIN in quickActionTargets) {
                                         (quickActionTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
@@ -595,18 +618,18 @@ internal fun ProgressMaterialFormSection(
                                 } else {
                                     quickActionTargets + QuickProgressTarget.EPISODE
                                 }
-                            } else if (wasEnabled && !nextCfg.enabled) {
+                            } else if (wasEnabled && !updatedCfg.enabled) {
                                 if (materialType == MaterialType.COURSE) {
-                                    if (nextCfg.totalUnitsCount > 0) {
-                                        totalCountInput = nextCfg.totalUnitsCount.toString()
+                                    if (updatedCfg.totalUnitsCount > 0) {
+                                        totalCountInput = updatedCfg.totalUnitsCount.toString()
                                     }
                                     if (QuickProgressTarget.EPISODE in quickActionTargets) {
                                         quickActionTargets = (quickActionTargets - QuickProgressTarget.EPISODE) + QuickProgressTarget.MAIN
                                     }
                                 } else {
                                     if (showEpisodeCountField) {
-                                        if (nextCfg.totalUnitsCount > 0) {
-                                            episodeCountInput = nextCfg.totalUnitsCount.toString()
+                                        if (updatedCfg.totalUnitsCount > 0) {
+                                            episodeCountInput = updatedCfg.totalUnitsCount.toString()
                                         }
                                         if (episodeCountInput.isBlank() || episodeCountInput.toIntOrNull() == 0) {
                                             quickActionTargets = quickActionTargets - QuickProgressTarget.EPISODE
@@ -619,6 +642,8 @@ internal fun ProgressMaterialFormSection(
                             }
                             validationMessage = null
                         },
+                        selectedPresets = selectedPresets,
+                        showProblemCountField = showProblemCountField,
                         isKo = isKo
                     )
                 }
@@ -728,8 +753,14 @@ internal fun ProgressMaterialFormSection(
 
         Button(
             onClick = {
-                val parsedCount = totalCountInput.toIntOrNull() ?: 0
-                val parsedProblems = if (showProblemCountField) {
+                val parsedCount = if (materialType == MaterialType.BOOK && seriesConfig.enabled && seriesConfig.totalPagesCount > 0) {
+                    seriesConfig.totalPagesCount
+                } else {
+                    totalCountInput.toIntOrNull() ?: 0
+                }
+                val parsedProblems = if (materialType == MaterialType.BOOK && seriesConfig.enabled && seriesConfig.totalProblemsCount > 0) {
+                    seriesConfig.totalProblemsCount
+                } else if (showProblemCountField) {
                     (problemTotalCountInput.toIntOrNull() ?: 0).coerceAtLeast(0)
                 } else {
                     0

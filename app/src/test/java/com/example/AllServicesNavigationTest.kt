@@ -101,9 +101,9 @@ class AllServicesNavigationTest {
         assertEquals(
             listOf(
                 LearningManagementItemId.STUDY_PLAN,
-                LearningManagementItemId.SUBJECT_MANAGEMENT,
+                LearningManagementItemId.STUDY_RECORD,
                 LearningManagementItemId.PROGRESS_MANAGEMENT,
-                LearningManagementItemId.STUDY_RECORD
+                LearningManagementItemId.SUBJECT_MANAGEMENT
             ),
             LearningManagementItemId.entries
         )

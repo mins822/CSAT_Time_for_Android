@@ -1018,12 +1018,16 @@ object LegacyProgressImporter {
                     val idx = compArr.optInt(j, -1)
                     if (idx in 1..sTotal) compSet.add(idx)
                 }
+                val sPageCount = sObj.optInt("pageCount", 0).coerceAtLeast(0)
+                val sProblemCount = sObj.optInt("problemCount", 0).coerceAtLeast(0)
                 seasons.add(
                     SeriesSeasonSpec(
                         id = sId,
                         name = sObj.optString("name", ""),
                         totalUnits = sTotal,
-                        completedUnitIndices = compSet
+                        completedUnitIndices = compSet,
+                        pageCount = sPageCount,
+                        problemCount = sProblemCount
                     )
                 )
             }

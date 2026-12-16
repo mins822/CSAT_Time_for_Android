@@ -540,4 +540,101 @@ class ProgressManagementModelTest {
         assertEquals(4, updated.seriesConfig?.completedUnitsCount)
         assertEquals(16, updated.headlineProgressPercent)
     }
+
+    @Test
+    fun resolveCardProgressVisibility_hidesUnselectedQuickTargetProgressBars() {
+        val book = LearningMaterialItem(
+            id = "b_test",
+            materialType = MaterialType.BOOK,
+            title = "수능완성",
+            totalCount = 200,
+            completedCount = 50,
+            problemTotalCount = 300,
+            problemCompletedCount = 150,
+            quickActionTargets = setOf(QuickProgressTarget.PROBLEM)
+        )
+
+        val vis = book.resolveCardProgressVisibility()
+        assertFalse(vis.showMain)
+        assertTrue(vis.showProblem)
+        assertFalse(vis.showSeries)
+        assertEquals(50, vis.headlinePercent)
+
+        val withMain = book.copy(quickActionTargets = setOf(QuickProgressTarget.MAIN, QuickProgressTarget.PROBLEM))
+        val visBoth = withMain.resolveCardProgressVisibility()
+        assertTrue(visBoth.showMain)
+        assertTrue(visBoth.showProblem)
+        assertFalse(visBoth.showSeries)
+        assertEquals(25, visBoth.headlinePercent)
+    }
+
+    @Test
+    fun textbookSeasons_calculateTotalPagesAndProblemsPerSeasonAndSerializeProperly() {
+        val seriesConfig = MaterialSeriesConfig(
+            enabled = true,
+            unitPreset = EpisodeUnitPreset.ROUND_STEP,
+            seasons = listOf(
+                SeriesSeasonSpec(
+                    id = "s1",
+                    name = "시즌 1",
+                    totalUnits = 6,
+                    pageCount = 120,
+                    problemCount = 180
+                ),
+                SeriesSeasonSpec(
+                    id = "s2",
+                    name = "시즌 2",
+                    totalUnits = 8,
+                    pageCount = 160,
+                    problemCount = 240
+                )
+            )
+        )
+
+        assertEquals(14, seriesConfig.totalUnitsCount)
+        assertEquals(280, seriesConfig.totalPagesCount)
+        assertEquals(420, seriesConfig.totalProblemsCount)
+        assertEquals("14회차", seriesConfig.formatTotalCountText(isKo = true, materialType = MaterialType.BOOK))
+
+        // When unitPreset is PROBLEM
+        val problemPresetSeries = seriesConfig.copy(
+            unitPreset = EpisodeUnitPreset.PROBLEM,
+            seasons = listOf(
+                SeriesSeasonSpec(id = "s1", name = "시즌 1", totalUnits = 150, pageCount = 80),
+                SeriesSeasonSpec(id = "s2", name = "시즌 2", totalUnits = 200, pageCount = 100)
+            )
+        )
+        assertEquals("문제", problemPresetSeries.resolvedUnitSuffix(isKo = true, materialType = MaterialType.BOOK))
+        assertEquals(180, problemPresetSeries.totalPagesCount)
+        assertEquals(350, problemPresetSeries.totalProblemsCount)
+
+        // Repository persistence test with per-season pages and problems
+        val storeFile = tempFolder.newFile("season_page_prob_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+        val saved = repo.registerMaterial(
+            LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.BOOK,
+                title = "서바이벌 모의고사",
+                totalCount = seriesConfig.totalPagesCount,
+                problemTotalCount = seriesConfig.totalProblemsCount,
+                seriesConfig = seriesConfig,
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_1")
+            )
+        )
+
+        assertEquals(280, saved.totalCount)
+        assertEquals(420, saved.problemTotalCount)
+        assertEquals(2, saved.seriesConfig?.seasons?.size)
+        assertEquals(120, saved.seriesConfig?.seasons?.get(0)?.pageCount)
+        assertEquals(180, saved.seriesConfig?.seasons?.get(0)?.problemCount)
+
+        val reopened = ProgressManagementRepository(customStorageFile = storeFile)
+        val loaded = reopened.materials.value.first { it.id == saved.id }
+        assertEquals(280, loaded.totalCount)
+        assertEquals(420, loaded.problemTotalCount)
+        assertEquals(160, loaded.seriesConfig?.seasons?.get(1)?.pageCount)
+        assertEquals(240, loaded.seriesConfig?.seasons?.get(1)?.problemCount)
+    }
 }

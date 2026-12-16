@@ -70,6 +70,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.example.data.model.progress.CurriculumCatalog
+import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
 import com.example.data.model.progress.MaterialKindPreset
@@ -257,10 +258,16 @@ internal fun ProgressMaterialDetailPane(
         val rawTotal = editTotalCount.toIntOrNull() ?: 0
         val parsedTotal = if (material.materialType == MaterialType.COURSE && finalSeries != null) {
             0
+        } else if (material.materialType == MaterialType.BOOK && finalSeries != null && finalSeries.totalPagesCount > 0) {
+            finalSeries.totalPagesCount
         } else {
             rawTotal
         }
-        val parsedProbTotal = editProblemTotal.toIntOrNull() ?: 0
+        val parsedProbTotal = if (material.materialType == MaterialType.BOOK && finalSeries != null && finalSeries.totalProblemsCount > 0) {
+            finalSeries.totalProblemsCount
+        } else {
+            editProblemTotal.toIntOrNull() ?: 0
+        }
         if (finalTitle.isBlank()) {
             Toast.makeText(
                 context,
@@ -1398,11 +1405,18 @@ internal fun ProgressMaterialDetailPane(
                                             MaterialKindPreset.N_JE in nextPresets
                                         if (supportsProb) {
                                             editQuickTargets = editQuickTargets + QuickProgressTarget.PROBLEM
+                                            if (MaterialKindPreset.MOCK_EXAM !in nextPresets && editSeriesConfig.unitPreset == EpisodeUnitPreset.ROUND_STEP) {
+                                                editSeriesConfig = editSeriesConfig.copy(unitPreset = EpisodeUnitPreset.PROBLEM)
+                                            }
                                         } else if (editProblemTotal.isBlank() && (editProblemCompleted.toIntOrNull() ?: 0) == 0) {
                                             editQuickTargets = editQuickTargets - QuickProgressTarget.PROBLEM
+                                            if (editSeriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM) {
+                                                editSeriesConfig = editSeriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
+                                            }
                                         }
 
                                         if (preset == MaterialKindPreset.MOCK_EXAM && !selected) {
+                                            editSeriesConfig = editSeriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
                                             if (editEpisodeCount.isNotBlank()) {
                                                 editQuickTargets = editQuickTargets + QuickProgressTarget.EPISODE
                                             }
@@ -1433,7 +1447,7 @@ internal fun ProgressMaterialDetailPane(
 
                     HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.3f))
 
-                    if (material.materialType == MaterialType.BOOK) {
+                    if (material.materialType == MaterialType.BOOK && !editSeriesConfig.enabled) {
                         Row(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.spacedBy(10.dp)
@@ -1491,6 +1505,10 @@ internal fun ProgressMaterialDetailPane(
 
                     val showEditEpisodes = material.materialType == MaterialType.BOOK &&
                         MaterialKindPreset.MOCK_EXAM in editPresets
+                    val showEditProblemsCount = MaterialKindPreset.PAST_QUESTIONS in editPresets ||
+                        MaterialKindPreset.N_JE in editPresets ||
+                        QuickProgressTarget.PROBLEM in editQuickTargets ||
+                        (editProblemTotal.toIntOrNull() ?: 0) > 0
 
                     // 강의 수 / 회차 수 + 시즌 설정 (가로 너비 전환 모션, 스위치는 항상 카드 맨 아래 고정)
                     ProgressCountAndSeriesSection(
@@ -1516,8 +1534,23 @@ internal fun ProgressMaterialDetailPane(
                         seriesConfig = editSeriesConfig,
                         onSeriesConfigChange = { nextCfg ->
                             val wasEnabled = editSeriesConfig.enabled
-                            editSeriesConfig = nextCfg
-                            if (!wasEnabled && nextCfg.enabled) {
+                            val updatedCfg = if (!wasEnabled && nextCfg.enabled) {
+                                val seededPages = editTotalCount.toIntOrNull() ?: 0
+                                val seededProblems = editProblemTotal.toIntOrNull() ?: 0
+                                val updatedSeasons = nextCfg.seasons.mapIndexed { idx, s ->
+                                    if (idx == 0) {
+                                        s.copy(
+                                            pageCount = if (s.pageCount > 0) s.pageCount else seededPages,
+                                            problemCount = if (s.problemCount > 0) s.problemCount else seededProblems
+                                        )
+                                    } else s
+                                }
+                                nextCfg.copy(seasons = updatedSeasons)
+                            } else {
+                                nextCfg
+                            }
+                            editSeriesConfig = updatedCfg
+                            if (!wasEnabled && updatedCfg.enabled) {
                                 editQuickTargets = if (material.materialType == MaterialType.COURSE) {
                                     if (QuickProgressTarget.MAIN in editQuickTargets) {
                                         (editQuickTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
@@ -1527,21 +1560,21 @@ internal fun ProgressMaterialDetailPane(
                                 } else {
                                     editQuickTargets + QuickProgressTarget.EPISODE
                                 }
-                            } else if (wasEnabled && !nextCfg.enabled) {
+                            } else if (wasEnabled && !updatedCfg.enabled) {
                                 if (material.materialType == MaterialType.COURSE) {
-                                    if (nextCfg.totalUnitsCount > 0) {
-                                        editTotalCount = nextCfg.totalUnitsCount.toString()
+                                    if (updatedCfg.totalUnitsCount > 0) {
+                                        editTotalCount = updatedCfg.totalUnitsCount.toString()
                                     }
-                                    if ((editCompletedCount.toIntOrNull() ?: 0) == 0 && nextCfg.completedUnitsCount > 0) {
-                                        editCompletedCount = nextCfg.completedUnitsCount.toString()
+                                    if ((editCompletedCount.toIntOrNull() ?: 0) == 0 && updatedCfg.completedUnitsCount > 0) {
+                                        editCompletedCount = updatedCfg.completedUnitsCount.toString()
                                     }
                                     if (QuickProgressTarget.EPISODE in editQuickTargets) {
                                         editQuickTargets = (editQuickTargets - QuickProgressTarget.EPISODE) + QuickProgressTarget.MAIN
                                     }
                                 } else {
                                     if (showEditEpisodes) {
-                                        if (nextCfg.totalUnitsCount > 0) {
-                                            editEpisodeCount = nextCfg.totalUnitsCount.toString()
+                                        if (updatedCfg.totalUnitsCount > 0) {
+                                            editEpisodeCount = updatedCfg.totalUnitsCount.toString()
                                         }
                                         if (editEpisodeCount.isBlank() || editEpisodeCount.toIntOrNull() == 0) {
                                             editQuickTargets = editQuickTargets - QuickProgressTarget.EPISODE
@@ -1553,6 +1586,8 @@ internal fun ProgressMaterialDetailPane(
                                 }
                             }
                         },
+                        selectedPresets = editPresets,
+                        showProblemCountField = showEditProblemsCount,
                         isKo = isKo,
                         completedCountValue = if (material.materialType == MaterialType.COURSE) editCompletedCount else null,
                         onCompletedCountChange = if (material.materialType == MaterialType.COURSE) {

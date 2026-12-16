@@ -599,6 +599,8 @@ object LearningMaterialEntityCodec {
                         put("name", season.name)
                         put("totalUnits", season.safeTotalUnits)
                         put("completedUnitIndices", org.json.JSONArray(season.safeCompletedIndices.sorted()))
+                        put("pageCount", season.pageCount)
+                        put("problemCount", season.problemCount)
                     })
                 }
                 put("seasons", seasonsArr)
@@ -688,12 +690,16 @@ object LearningMaterialEntityCodec {
                             val idx = compArr.optInt(j, -1)
                             if (idx in 1..sTotal) compSet.add(idx)
                         }
+                        val sPageCount = sObj.optInt("pageCount", 0).coerceAtLeast(0)
+                        val sProblemCount = sObj.optInt("problemCount", 0).coerceAtLeast(0)
                         seasons.add(
                             com.example.data.model.progress.SeriesSeasonSpec(
                                 id = sId,
                                 name = sObj.optString("name", ""),
                                 totalUnits = sTotal,
-                                completedUnitIndices = compSet
+                                completedUnitIndices = compSet,
+                                pageCount = sPageCount,
+                                problemCount = sProblemCount
                             )
                         )
                     }

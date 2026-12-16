@@ -3,9 +3,15 @@ package com.example.ui.screens
 import android.widget.Toast
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -14,6 +20,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
@@ -23,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -208,109 +216,153 @@ internal fun SubjectManagementPane(
                     clothShape = ClothLiftShape.Pill,
                     lift = 0.98f
                 ) {
-                    Row(
+                    BoxWithConstraints(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(6.dp),
-                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                            .padding(6.dp)
                     ) {
-                        val tab0Interaction = remember { MutableInteractionSource() }
-                        val tab1Interaction = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(48.dp)
-                                .clip(CircleShape)
-                                .background(if (activeTabMode == 0) selectedTabBg else Color.Transparent)
-                                .clickable(
-                                    interactionSource = tab0Interaction,
-                                    indication = null,
-                                    onClick = { activeTabMode = 0 }
-                                )
-                                .indication(tab0Interaction, ViscoelasticRippleIndication)
-                                .testTag("subject_tab_overview_btn"),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Filled.LibraryBooks,
-                                    contentDescription = null,
-                                    tint = if (activeTabMode == 0) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tr("과목 현황", "Subjects"),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (activeTabMode == 0) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (activeTabMode == 0) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
-                            }
-                        }
+                        val tabGap = 6.dp
+                        val tabWidth = ((maxWidth - tabGap).coerceAtLeast(80.dp)) / 2f
+                        val indicatorOffset by animateDpAsState(
+                            targetValue = if (activeTabMode == 0) 0.dp else tabWidth + tabGap,
+                            animationSpec = spring(
+                                dampingRatio = 0.85f,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            label = "subjectTabIndicatorOffset"
+                        )
+                        val tab0Tint by animateColorAsState(
+                            targetValue = if (activeTabMode == 0) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                            label = "subjectTab0Tint"
+                        )
+                        val tab1Tint by animateColorAsState(
+                            targetValue = if (activeTabMode == 1) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            animationSpec = spring(stiffness = Spring.StiffnessMedium),
+                            label = "subjectTab1Tint"
+                        )
 
                         Box(
                             modifier = Modifier
-                                .weight(1f)
+                                .offset(x = indicatorOffset)
+                                .width(tabWidth)
                                 .height(48.dp)
                                 .clip(CircleShape)
-                                .background(if (activeTabMode == 1) selectedTabBg else Color.Transparent)
-                                .clickable(
-                                    interactionSource = tab1Interaction,
-                                    indication = null,
-                                    onClick = { activeTabMode = 1 }
-                                )
-                                .indication(tab1Interaction, ViscoelasticRippleIndication)
-                                .testTag("subject_tab_add_btn"),
-                            contentAlignment = Alignment.Center
+                                .background(selectedTabBg)
+                        )
+
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(tabGap)
                         ) {
-                            Row(
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.Center
+                            val tab0Interaction = remember { MutableInteractionSource() }
+                            val tab1Interaction = remember { MutableInteractionSource() }
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        interactionSource = tab0Interaction,
+                                        indication = null,
+                                        onClick = { activeTabMode = 0 }
+                                    )
+                                    .indication(tab0Interaction, ViscoelasticRippleIndication)
+                                    .testTag("subject_tab_overview_btn"),
+                                contentAlignment = Alignment.Center
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.AddCircleOutline,
-                                    contentDescription = null,
-                                    tint = if (activeTabMode == 1) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    modifier = Modifier.size(18.dp)
-                                )
-                                Spacer(modifier = Modifier.width(6.dp))
-                                Text(
-                                    text = tr("과목 추가", "Add Subject"),
-                                    style = MaterialTheme.typography.labelLarge.copy(
-                                        fontWeight = if (activeTabMode == 1) FontWeight.Bold else FontWeight.Medium
-                                    ),
-                                    color = if (activeTabMode == 1) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurfaceVariant
-                                    },
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Filled.LibraryBooks,
+                                        contentDescription = null,
+                                        tint = tab0Tint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = tr("과목 현황", "Subjects"),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (activeTabMode == 0) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = tab0Tint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                            }
+
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(48.dp)
+                                    .clip(CircleShape)
+                                    .clickable(
+                                        interactionSource = tab1Interaction,
+                                        indication = null,
+                                        onClick = { activeTabMode = 1 }
+                                    )
+                                    .indication(tab1Interaction, ViscoelasticRippleIndication)
+                                    .testTag("subject_tab_add_btn"),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.AddCircleOutline,
+                                        contentDescription = null,
+                                        tint = tab1Tint,
+                                        modifier = Modifier.size(18.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(6.dp))
+                                    Text(
+                                        text = tr("과목 추가", "Add Subject"),
+                                        style = MaterialTheme.typography.labelLarge.copy(
+                                            fontWeight = if (activeTabMode == 1) FontWeight.Bold else FontWeight.Medium
+                                        ),
+                                        color = tab1Tint,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
                             }
                         }
                     }
                 }
 
-                if (activeTabMode == 0) {
+                AnimatedContent(
+                    targetState = activeTabMode,
+                    transitionSpec = {
+                        val movingForward = targetState > initialState
+                        val enter = slideInHorizontally(
+                            animationSpec = spring(
+                                dampingRatio = Spring.DampingRatioNoBouncy,
+                                stiffness = Spring.StiffnessMedium
+                            ),
+                            initialOffsetX = { fullWidth -> if (movingForward) fullWidth / 10 else -fullWidth / 10 }
+                        ) + fadeIn(tween(180))
+                        val exit = slideOutHorizontally(
+                            animationSpec = tween(140),
+                            targetOffsetX = { fullWidth -> if (movingForward) -fullWidth / 10 else fullWidth / 10 }
+                        ) + fadeOut(tween(130))
+                        (enter togetherWith exit).using(SizeTransform(clip = false))
+                    },
+                    label = "subjectTabContentTransition",
+                    modifier = Modifier.fillMaxWidth()
+                ) { tabMode ->
+                if (tabMode == 0) {
                     SubjectOverviewSection(
                         allSubjects = allSubjects,
                         allChapters = allChapters,
@@ -409,6 +461,7 @@ internal fun SubjectManagementPane(
                         isKo = isKo,
                         cardShape = cardShape
                     )
+                }
                 }
             }
         }

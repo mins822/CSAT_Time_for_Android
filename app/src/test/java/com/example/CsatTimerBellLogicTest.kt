@@ -620,7 +620,8 @@ class CsatTimerBellLogicTest {
             startEpochMs = startMs,
             endEpochMs = endMs,
             currentElapsedSec = 90.0,
-            exportedAtLabel = "2026-11-24 14:06:30"
+            exportedAtLabel = "2026-11-24 14:06:30",
+            isKorean = true
         )
         assertTrue(text.contains("수능타임 스톱워치 구간 기록 (Split times)"))
         assertTrue(text.contains("시작 시각: 14:05:00"))
