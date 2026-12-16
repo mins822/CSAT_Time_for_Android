@@ -81,6 +81,35 @@
             </intent-filter>
         </activity>
 
+        <activity
+            android:name=".ui.activities.ExamOperationActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name=".ui.activities.StopwatchActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name=".ui.activities.StudyPlanActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name=".ui.activities.SubjectManagementActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name=".ui.activities.ProgressManagementActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name=".ui.activities.StudyRecordActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name=".ui.activities.ScheduleManagementActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+
         <receiver
             android:name=".alarm.SoundAlarmReceiver"
             android:exported="false" />

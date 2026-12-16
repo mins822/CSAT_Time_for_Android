@@ -147,8 +147,9 @@ fun SettingsScreen(
         selectedGroups: List<SoundGroup>,
         selectedSounds: List<CustomSound>,
         exportSettings: Boolean,
-        includeDeveloperSettings: Boolean
-    ) -> Unit = { _, _, _, _, _ -> },
+        includeDeveloperSettings: Boolean,
+        includeLearningData: Boolean
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onImportBackup: () -> Unit = {},
     onRestoreFileSelected: (Uri) -> Unit = {},
     onImportAudioFile: () -> Unit = {},
@@ -711,8 +712,8 @@ fun SettingsScreen(
             allGroups = allGroups,
             allCustomSounds = allCustomSounds,
             developerModeEnabled = developerModeEnabled,
-            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, dev ->
-                onExportBackup(selectedAlarms, selectedGroups, selectedSounds, settings, dev)
+            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning ->
+                onExportBackup(selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning)
                 showExportDialog = false
             },
             onDismiss = { showExportDialog = false }

@@ -6,6 +6,9 @@ plugins {
   alias(libs.plugins.androidx.baselineprofile)
 }
 
+ksp {
+  arg("room.schemaLocation", "$projectDir/schemas")
+}
 
 android {
   namespace = "com.example"
@@ -15,8 +18,8 @@ android {
     applicationId = "com.mins822.csattime"
     minSdk = 24
     targetSdk = 36
-    versionCode = 2165037
-    versionName = "1.1.35194.20261214233132"
+    versionCode = 2165038
+    versionName = "1.1.36769.20261216131916"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }

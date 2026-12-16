@@ -1,0 +1,135 @@
+package com.example.ui
+
+import android.content.Context
+import android.content.Intent
+import com.example.MainActivity
+import com.example.alarm.TimerWakeLockService
+import com.example.ui.activities.ExamOperationActivity
+import com.example.ui.activities.ProgressManagementActivity
+import com.example.ui.activities.ScheduleManagementActivity
+import com.example.ui.activities.StopwatchActivity
+import com.example.ui.activities.StudyPlanActivity
+import com.example.ui.activities.StudyRecordActivity
+import com.example.ui.activities.SubjectManagementActivity
+import com.example.ui.screens.ExamOperationItemId
+import com.example.ui.screens.LearningManagementItemId
+import com.example.ui.screens.ScheduleManagementItemId
+import com.example.ui.viewmodel.NavigationViewModel
+
+/**
+ * 전체 서비스(시험 운영·학습 관리·일정 관리) 및 스톱워치를 기능별 독립 Activity로 실행하는 통합 런처.
+ */
+object AllServicesActivityLauncher {
+    const val EXTRA_EXAM_ITEM = "extra_exam_operation_item"
+    const val EXTRA_OPEN_INFO_SECTION = "extra_open_info_section"
+    const val EXTRA_SUBJECT_ID = "extra_subject_id"
+    const val EXTRA_MATERIAL_ID = "extra_material_id"
+    const val EXTRA_SCHEDULE_ITEM = "extra_schedule_management_item"
+
+    fun examOperationIntent(
+        context: Context,
+        item: ExamOperationItemId = ExamOperationItemId.BELL_MANAGEMENT,
+        infoSectionIndex: Int = -1
+    ): Intent = Intent(context, ExamOperationActivity::class.java).apply {
+        putExtra(EXTRA_EXAM_ITEM, item.name)
+        if (infoSectionIndex >= 0) {
+            putExtra(EXTRA_OPEN_INFO_SECTION, infoSectionIndex)
+        }
+    }
+
+    fun launchExamOperation(
+        context: Context,
+        item: ExamOperationItemId = ExamOperationItemId.BELL_MANAGEMENT,
+        infoSectionIndex: Int = -1
+    ) {
+        context.startActivity(examOperationIntent(context, item, infoSectionIndex))
+    }
+
+    fun stopwatchIntent(context: Context): Intent =
+        Intent(context, StopwatchActivity::class.java)
+
+    fun launchStopwatch(context: Context) {
+        context.startActivity(stopwatchIntent(context))
+    }
+
+    fun studyPlanIntent(context: Context): Intent =
+        Intent(context, StudyPlanActivity::class.java)
+
+    fun launchStudyPlan(context: Context) {
+        context.startActivity(studyPlanIntent(context))
+    }
+
+    fun subjectManagementIntent(
+        context: Context,
+        subjectId: String? = null
+    ): Intent = Intent(context, SubjectManagementActivity::class.java).apply {
+        if (!subjectId.isNullOrBlank()) {
+            putExtra(EXTRA_SUBJECT_ID, subjectId)
+        }
+    }
+
+    fun launchSubjectManagement(context: Context, subjectId: String? = null) {
+        context.startActivity(subjectManagementIntent(context, subjectId))
+    }
+
+    fun progressManagementIntent(
+        context: Context,
+        materialId: String? = null
+    ): Intent = Intent(context, ProgressManagementActivity::class.java).apply {
+        if (!materialId.isNullOrBlank()) {
+            putExtra(EXTRA_MATERIAL_ID, materialId)
+        }
+    }
+
+    fun launchProgressManagement(context: Context, materialId: String? = null) {
+        context.startActivity(progressManagementIntent(context, materialId))
+    }
+
+    fun studyRecordIntent(context: Context): Intent =
+        Intent(context, StudyRecordActivity::class.java)
+
+    fun launchStudyRecord(context: Context) {
+        context.startActivity(studyRecordIntent(context))
+    }
+
+    fun scheduleManagementIntent(
+        context: Context,
+        item: ScheduleManagementItemId = ScheduleManagementItemId.EXAM_MOCK_SCHEDULE
+    ): Intent = Intent(context, ScheduleManagementActivity::class.java).apply {
+        putExtra(EXTRA_SCHEDULE_ITEM, item.name)
+    }
+
+    fun launchScheduleManagement(
+        context: Context,
+        item: ScheduleManagementItemId = ScheduleManagementItemId.EXAM_MOCK_SCHEDULE
+    ) {
+        context.startActivity(scheduleManagementIntent(context, item))
+    }
+
+    fun launchLearningItem(context: Context, item: LearningManagementItemId) {
+        when (item) {
+            LearningManagementItemId.STUDY_PLAN -> launchStudyPlan(context)
+            LearningManagementItemId.SUBJECT_MANAGEMENT -> launchSubjectManagement(context)
+            LearningManagementItemId.PROGRESS_MANAGEMENT -> launchProgressManagement(context)
+            LearningManagementItemId.STUDY_RECORD -> launchStudyRecord(context)
+        }
+    }
+
+    fun mainTabIntent(context: Context, tabIndex: Int): Intent =
+        Intent(context, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            putExtra(TimerWakeLockService.EXTRA_OPEN_TAB, tabIndex)
+        }
+
+    fun launchMainReservationTab(context: Context) {
+        context.startActivity(mainTabIntent(context, NavigationViewModel.RESERVATION_TAB_INDEX))
+    }
+
+    fun launchMainSoundLibraryTab(context: Context) {
+        context.startActivity(mainTabIntent(context, NavigationViewModel.SOUND_LIBRARY_TAB_INDEX))
+    }
+
+    fun launchMainBellTab(context: Context) {
+        context.startActivity(mainTabIntent(context, NavigationViewModel.BELL_TAB_INDEX))
+    }
+}

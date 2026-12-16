@@ -10,8 +10,11 @@ import androidx.room.migration.Migration
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
+import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
+import com.example.data.model.subject.LearningRecordSubjectEntity
+import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectGoalEntity
@@ -30,10 +33,13 @@ import kotlinx.coroutines.launch
         SubjectGoalEntity::class,
         LearningMaterialRelationEntity::class,
         SubjectChapterProgressEntity::class,
-        LearningRecordEntity::class
+        LearningRecordEntity::class,
+        LearningRecordSubjectEntity::class,
+        LearningMaterialEntity::class,
+        StudyPlanEntity::class
     ],
-    version = 16,
-    exportSchema = false
+    version = 17,
+    exportSchema = true
 )
 @TypeConverters(Converters::class)
 abstract class AppDatabase : RoomDatabase() {
@@ -42,6 +48,135 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun subjectManagementDao(): SubjectManagementDao
 
     companion object {
+        val MIGRATION_16_17 = object : Migration(16, 17) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_sound_schedules_absoluteHour_absoluteMinute` ON `sound_schedules` (`absoluteHour`, `absoluteMinute`)")
+                database.execSQL("ALTER TABLE `learning_records` ADD COLUMN `logDate` TEXT NOT NULL DEFAULT ''")
+                database.execSQL("ALTER TABLE `learning_records` ADD COLUMN `memo` TEXT DEFAULT NULL")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_records_logDate` ON `learning_records` (`logDate`)")
+                database.execSQL(
+                    """
+                    UPDATE `learning_records`
+                    SET `logDate` = COALESCE(
+                        strftime(
+                            '%Y-%m-%d',
+                            COALESCE(NULLIF(`createdAt`, 0), NULLIF(`completedAt`, 0), NULLIF(`startedAt`, 0)) / 1000,
+                            'unixepoch',
+                            '+9 hours'
+                        ),
+                        ''
+                    )
+                    WHERE `logDate` = '' AND COALESCE(NULLIF(`createdAt`, 0), NULLIF(`completedAt`, 0), NULLIF(`startedAt`, 0)) > 0
+                    """.trimIndent()
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `record_subjects` (
+                        `recordId` TEXT NOT NULL,
+                        `subjectId` TEXT NOT NULL,
+                        PRIMARY KEY(`recordId`, `subjectId`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_record_subjects_recordId` ON `record_subjects` (`recordId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_record_subjects_subjectId` ON `record_subjects` (`subjectId`)")
+
+                database.execSQL(
+                    """
+                    INSERT OR IGNORE INTO `record_subjects` (`recordId`, `subjectId`)
+                    SELECT `id`, TRIM(`subjectId`)
+                    FROM `learning_records`
+                    WHERE `subjectId` IS NOT NULL AND TRIM(`subjectId`) != ''
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    """
+                    WITH RECURSIVE split_subjects(recordId, token, rest) AS (
+                        SELECT
+                            `id`,
+                            '',
+                            `linkedSubjectIdsCsv` || ','
+                        FROM `learning_records`
+                        WHERE `linkedSubjectIdsCsv` IS NOT NULL AND TRIM(`linkedSubjectIdsCsv`) != ''
+                        UNION ALL
+                        SELECT
+                            recordId,
+                            TRIM(SUBSTR(rest, 1, INSTR(rest, ',') - 1)),
+                            SUBSTR(rest, INSTR(rest, ',') + 1)
+                        FROM split_subjects
+                        WHERE rest != ''
+                    )
+                    INSERT OR IGNORE INTO `record_subjects` (`recordId`, `subjectId`)
+                    SELECT recordId, token
+                    FROM split_subjects
+                    WHERE token != ''
+                    """.trimIndent()
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `learning_materials` (
+                        `id` TEXT NOT NULL,
+                        `materialType` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `titleLinkedSourceId` TEXT,
+                        `institution` TEXT NOT NULL DEFAULT '',
+                        `instructor` TEXT NOT NULL DEFAULT '',
+                        `totalCount` INTEGER NOT NULL,
+                        `completedCount` INTEGER NOT NULL,
+                        `problemTotalCount` INTEGER NOT NULL,
+                        `problemCompletedCount` INTEGER NOT NULL,
+                        `quickActionTargetsJson` TEXT NOT NULL DEFAULT '[]',
+                        `seriesConfigJson` TEXT,
+                        `presetKindsJson` TEXT NOT NULL DEFAULT '[]',
+                        `customKind` TEXT NOT NULL DEFAULT '',
+                        `selectedAreasJson` TEXT NOT NULL DEFAULT '[]',
+                        `selectedSubjectIdsJson` TEXT NOT NULL DEFAULT '[]',
+                        `selectedChapterIdsBySubjectJson` TEXT NOT NULL DEFAULT '{}',
+                        `linkedMaterialIdsJson` TEXT NOT NULL DEFAULT '[]',
+                        `studyLogsJson` TEXT NOT NULL DEFAULT '[]',
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_materials_materialType` ON `learning_materials` (`materialType`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_learning_materials_updatedAt` ON `learning_materials` (`updatedAt`)")
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `study_plans` (
+                        `id` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `subjectId` TEXT,
+                        `materialId` TEXT,
+                        `chapterId` TEXT,
+                        `targetDate` INTEGER,
+                        `plannedDurationMinutes` INTEGER NOT NULL,
+                        `plannedAmount` INTEGER NOT NULL,
+                        `isCompleted` INTEGER NOT NULL,
+                        `memo` TEXT,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plans_subjectId` ON `study_plans` (`subjectId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plans_materialId` ON `study_plans` (`materialId`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plans_targetDate` ON `study_plans` (`targetDate`)")
+                database.execSQL("CREATE INDEX IF NOT EXISTS `index_study_plans_isCompleted` ON `study_plans` (`isCompleted`)")
+            }
+        }
+
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // Schema 7->8 무변경 구간 연결용 멱등 마이그레이션
+            }
+        }
+
         val MIGRATION_15_16 = object : Migration(15, 16) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
@@ -245,8 +380,19 @@ abstract class AppDatabase : RoomDatabase() {
                     "media_sound_alarm_db"
                 )
                 .setJournalMode(RoomDatabase.JournalMode.WRITE_AHEAD_LOGGING)
-                .addMigrations(MIGRATION_6_7, MIGRATION_8_9, MIGRATION_9_10, MIGRATION_10_11, MIGRATION_11_12, MIGRATION_12_13, MIGRATION_13_14, MIGRATION_14_15, MIGRATION_15_16)
-                .fallbackToDestructiveMigration()
+                .addMigrations(
+                    MIGRATION_6_7,
+                    MIGRATION_7_8,
+                    MIGRATION_8_9,
+                    MIGRATION_9_10,
+                    MIGRATION_10_11,
+                    MIGRATION_11_12,
+                    MIGRATION_12_13,
+                    MIGRATION_13_14,
+                    MIGRATION_14_15,
+                    MIGRATION_15_16,
+                    MIGRATION_16_17
+                )
                 .addCallback(DatabaseCallback(context))
                 .build()
                 INSTANCE = instance

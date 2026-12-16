@@ -30,6 +30,8 @@ import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
 import com.example.utils.tr
 
+import androidx.compose.ui.platform.testTag
+
 @Composable
 fun ExportDataDialog(
     allSchedules: List<SoundSchedule>,
@@ -41,7 +43,8 @@ fun ExportDataDialog(
         selectedGroups: List<SoundGroup>,
         selectedSounds: List<CustomSound>,
         exportSettings: Boolean,
-        includeDeveloperSettings: Boolean
+        includeDeveloperSettings: Boolean,
+        includeLearningData: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -63,12 +66,14 @@ fun ExportDataDialog(
     }
     var settingsChecked by remember { mutableStateOf(true) }
     var includeDevChecked by remember { mutableStateOf(false) }
+    var learningChecked by remember { mutableStateOf(true) }
 
     // Accordion expanded states
     var alarmsExpanded by remember { mutableStateOf(false) }
     var groupsExpanded by remember { mutableStateOf(false) }
     var soundsExpanded by remember { mutableStateOf(false) }
     var settingsExpanded by remember { mutableStateOf(false) }
+    var learningExpanded by remember { mutableStateOf(false) }
 
     // Check states for categories
     val isAlarmsAllChecked = allSchedules.isNotEmpty() && allSchedules.all { selectedAlarms[it.id] == true }
@@ -78,13 +83,15 @@ fun ExportDataDialog(
     val isMasterChecked = (allSchedules.isEmpty() || isAlarmsAllChecked) &&
             (allGroups.isEmpty() || isGroupsAllChecked) &&
             (allCustomSounds.isEmpty() || isSoundsAllChecked) &&
-            settingsChecked
+            settingsChecked &&
+            learningChecked
 
     fun toggleMaster(checked: Boolean) {
         allSchedules.forEach { selectedAlarms[it.id] = checked }
         allGroups.forEach { selectedGroups[it.id] = checked }
         allCustomSounds.forEach { selectedSounds[it.id] = checked }
         settingsChecked = checked
+        learningChecked = checked
         if (!checked) {
             includeDevChecked = false
         }
@@ -94,7 +101,7 @@ fun ExportDataDialog(
     val selectedGroupsCount = allGroups.count { selectedGroups[it.id] == true }
     val selectedSoundsCount = allCustomSounds.count { selectedSounds[it.id] == true }
 
-    val hasAnySelection = selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0 || settingsChecked
+    val hasAnySelection = selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0 || settingsChecked || learningChecked
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -155,6 +162,7 @@ fun ExportDataDialog(
                                 allGroups.forEach { selectedGroups[it.id] = true }
                                 allCustomSounds.forEach { selectedSounds[it.id] = true }
                                 settingsChecked = false
+                                learningChecked = false
                                 includeDevChecked = false
                             },
                             label = { Text(tr("예약 데이터만", "Schedules Only"), style = MaterialTheme.typography.labelMedium) },
@@ -163,12 +171,13 @@ fun ExportDataDialog(
                             }
                         )
                         FilterChip(
-                            selected = settingsChecked && selectedAlarmsCount == 0 && selectedGroupsCount == 0 && selectedSoundsCount == 0,
+                            selected = settingsChecked && selectedAlarmsCount == 0 && selectedGroupsCount == 0 && selectedSoundsCount == 0 && !learningChecked,
                             onClick = {
                                 allSchedules.forEach { selectedAlarms[it.id] = false }
                                 allGroups.forEach { selectedGroups[it.id] = false }
                                 allCustomSounds.forEach { selectedSounds[it.id] = false }
                                 settingsChecked = true
+                                learningChecked = false
                             },
                             label = { Text(tr("설정만", "Settings Only"), style = MaterialTheme.typography.labelMedium) },
                             leadingIcon = {
@@ -519,6 +528,77 @@ fun ExportDataDialog(
                             }
                         }
                     }
+
+                    // Section Header 3: 학습 관리 데이터 (과목 · 진도 · 계획 · 기록)
+                    Text(
+                        text = tr("학습 관리 데이터 (JSON + CSV)", "Learning Management Data (JSON + CSV)"),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+                    )
+
+                    Surface(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(28.dp))
+                            .testTag("export_learning_data_card"),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(28.dp)
+                    ) {
+                        Column(modifier = Modifier.fillMaxWidth()) {
+                            DialogCategoryHeaderRow(
+                                title = tr("학습 관리 (과목·진도·계획·기록)", "Learning (Subjects, Progress, Plans, Records)"),
+                                icon = Icons.Default.School,
+                                selectedCount = if (learningChecked) 1 else 0,
+                                totalCount = 1,
+                                isExpanded = learningExpanded,
+                                onExpandToggle = { learningExpanded = !learningExpanded },
+                                onClickRow = { learningChecked = !learningChecked }
+                            )
+
+                            ViscoelasticAnimatedVisibility(visible = learningExpanded, expandHeight = true) {
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
+                                        .padding(horizontal = 24.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                                ) {
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 48.dp)
+                                            .clip(RoundedCornerShape(12.dp))
+                                            .clickable { learningChecked = !learningChecked }
+                                            .padding(vertical = 6.dp)
+                                            .testTag("export_learning_data_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = learningChecked,
+                                            onCheckedChange = { learningChecked = it }
+                                        )
+                                        Spacer(modifier = Modifier.width(8.dp))
+                                        Column {
+                                            Text(
+                                                text = tr("학습 관리 전체 데이터 포함", "Include All Learning Data"),
+                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = MaterialTheme.colorScheme.onSurface
+                                            )
+                                            Text(
+                                                text = tr(
+                                                    "과목·단원, 강좌/교재/자율 진도, 학습 계획 및 기록을 복원용 JSON과 열람용 CSV로 함께 저장합니다.",
+                                                    "Saves subjects, progress materials, plans, and records as JSON (restore) + CSV (viewing)."
+                                                ),
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
                 }
             }
         },
@@ -534,12 +614,14 @@ fun ExportDataDialog(
                             groupsToExport,
                             soundsToExport,
                             settingsChecked,
-                            includeDevChecked
+                            includeDevChecked,
+                            learningChecked
                         )
                     }
                 },
                 enabled = hasAnySelection,
-                shape = CircleShape // Pill shape button exactly matching the photo!
+                shape = CircleShape,
+                modifier = Modifier.testTag("export_backup_confirm_button")
             ) {
                 Text(tr("백업 내보내기", "Export Backup"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
             }

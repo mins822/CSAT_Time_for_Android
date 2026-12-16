@@ -1,0 +1,532 @@
+package com.example.ui.screens
+
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.provider.OpenableColumns
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.blur
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.model.progress.MaterialType
+import com.example.data.model.progress.ProgressAllDisplayMode
+import com.example.ui.components.AppDesignDimensions
+import com.example.ui.components.BasePageLayout
+import com.example.ui.components.TopSafeZoneSpacer
+import com.example.ui.screens.timer.CsatAdaptiveMetrics
+import com.example.ui.screens.timer.CsatBuilderModal
+import com.example.ui.screens.timer.CsatInfoModal
+import com.example.ui.screens.timer.CsatPalettes
+import com.example.ui.screens.timer.CsatThemePref
+import com.example.ui.screens.timer.CsatTimerViewModel
+import com.example.ui.screens.timer.CsatToastOverlay
+import com.example.ui.viewmodel.SoundViewModel
+import com.example.utils.isKoreanLocale
+import kotlinx.coroutines.launch
+
+@Composable
+fun ExamOperationStandaloneScreen(
+    initialItem: ExamOperationItemId,
+    initialInfoSectionIndex: Int = -1,
+    onBack: () -> Unit,
+    onOpenSoundLibrary: () -> Unit,
+    onJumpToBellTab: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val isKo = isKoreanLocale()
+    val cardShape = remember { RoundedCornerShape(40.dp) }
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+
+    val soundViewModel: SoundViewModel = viewModel()
+    val timerVm: CsatTimerViewModel = viewModel()
+    val csatState by timerVm.uiState.collectAsStateWithLifecycle()
+    val allCustomSounds by soundViewModel.allCustomSounds.collectAsStateWithLifecycle(emptyList())
+    val audioStreamUsageMode by soundViewModel.audioStreamUsageMode.collectAsStateWithLifecycle()
+    val defaultVolume by soundViewModel.defaultVolume.collectAsStateWithLifecycle()
+    val isTestingSound by soundViewModel.isTestingSound.collectAsStateWithLifecycle()
+    val developerModeEnabled by soundViewModel.developerModeEnabled.collectAsStateWithLifecycle()
+
+    LaunchedEffect(allCustomSounds) {
+        timerVm.syncCustomSounds(allCustomSounds)
+    }
+
+    var infoSectionIndex by remember { mutableIntStateOf(initialInfoSectionIndex.coerceAtLeast(0)) }
+    LaunchedEffect(initialInfoSectionIndex) {
+        if (initialInfoSectionIndex >= 0) {
+            infoSectionIndex = initialInfoSectionIndex
+            timerVm.openInfoModal()
+        }
+    }
+
+    val englishAudioPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+            var displayName: String? = null
+            runCatching {
+                context.contentResolver.query(uri, null, null, null, null)?.use { cursor ->
+                    val nameIdx = cursor.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                    if (nameIdx >= 0 && cursor.moveToFirst()) {
+                        displayName = cursor.getString(nameIdx)
+                    }
+                }
+            }
+            timerVm.setEnglishAudioFile(uri, displayName ?: uri.lastPathSegment ?: "listening_audio")
+        }
+    }
+
+    val exportJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/json")
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                val json = timerVm.buildExportJson()
+                context.contentResolver.openOutputStream(uri)?.use { out ->
+                    out.write(json.toByteArray(Charsets.UTF_8))
+                }
+            }.onSuccess {
+                timerVm.showToast(if (isKo) "타종 설정 JSON 저장 완료" else "Bell settings JSON exported")
+            }.onFailure {
+                timerVm.showToast(if (isKo) "JSON 저장에 실패했습니다." else "Failed to export JSON.")
+            }
+        }
+    }
+
+    val importJsonLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri: Uri? ->
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.openInputStream(uri)?.bufferedReader()?.use { it.readText() }
+            }.onSuccess { text ->
+                if (!text.isNullOrBlank()) timerVm.importSettingsJson(text)
+            }.onFailure {
+                timerVm.showToast(if (isKo) "JSON 파일을 읽을 수 없습니다." else "Unable to read JSON file.")
+            }
+        }
+    }
+
+    BackHandler(enabled = csatState.isBuilderOpen || csatState.isInfoModalOpen) {
+        when {
+            csatState.isBuilderOpen -> timerVm.closeBuilder()
+            csatState.isInfoModalOpen -> timerVm.closeInfoModal()
+        }
+    }
+
+    val isDarkChrome = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val modalPalette = remember(isDarkChrome) {
+        CsatPalettes.resolve(
+            pref = if (isDarkChrome) CsatThemePref.DARK else CsatThemePref.LIGHT,
+            systemIsDark = isDarkChrome
+        )
+    }
+    val modalBlurRadius by animateDpAsState(
+        targetValue = if (csatState.isBuilderOpen || csatState.isInfoModalOpen) 18.dp else 0.dp,
+        animationSpec = tween(240),
+        label = "standaloneExamModalBlurRadius"
+    )
+
+    BoxWithConstraints(modifier = modifier.fillMaxSize().testTag("standalone_exam_operation_screen")) {
+        val modalMetrics = remember(maxWidth, maxHeight) {
+            CsatAdaptiveMetrics.from(maxWidth, maxHeight)
+        }
+
+        BasePageLayout(
+            horizontalPadding = 0.dp,
+            modifier = Modifier
+                .fillMaxSize()
+                .then(
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && modalBlurRadius > 0.dp) {
+                        Modifier.blur(modalBlurRadius)
+                    } else {
+                        Modifier
+                    }
+                )
+        ) {
+            val scrollState = rememberScrollState()
+            BindScrollToClothTracker(scrollState.isScrollInProgress)
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .verticalScroll(scrollState)
+                    .padding(horizontal = horizontalPadding, vertical = 12.dp)
+            ) {
+                TopSafeZoneSpacer()
+                AllServicesSubDetailHeader(
+                    title = initialItem.localizedTitle(),
+                    subtitle = initialItem.localizedShortDescription(),
+                    icon = initialItem.icon,
+                    showBackButton = true,
+                    onBack = onBack
+                )
+                Spacer(modifier = Modifier.height(18.dp))
+                when (initialItem) {
+                    ExamOperationItemId.BELL_MANAGEMENT -> ExamOperationBellManagementPane(
+                        cardShape = cardShape,
+                        csatState = csatState,
+                        autoExpandJson = false,
+                        autoExpandPresets = false,
+                        onOpenBuilder = { timerVm.openBuilder(initialStep = 1) },
+                        onExportJson = { exportJsonLauncher.launch("csat_bell_settings.json") },
+                        onImportJson = { importJsonLauncher.launch(arrayOf("application/json", "text/plain", "*/*")) },
+                        onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
+                        onCreateFolder = timerVm::createBookmarkFolder,
+                        onDeleteFolder = timerVm::deleteBookmarkFolder,
+                        onSaveCurrentBookmark = { name, folderId ->
+                            timerVm.saveCurrentAsBookmark(name = name, folderId = folderId, useBuilderDraft = false)
+                        },
+                        onApplyBookmark = { bm -> timerVm.applyBookmark(bm, toDraftOnly = false) },
+                        onRenameBookmark = timerVm::renameBookmark,
+                        onOverwriteBookmark = timerVm::overwriteBookmarkWithCurrent,
+                        onDuplicateBookmark = timerVm::duplicateBookmark,
+                        onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
+                        onUndoDeleteBookmark = timerVm::restoreDeletedBookmark,
+                        onToggleKeepScreenOn = timerVm::setKeepScreenOn
+                    )
+                    ExamOperationItemId.EXAM_HALL_MODE -> ExamHallModeDetailPane(
+                        cardShape = cardShape,
+                        csatState = csatState,
+                        onToggleExamHallEnabled = timerVm::setExamHallEnabled,
+                        onToggleStandalonePreview = timerVm::toggleExamHallStandalone,
+                        onTestExamHallSound = timerVm::testExamHallSound,
+                        onReseedSchedule = timerVm::reseedExamHallSchedule,
+                        onSelectSeat = timerVm::selectExamHallSeat,
+                        onVolumeChange = timerVm::setExamHallVolume,
+                        onStudentCountChange = timerVm::setExamHallStudentCount,
+                        onToggleAmbientAir = timerVm::setExamHallAmbientAir
+                    )
+                    ExamOperationItemId.BELL_SOUND_MANAGEMENT -> BellSoundManagementDetailPane(
+                        cardShape = cardShape,
+                        csatState = csatState,
+                        onBellVolumeChange = timerVm::setBellVolume,
+                        audioStreamUsageMode = audioStreamUsageMode,
+                        onAudioStreamUsageModeChange = { soundViewModel.setAudioStreamUsageMode(it) },
+                        defaultVolume = defaultVolume,
+                        onDefaultVolumeChange = { soundViewModel.setDefaultVolume(it) },
+                        isTestingSound = isTestingSound,
+                        onTestPlaySound = { uri, vol -> soundViewModel.testPlaySound(uri, vol) },
+                        onStopTestSound = { soundViewModel.stopTestSound() },
+                        onPickEnglishAudio = { englishAudioPicker.launch(arrayOf("audio/*")) },
+                        onClearEnglishAudio = { timerVm.setEnglishAudioFile(null, null) },
+                        onEnglishVolumeChange = timerVm::setEnglishVolume,
+                        onOpenSoundLibrary = onOpenSoundLibrary
+                    )
+                    ExamOperationItemId.EXAM_TIMETABLE -> ExamTimetableDetailPane(
+                        cardShape = cardShape,
+                        csatState = csatState,
+                        onSelectTimetableMode = timerVm::setTimetableMode,
+                        onScheduleTimeChange = timerVm::setScheduledStartHm,
+                        onToggleScheduleActive = timerVm::toggleScheduledStart,
+                        onOpenTimetableInfo = {
+                            infoSectionIndex = 0
+                            timerVm.openInfoModal()
+                        },
+                        onOpenBuilder = { timerVm.openBuilder(initialStep = 1) }
+                    )
+                }
+                Spacer(modifier = Modifier.height(36.dp))
+            }
+        }
+
+        CsatBuilderModal(
+            state = csatState,
+            palette = modalPalette,
+            metrics = modalMetrics,
+            previewState = csatState.previewState,
+            onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
+            onClose = timerVm::closeBuilder,
+            onSetStep = timerVm::setBuilderStep,
+            onMutateDraft = timerVm::mutateBuilderDraft,
+            onUndo = timerVm::undoBuilderDraft,
+            onRedo = timerVm::redoBuilderDraft,
+            onApplyBookmarkToDraft = { bm -> timerVm.applyBookmark(bm, toDraftOnly = true) },
+            onSaveDraftAsBookmark = { name -> timerVm.saveCurrentAsBookmark(name, useBuilderDraft = true) },
+            onCreateFolder = timerVm::createBookmarkFolder,
+            onSelectBookmarkFolder = timerVm::setActiveBookmarkFolder,
+            onRequestSave = timerVm::requestSaveBuilderDraft,
+            onDismissRunningConfirm = timerVm::dismissRunningSaveConfirm,
+            onConfirmRunningSave = timerVm::confirmRunningSaveAndRestart,
+            onDeleteBookmark = timerVm::deleteBookmarkWithUndo,
+            onMoveBookmarkToFolder = timerVm::moveBookmarkToFolder,
+            onRenameFolder = timerVm::renameBookmarkFolder,
+            onDeleteFolder = timerVm::deleteBookmarkFolder,
+            onSaveDraftBookmarkToFolder = { name, folderId ->
+                timerVm.saveCurrentAsBookmark(name = name, folderId = folderId, useBuilderDraft = true)
+            }
+        )
+
+        CsatInfoModal(
+            isOpen = csatState.isInfoModalOpen,
+            previewState = csatState.previewState,
+            developerModeEnabled = developerModeEnabled,
+            audioController = timerVm.audioController,
+            palette = modalPalette,
+            metrics = modalMetrics,
+            onJumpToNodeId = { nodeId ->
+                timerVm.closeInfoModal()
+                timerVm.setStopwatchMode(false)
+                timerVm.startFromTimetableNodeId(nodeId)
+                onJumpToBellTab()
+            },
+            onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
+            onClose = timerVm::closeInfoModal,
+            activeNodeId = csatState.activePreset.steps.getOrNull(csatState.currentStepIndex)?.nodeId,
+            englishAudioName = csatState.englishAudioName,
+            initialSectionIndex = infoSectionIndex
+        )
+
+        CsatToastOverlay(
+            message = csatState.toastMessage,
+            palette = modalPalette,
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .statusBarsPadding()
+                .padding(top = 18.dp)
+        )
+    }
+}
+
+@Composable
+fun StudyPlanStandaloneScreen(
+    onBack: () -> Unit,
+    onOpenSubjectManagement: (String?) -> Unit,
+    onOpenProgressManagement: () -> Unit,
+    onOpenStudyRecords: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = remember { RoundedCornerShape(40.dp) }
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_study_plan_screen")) {
+        val scrollState = rememberScrollState()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = LearningManagementItemId.STUDY_PLAN.localizedTitle(),
+                subtitle = LearningManagementItemId.STUDY_PLAN.localizedShortDescription(),
+                icon = LearningManagementItemId.STUDY_PLAN.icon,
+                showBackButton = true,
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            StudyPlanPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = horizontalPadding,
+                onOpenSubjectManagement = onOpenSubjectManagement,
+                onOpenProgressManagement = onOpenProgressManagement,
+                onOpenStudyRecords = onOpenStudyRecords
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+fun SubjectManagementStandaloneScreen(
+    initialSubjectId: String? = null,
+    onBack: () -> Unit,
+    onOpenProgressMaterial: (String) -> Unit,
+    onOpenProgressManagement: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = remember { RoundedCornerShape(40.dp) }
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    var pendingSubjectId by remember(initialSubjectId) { mutableStateOf(initialSubjectId) }
+
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_subject_management_screen")) {
+        val scrollState = rememberScrollState()
+        val scrollScope = rememberCoroutineScope()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = LearningManagementItemId.SUBJECT_MANAGEMENT.localizedTitle(),
+                subtitle = LearningManagementItemId.SUBJECT_MANAGEMENT.localizedShortDescription(),
+                icon = LearningManagementItemId.SUBJECT_MANAGEMENT.icon,
+                showBackButton = true,
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            SubjectManagementPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = horizontalPadding,
+                initialSubjectId = pendingSubjectId,
+                onConsumedInitialSubjectId = { pendingSubjectId = null },
+                onOpenProgressMaterial = onOpenProgressMaterial,
+                onOpenProgressManagement = onOpenProgressManagement,
+                onRequestScrollToTop = { scrollScope.launch { scrollState.scrollTo(0) } }
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+fun ProgressManagementStandaloneScreen(
+    initialMaterialId: String? = null,
+    progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.SIDE_BY_SIDE,
+    progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
+    onBack: () -> Unit,
+    onOpenSubjectManagement: (String?) -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = remember { RoundedCornerShape(40.dp) }
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    var pendingMaterialId by remember(initialMaterialId) { mutableStateOf(initialMaterialId) }
+
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_progress_management_screen")) {
+        val scrollState = rememberScrollState()
+        val scrollScope = rememberCoroutineScope()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = LearningManagementItemId.PROGRESS_MANAGEMENT.localizedTitle(),
+                subtitle = LearningManagementItemId.PROGRESS_MANAGEMENT.localizedShortDescription(),
+                icon = LearningManagementItemId.PROGRESS_MANAGEMENT.icon,
+                showBackButton = true,
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            ProgressManagementPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = horizontalPadding,
+                progressAllDisplayMode = progressAllDisplayMode,
+                progressPrimaryFirstType = progressPrimaryFirstType,
+                initialMaterialId = pendingMaterialId,
+                onConsumedInitialMaterialId = { pendingMaterialId = null },
+                onOpenSubjectManagement = onOpenSubjectManagement,
+                onRequestScrollToTop = { scrollScope.launch { scrollState.scrollTo(0) } }
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+fun StudyRecordStandaloneScreen(
+    onBack: () -> Unit,
+    onOpenSubjectManagement: (String?) -> Unit,
+    onOpenProgressManagement: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = remember { RoundedCornerShape(40.dp) }
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_study_record_screen")) {
+        val scrollState = rememberScrollState()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = LearningManagementItemId.STUDY_RECORD.localizedTitle(),
+                subtitle = LearningManagementItemId.STUDY_RECORD.localizedShortDescription(),
+                icon = LearningManagementItemId.STUDY_RECORD.icon,
+                showBackButton = true,
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            StudyRecordPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = horizontalPadding,
+                onOpenSubjectManagement = onOpenSubjectManagement,
+                onOpenProgressManagement = onOpenProgressManagement
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+fun ScheduleManagementStandaloneScreen(
+    initialItem: ScheduleManagementItemId,
+    onBack: () -> Unit,
+    onOpenReservation: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = remember { RoundedCornerShape(40.dp) }
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_schedule_management_screen")) {
+        val scrollState = rememberScrollState()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(horizontal = horizontalPadding, vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = initialItem.localizedTitle(),
+                subtitle = initialItem.localizedShortDescription(),
+                icon = initialItem.icon,
+                showBackButton = true,
+                onBack = onBack
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            ScheduleManagementPlaceholderPane(
+                item = initialItem,
+                cardShape = cardShape,
+                onOpenReservation = onOpenReservation
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}

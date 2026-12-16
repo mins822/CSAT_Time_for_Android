@@ -56,6 +56,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.alarm.LogCategory
 import com.example.alarm.LogCategoryGroup
+import com.example.ui.AllServicesActivityLauncher
 import com.example.data.local.AppStorageManager
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
@@ -160,8 +161,9 @@ fun AllServicesScreen(
         selectedGroups: List<SoundGroup>,
         selectedSounds: List<CustomSound>,
         exportSettings: Boolean,
-        includeDeveloperSettings: Boolean
-    ) -> Unit = { _, _, _, _, _ -> },
+        includeDeveloperSettings: Boolean,
+        includeLearningData: Boolean
+    ) -> Unit = { _, _, _, _, _, _ -> },
     onImportBackup: () -> Unit = {},
     onRestoreFileSelected: (Uri) -> Unit = {},
     onImportAudioFile: () -> Unit = {},
@@ -284,9 +286,13 @@ fun AllServicesScreen(
             if (SettingsCategoryId.isExamOperationSearchIndex(index)) {
                 val examItem = SettingsCategoryId.examOperationItemForSearchIndex(index)
                     ?: ExamOperationItemId.BELL_MANAGEMENT
-                autoExpandPresets = (index == SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
-                autoExpandJson = (index == SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
-                onAllServicesDestinationChange(AllServicesDestination.ExamOperation(examItem).serialize())
+                if (isWideScreen) {
+                    autoExpandPresets = (index == SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
+                    autoExpandJson = (index == SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
+                    onAllServicesDestinationChange(AllServicesDestination.ExamOperation(examItem).serialize())
+                } else {
+                    AllServicesActivityLauncher.launchExamOperation(localContext, examItem)
+                }
                 onResetScrollIndex()
             } else {
                 val targetCategory = SettingsCategoryId.fromSearchScrollIndex(index, developerModeEnabled)
@@ -682,6 +688,11 @@ fun AllServicesScreen(
                                                             AllServicesDestination.Learning(LearningManagementItemId.SUBJECT_MANAGEMENT).serialize()
                                                         )
                                                     },
+                                                    onOpenStudyRecords = {
+                                                        onAllServicesDestinationChange(
+                                                            AllServicesDestination.Learning(LearningManagementItemId.STUDY_RECORD).serialize()
+                                                        )
+                                                    },
                                                     onRequestScrollToTop = {
                                                         scrollScope.launch { detailScroll.scrollTo(0) }
                                                     }
@@ -754,13 +765,13 @@ fun AllServicesScreen(
                                     onOpenSettings = { openSettingsAt(null) },
                                     onOpenReservation = onOpenReservation,
                                     onSelectExamOperationItem = { item ->
-                                        onAllServicesDestinationChange(AllServicesDestination.ExamOperation(item).serialize())
+                                        AllServicesActivityLauncher.launchExamOperation(localContext, item)
                                     },
                                     onSelectLearningItem = { item ->
-                                        onAllServicesDestinationChange(AllServicesDestination.Learning(item).serialize())
+                                        AllServicesActivityLauncher.launchLearningItem(localContext, item)
                                     },
                                     onSelectScheduleItem = { item ->
-                                        onAllServicesDestinationChange(AllServicesDestination.Schedule(item).serialize())
+                                        AllServicesActivityLauncher.launchScheduleManagement(localContext, item)
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
@@ -837,6 +848,11 @@ fun AllServicesScreen(
                                             pendingSubjectId = subjectId
                                             onAllServicesDestinationChange(
                                                 AllServicesDestination.Learning(LearningManagementItemId.SUBJECT_MANAGEMENT).serialize()
+                                            )
+                                        },
+                                        onOpenStudyRecords = {
+                                            onAllServicesDestinationChange(
+                                                AllServicesDestination.Learning(LearningManagementItemId.STUDY_RECORD).serialize()
                                             )
                                         },
                                         onRequestScrollToTop = {

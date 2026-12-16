@@ -1867,8 +1867,8 @@ private fun MainContentScreen(
                 onEnterAmbientOnlyMode = onEnterAmbientOnlyMode,
                 backupExportPath = backupExportPath,
                 onSetBackupExportPath = { dirPickerLauncher.launch(null) },
-                onExportBackup = { selectedAlarms, selectedGroups, selectedSounds, settings, dev ->
-                    viewModel.exportBackupSelective(localCtx, selectedAlarms, selectedGroups, selectedSounds, settings, dev) { success ->
+                onExportBackup = { selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning ->
+                    viewModel.exportBackupSelective(localCtx, selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning) { success ->
                         android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("백업 성공!", "Backup succeeded!") else localCtx.tr("백업 실패", "Backup failed"), android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -1982,10 +1982,18 @@ private fun MainContentScreen(
         RestoreSelectionDialog(
             uri = pendingRestoreUri!!,
             developerModeEnabled = developerModeEnabled,
-            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings ->
+            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, importLearning ->
                 showRestoreSelectionDialog = false
                 pendingRestoreUri?.let { uri ->
-                    viewModel.importBackupSelective(localCtx, uri, selectedAlarms, selectedGroups, selectedSounds, settings) { success ->
+                    viewModel.importBackupSelective(
+                        context = localCtx,
+                        uri = uri,
+                        selectedAlarms = selectedAlarms,
+                        selectedGroups = selectedGroups,
+                        selectedSounds = selectedSounds,
+                        importSettings = settings,
+                        importLearningData = importLearning
+                    ) { success ->
                         android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("복원 성공!", "Restore succeeded!") else localCtx.tr("복원 실패", "Restore failed"), android.widget.Toast.LENGTH_SHORT).show()
                     }
                 }

@@ -32,6 +32,8 @@ import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
 import com.example.utils.tr
 
+import androidx.compose.ui.platform.testTag
+
 @Composable
 fun RestoreSelectionDialog(
     uri: Uri,
@@ -40,7 +42,8 @@ fun RestoreSelectionDialog(
         selectedAlarms: List<SoundSchedule>,
         selectedGroups: List<SoundGroup>,
         selectedSounds: List<CustomSound>,
-        importSettings: Boolean
+        importSettings: Boolean,
+        importLearningData: Boolean
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -158,12 +161,15 @@ fun RestoreSelectionDialog(
             }
         }
         var settingsChecked by remember { mutableStateOf(data.settings != null) }
+        val hasLearningData = data.learningData != null
+        var learningChecked by remember { mutableStateOf(hasLearningData) }
 
         // Accordion expanded states
         var alarmsExpanded by remember { mutableStateOf(false) }
         var groupsExpanded by remember { mutableStateOf(false) }
         var soundsExpanded by remember { mutableStateOf(false) }
         var settingsExpanded by remember { mutableStateOf(false) }
+        var learningExpanded by remember { mutableStateOf(false) }
 
         // Category check states
         val isAlarmsAllChecked = schedules.isNotEmpty() && schedules.all { selectedAlarms[it.id] == true }
@@ -173,7 +179,8 @@ fun RestoreSelectionDialog(
         val isMasterChecked = (schedules.isEmpty() || isAlarmsAllChecked) &&
                 (groups.isEmpty() || isGroupsAllChecked) &&
                 (customSounds.isEmpty() || isSoundsAllChecked) &&
-                (data.settings == null || settingsChecked)
+                (data.settings == null || settingsChecked) &&
+                (!hasLearningData || learningChecked)
 
         fun toggleMaster(checked: Boolean) {
             schedules.forEach { selectedAlarms[it.id] = checked }
@@ -182,13 +189,16 @@ fun RestoreSelectionDialog(
             if (data.settings != null) {
                 settingsChecked = checked
             }
+            if (hasLearningData) {
+                learningChecked = checked
+            }
         }
 
         val selectedAlarmsCount = schedules.count { selectedAlarms[it.id] == true }
         val selectedGroupsCount = groups.count { selectedGroups[it.id] == true }
         val selectedSoundsCount = customSounds.count { selectedSounds[it.id] == true }
 
-        val hasAnySelection = selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0 || settingsChecked
+        val hasAnySelection = selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0 || settingsChecked || (hasLearningData && learningChecked)
 
         AlertDialog(
             onDismissRequest = onDismiss,
@@ -243,13 +253,16 @@ fun RestoreSelectionDialog(
                                 }
                             )
                             FilterChip(
-                                selected = (selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0) && !settingsChecked,
+                                selected = (selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0) && !settingsChecked && !learningChecked,
                                 onClick = {
                                     schedules.forEach { selectedAlarms[it.id] = true }
                                     groups.forEach { selectedGroups[it.id] = true }
                                     customSounds.forEach { selectedSounds[it.id] = true }
                                     if (data.settings != null) {
                                         settingsChecked = false
+                                    }
+                                    if (hasLearningData) {
+                                        learningChecked = false
                                     }
                                 },
                                 label = { Text(tr("예약 데이터만", "Schedules Only"), style = MaterialTheme.typography.labelMedium) },
@@ -258,13 +271,16 @@ fun RestoreSelectionDialog(
                                 }
                             )
                             FilterChip(
-                                selected = settingsChecked && selectedAlarmsCount == 0 && selectedGroupsCount == 0 && selectedSoundsCount == 0,
+                                selected = settingsChecked && selectedAlarmsCount == 0 && selectedGroupsCount == 0 && selectedSoundsCount == 0 && !learningChecked,
                                 onClick = {
                                     schedules.forEach { selectedAlarms[it.id] = false }
                                     groups.forEach { selectedGroups[it.id] = false }
                                     customSounds.forEach { selectedSounds[it.id] = false }
                                     if (data.settings != null) {
                                         settingsChecked = true
+                                    }
+                                    if (hasLearningData) {
+                                        learningChecked = false
                                     }
                                 },
                                 enabled = data.settings != null,
@@ -602,6 +618,79 @@ fun RestoreSelectionDialog(
                                 }
                             }
                         }
+
+                        if (hasLearningData) {
+                            val learningBundle = data.learningData!!
+                            Text(
+                                text = tr("학습 관리 데이터 복원", "Restore Learning Management Data"),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary,
+                                modifier = Modifier.padding(top = 8.dp, start = 4.dp)
+                            )
+
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(28.dp))
+                                    .testTag("restore_learning_data_card"),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(28.dp)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    DialogCategoryHeaderRow(
+                                        title = tr("학습 관리 데이터", "Learning Data"),
+                                        icon = Icons.Default.School,
+                                        selectedCount = if (learningChecked) 1 else 0,
+                                        totalCount = 1,
+                                        isExpanded = learningExpanded,
+                                        onExpandToggle = { learningExpanded = !learningExpanded },
+                                        onClickRow = { learningChecked = !learningChecked }
+                                    )
+
+                                    ViscoelasticAnimatedVisibility(visible = learningExpanded, expandHeight = true) {
+                                        Column(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
+                                                .padding(horizontal = 24.dp, vertical = 12.dp),
+                                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                                        ) {
+                                            Row(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .heightIn(min = 48.dp)
+                                                    .clip(RoundedCornerShape(12.dp))
+                                                    .clickable { learningChecked = !learningChecked }
+                                                    .padding(vertical = 6.dp)
+                                                    .testTag("restore_learning_data_row"),
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Checkbox(
+                                                    checked = learningChecked,
+                                                    onCheckedChange = { learningChecked = it }
+                                                )
+                                                Spacer(modifier = Modifier.width(8.dp))
+                                                Column {
+                                                    Text(
+                                                        text = tr("과목·진도·계획·기록 일괄 복원", "Restore Subjects, Progress, Plans & Records"),
+                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.onSurface
+                                                    )
+                                                    Text(
+                                                        text = tr(
+                                                            "과목 ${learningBundle.subjects.size} · 자료 ${learningBundle.materials.size} · 기록 ${learningBundle.records.size} · 계획 ${learningBundle.studyPlans.size}",
+                                                            "${learningBundle.subjects.size} subjects · ${learningBundle.materials.size} items · ${learningBundle.records.size} logs · ${learningBundle.studyPlans.size} plans"
+                                                        ),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                    )
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
                     }
                 }
             },
@@ -616,12 +705,14 @@ fun RestoreSelectionDialog(
                                 alarmsToImport,
                                 groupsToImport,
                                 soundsToImport,
-                                settingsChecked
+                                settingsChecked,
+                                hasLearningData && learningChecked
                             )
                         }
                     },
                     enabled = hasAnySelection,
-                    shape = CircleShape // Pill shape button exactly matching the photo!
+                    shape = CircleShape,
+                    modifier = Modifier.testTag("restore_backup_confirm_button")
                 ) {
                     Text(tr("복원 시작", "Start Restore"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
                 }

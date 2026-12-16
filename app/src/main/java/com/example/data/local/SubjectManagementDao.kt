@@ -6,8 +6,11 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Update
+import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
+import com.example.data.model.subject.LearningRecordSubjectEntity
+import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectGoalEntity
@@ -54,12 +57,18 @@ interface SubjectManagementDao {
     @Query("DELETE FROM user_subjects WHERE id = :subjectId")
     suspend fun deleteSubjectById(subjectId: String)
 
+    @Query("DELETE FROM user_subjects")
+    suspend fun deleteAllSubjects()
+
     // =========================================================================
     // SubjectChapter
     // =========================================================================
 
     @Query("SELECT * FROM subject_chapters ORDER BY subjectId ASC, level ASC, sortOrder ASC")
     fun observeAllChapters(): Flow<List<SubjectChapterEntity>>
+
+    @Query("SELECT * FROM subject_chapters ORDER BY subjectId ASC, level ASC, sortOrder ASC")
+    suspend fun getAllChaptersOnce(): List<SubjectChapterEntity>
 
     @Query("SELECT * FROM subject_chapters WHERE subjectId = :subjectId ORDER BY level ASC, sortOrder ASC")
     fun observeChaptersBySubject(subjectId: String): Flow<List<SubjectChapterEntity>>
@@ -91,6 +100,9 @@ interface SubjectManagementDao {
     @Query("DELETE FROM subject_chapters WHERE subjectId = :subjectId")
     suspend fun deleteChaptersForSubject(subjectId: String)
 
+    @Query("DELETE FROM subject_chapters")
+    suspend fun deleteAllChapters()
+
     // =========================================================================
     // SubjectGoal
     // =========================================================================
@@ -98,11 +110,17 @@ interface SubjectManagementDao {
     @Query("SELECT * FROM subject_goals ORDER BY isCompleted ASC, targetDate ASC, createdAt DESC")
     fun observeAllGoals(): Flow<List<SubjectGoalEntity>>
 
+    @Query("SELECT * FROM subject_goals ORDER BY isCompleted ASC, targetDate ASC, createdAt DESC")
+    suspend fun getAllGoalsOnce(): List<SubjectGoalEntity>
+
     @Query("SELECT * FROM subject_goals WHERE subjectId = :subjectId ORDER BY isCompleted ASC, targetDate ASC, createdAt DESC")
     fun observeGoalsBySubject(subjectId: String): Flow<List<SubjectGoalEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertGoal(goal: SubjectGoalEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertGoals(goals: List<SubjectGoalEntity>)
 
     @Query("UPDATE subject_goals SET isCompleted = :isCompleted, updatedAt = :updatedAt WHERE id = :goalId")
     suspend fun setGoalCompleted(goalId: String, isCompleted: Boolean, updatedAt: Long)
@@ -113,12 +131,18 @@ interface SubjectManagementDao {
     @Query("DELETE FROM subject_goals WHERE subjectId = :subjectId")
     suspend fun deleteGoalsForSubject(subjectId: String)
 
+    @Query("DELETE FROM subject_goals")
+    suspend fun deleteAllGoals()
+
     // =========================================================================
     // LearningMaterialRelation
     // =========================================================================
 
     @Query("SELECT * FROM learning_material_relations ORDER BY createdAt DESC")
     fun observeAllRelations(): Flow<List<LearningMaterialRelationEntity>>
+
+    @Query("SELECT * FROM learning_material_relations ORDER BY createdAt DESC")
+    suspend fun getAllRelationsOnce(): List<LearningMaterialRelationEntity>
 
     @Query("SELECT * FROM learning_material_relations WHERE subjectId = :subjectId ORDER BY createdAt DESC")
     fun observeRelationsBySubject(subjectId: String): Flow<List<LearningMaterialRelationEntity>>
@@ -144,6 +168,9 @@ interface SubjectManagementDao {
     @Query("DELETE FROM learning_material_relations WHERE subjectId = :subjectId")
     suspend fun deleteRelationsForSubject(subjectId: String)
 
+    @Query("DELETE FROM learning_material_relations")
+    suspend fun deleteAllRelations()
+
     // =========================================================================
     // SubjectChapterProgress
     // =========================================================================
@@ -151,11 +178,17 @@ interface SubjectManagementDao {
     @Query("SELECT * FROM subject_chapter_progress")
     fun observeAllChapterProgress(): Flow<List<SubjectChapterProgressEntity>>
 
+    @Query("SELECT * FROM subject_chapter_progress")
+    suspend fun getAllChapterProgressOnce(): List<SubjectChapterProgressEntity>
+
     @Query("SELECT * FROM subject_chapter_progress WHERE subjectId = :subjectId")
     fun observeChapterProgressBySubject(subjectId: String): Flow<List<SubjectChapterProgressEntity>>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertChapterProgress(progress: SubjectChapterProgressEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertChapterProgressList(progressList: List<SubjectChapterProgressEntity>)
 
     @Query("DELETE FROM subject_chapter_progress WHERE chapterId = :chapterId")
     suspend fun deleteProgressForChapter(chapterId: String)
@@ -163,8 +196,11 @@ interface SubjectManagementDao {
     @Query("DELETE FROM subject_chapter_progress WHERE subjectId = :subjectId")
     suspend fun deleteProgressForSubject(subjectId: String)
 
+    @Query("DELETE FROM subject_chapter_progress")
+    suspend fun deleteAllChapterProgress()
+
     // =========================================================================
-    // LearningRecord
+    // LearningRecord & RecordSubjects
     // =========================================================================
 
     @Query("SELECT * FROM learning_records ORDER BY createdAt DESC")
@@ -179,9 +215,159 @@ interface SubjectManagementDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsertLearningRecords(records: List<LearningRecordEntity>)
 
+    @Query("DELETE FROM learning_records")
+    suspend fun deleteAllLearningRecords()
+
+    @Query("SELECT * FROM record_subjects")
+    fun observeAllRecordSubjects(): Flow<List<LearningRecordSubjectEntity>>
+
+    @Query("SELECT * FROM record_subjects")
+    suspend fun getAllRecordSubjectsOnce(): List<LearningRecordSubjectEntity>
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun upsertRecordSubjects(entries: List<LearningRecordSubjectEntity>)
+
+    @Query("DELETE FROM record_subjects WHERE recordId = :recordId")
+    suspend fun deleteRecordSubjectsForRecord(recordId: String)
+
+    @Query("DELETE FROM record_subjects")
+    suspend fun deleteAllRecordSubjects()
+
+    // =========================================================================
+    // LearningMaterial (진도 관리 단일 진실 공급원)
+    // =========================================================================
+
+    @Query("SELECT * FROM learning_materials ORDER BY updatedAt DESC, createdAt DESC")
+    fun observeAllLearningMaterials(): Flow<List<LearningMaterialEntity>>
+
+    @Query("SELECT * FROM learning_materials ORDER BY updatedAt DESC, createdAt DESC")
+    suspend fun getAllLearningMaterialsOnce(): List<LearningMaterialEntity>
+
+    @Query("SELECT * FROM learning_materials WHERE id = :materialId LIMIT 1")
+    suspend fun getLearningMaterialById(materialId: String): LearningMaterialEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearningMaterial(material: LearningMaterialEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertLearningMaterials(materials: List<LearningMaterialEntity>)
+
+    @Insert(onConflict = OnConflictStrategy.IGNORE)
+    suspend fun insertLearningMaterialsIgnore(materials: List<LearningMaterialEntity>)
+
+    @Query("DELETE FROM learning_materials WHERE id = :materialId")
+    suspend fun deleteLearningMaterialById(materialId: String)
+
+    @Query("DELETE FROM learning_materials")
+    suspend fun deleteAllLearningMaterials()
+
+    // =========================================================================
+    // StudyPlan (학습 계획)
+    // =========================================================================
+
+    @Query("SELECT * FROM study_plans ORDER BY isCompleted ASC, targetDate ASC, updatedAt DESC")
+    fun observeAllStudyPlans(): Flow<List<StudyPlanEntity>>
+
+    @Query("SELECT * FROM study_plans ORDER BY isCompleted ASC, targetDate ASC, updatedAt DESC")
+    suspend fun getAllStudyPlansOnce(): List<StudyPlanEntity>
+
+    @Query("SELECT * FROM study_plans WHERE id = :planId LIMIT 1")
+    suspend fun getStudyPlanById(planId: String): StudyPlanEntity?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudyPlan(plan: StudyPlanEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudyPlans(plans: List<StudyPlanEntity>)
+
+    @Query("UPDATE study_plans SET isCompleted = :isCompleted, updatedAt = :updatedAt WHERE id = :planId")
+    suspend fun setStudyPlanCompleted(planId: String, isCompleted: Boolean, updatedAt: Long)
+
+    @Query("DELETE FROM study_plans WHERE id = :planId")
+    suspend fun deleteStudyPlanById(planId: String)
+
+    @Query("DELETE FROM study_plans")
+    suspend fun deleteAllStudyPlans()
+
     // =========================================================================
     // Atomic Transactions
     // =========================================================================
+
+    @Transaction
+    suspend fun upsertLearningRecordWithSubjects(record: LearningRecordEntity) {
+        upsertLearningRecord(record)
+        deleteRecordSubjectsForRecord(record.id)
+        val links = record.allSubjectIds.map { sid ->
+            LearningRecordSubjectEntity(recordId = record.id, subjectId = sid)
+        }
+        if (links.isNotEmpty()) {
+            upsertRecordSubjects(links)
+        }
+    }
+
+    @Transaction
+    suspend fun upsertLearningRecordsWithSubjects(records: List<LearningRecordEntity>) {
+        if (records.isEmpty()) return
+        upsertLearningRecords(records)
+        val links = records.flatMap { rec ->
+            rec.allSubjectIds.map { sid ->
+                LearningRecordSubjectEntity(recordId = rec.id, subjectId = sid)
+            }
+        }
+        if (links.isNotEmpty()) {
+            upsertRecordSubjects(links)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceAllLearningMaterials(materials: List<LearningMaterialEntity>) {
+        deleteAllLearningMaterials()
+        if (materials.isNotEmpty()) {
+            upsertLearningMaterials(materials)
+        }
+    }
+
+    @Transaction
+    suspend fun replaceAllLearningDataTransactional(
+        subjects: List<UserSubjectEntity>,
+        chapters: List<SubjectChapterEntity>,
+        goals: List<SubjectGoalEntity>,
+        relations: List<LearningMaterialRelationEntity>,
+        chapterProgress: List<SubjectChapterProgressEntity>,
+        materials: List<LearningMaterialEntity>,
+        records: List<LearningRecordEntity>,
+        recordSubjects: List<LearningRecordSubjectEntity>,
+        studyPlans: List<StudyPlanEntity>
+    ) {
+        deleteAllRecordSubjects()
+        deleteAllLearningRecords()
+        deleteAllRelations()
+        deleteAllChapterProgress()
+        deleteAllGoals()
+        deleteAllChapters()
+        deleteAllStudyPlans()
+        deleteAllLearningMaterials()
+        deleteAllSubjects()
+
+        if (subjects.isNotEmpty()) upsertSubjects(subjects)
+        if (chapters.isNotEmpty()) upsertChapters(chapters)
+        if (goals.isNotEmpty()) upsertGoals(goals)
+        if (chapterProgress.isNotEmpty()) upsertChapterProgressList(chapterProgress)
+        if (materials.isNotEmpty()) upsertLearningMaterials(materials)
+        if (relations.isNotEmpty()) upsertRelations(relations)
+        if (records.isNotEmpty()) upsertLearningRecords(records)
+        val resolvedRecordSubjects = if (recordSubjects.isNotEmpty()) {
+            recordSubjects
+        } else {
+            records.flatMap { rec ->
+                rec.allSubjectIds.map { sid ->
+                    LearningRecordSubjectEntity(recordId = rec.id, subjectId = sid)
+                }
+            }
+        }
+        if (resolvedRecordSubjects.isNotEmpty()) upsertRecordSubjects(resolvedRecordSubjects)
+        if (studyPlans.isNotEmpty()) upsertStudyPlans(studyPlans)
+    }
 
     @Transaction
     suspend fun insertSubjectWithChapters(

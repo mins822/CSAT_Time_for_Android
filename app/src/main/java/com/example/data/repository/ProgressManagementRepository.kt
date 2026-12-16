@@ -1,6 +1,8 @@
 package com.example.data.repository
 
 import android.content.Context
+import com.example.data.local.AppDatabase
+import com.example.data.local.SubjectManagementDao
 import com.example.data.model.progress.CurriculumCatalog
 import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.ExamAreaId
@@ -11,19 +13,24 @@ import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.QuickProgressTarget
 import com.example.data.model.progress.SeriesSeasonSpec
 import com.example.data.model.progress.StudyLogEntry
+import com.example.data.model.subject.LearningMaterialEntityCodec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 
@@ -34,27 +41,34 @@ interface ProgressMaterialChangeListener {
 }
 
 /**
- * 진도 관리(Progress Management) 강좌·교재 저장소 (Schema v2)
- * - 초기 예시 데이터를 전혀 생성하지 않고 빈 상태로 시작합니다.
- * - 기존 v1 예시 데이터가 저장된 파일이 남아 있으면 v2 초기화 시 자동으로 비웁니다.
- * - 강좌와 교재는 각각 독립 엔티티로 저장되며, 연계 시 양방향 ID 참조로만 연결됩니다.
- * - 제목 연동을 활성화한 항목은 원본 자료의 제목이 수정될 때 연동 제목을 자동 동기화합니다.
+ * 진도 관리(Progress Management) 강좌·교재 저장소 (Room learning_materials 단일 진실 공급원 + 테스트용 JSON 호환)
+ * - 앱 런타임(context 전달): Room DB(`learning_materials`)를 단일 원본으로 사용하며 다중 Activity 간 실시간 동기화합니다.
+ * - 최초 v17 진입 시 기존 `progress_management_store.json`(v2)이 존재하면 중복 없이 Room으로 1회 멱등 이전합니다.
+ * - 단위 테스트(`customStorageFile` 직접 전달): 기존 JSON 파일 모드로 동기 동작합니다.
  */
 class ProgressManagementRepository(
     context: Context? = null,
-    private val customStorageFile: File? = null
+    private val customStorageFile: File? = null,
+    private val overrideDao: SubjectManagementDao? = null
 ) {
 
     @OptIn(ExperimentalCoroutinesApi::class)
-    private val ioDispatcher = Dispatchers.IO.limitedParallelism(1)
-    private val scope = CoroutineScope(ioDispatcher)
+    private val persistDispatcher = Dispatchers.IO.limitedParallelism(1)
+    private val observerScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val stateLock = Any()
 
-    private val dataFile: File = customStorageFile
-        ?: File(
-            requireNotNull(context) { "Context or customStorageFile must be provided" }.filesDir,
-            STORE_FILE_NAME
-        )
+    private val appContext: Context? = context?.applicationContext
+    private val roomDao: SubjectManagementDao? = overrideDao
+        ?: if (customStorageFile == null) {
+            AppDatabase.getDatabase(
+                requireNotNull(appContext) { "Context, overrideDao, or customStorageFile must be provided" }
+            ).subjectManagementDao()
+        } else {
+            null
+        }
+
+    private val legacyJsonFile: File? = customStorageFile
+        ?: appContext?.let { File(it.filesDir, STORE_FILE_NAME) }
 
     private val _materials = MutableStateFlow<List<LearningMaterialItem>>(emptyList())
     val materials: StateFlow<List<LearningMaterialItem>> = _materials.asStateFlow()
@@ -72,10 +86,84 @@ class ProgressManagementRepository(
     }
 
     init {
-        loadFromDiskSync()
+        if (roomDao != null) {
+            initializeRoomBackedStore()
+        } else {
+            loadFromDiskSync()
+        }
+    }
+
+    private fun initializeRoomBackedStore() {
+        val dao = roomDao ?: return
+        synchronized(stateLock) {
+            migrateLegacyJsonFileToRoomOnceSync(dao)
+            val existing = runBlocking(persistDispatcher) {
+                dao.getAllLearningMaterialsOnce().map { LearningMaterialEntityCodec.toDomain(it) }
+            }
+            _materials.value = sanitizeLinks(existing)
+        }
+        observerScope.launch {
+            dao.observeAllLearningMaterials().collectLatest { entities ->
+                val domainList = sanitizeLinks(entities.map { LearningMaterialEntityCodec.toDomain(it) })
+                synchronized(stateLock) {
+                    if (_materials.value != domainList) {
+                        _materials.value = domainList
+                    }
+                }
+            }
+        }
+    }
+
+    fun reloadFromStorage() {
+        val dao = roomDao
+        synchronized(stateLock) {
+            if (dao != null) {
+                val loaded = runBlocking(persistDispatcher) {
+                    dao.getAllLearningMaterialsOnce().map { LearningMaterialEntityCodec.toDomain(it) }
+                }
+                _materials.value = sanitizeLinks(loaded)
+            } else {
+                loadFromDiskSync()
+            }
+        }
+    }
+
+    private fun migrateLegacyJsonFileToRoomOnceSync(dao: SubjectManagementDao) {
+        val ctx = appContext
+        val prefs = ctx?.getSharedPreferences(MIGRATION_PREFS_NAME, Context.MODE_PRIVATE)
+        if (prefs?.getBoolean(KEY_LEGACY_PROGRESS_JSON_MIGRATED, false) == true) {
+            return
+        }
+        val file = legacyJsonFile
+        if (file == null || !file.exists() || file.length() == 0L) {
+            prefs?.edit()?.putBoolean(KEY_LEGACY_PROGRESS_JSON_MIGRATED, true)?.apply()
+            return
+        }
+        try {
+            val root = JSONObject(file.readText())
+            val schemaVersion = root.optInt("schemaVersion", 1)
+            if (schemaVersion >= SCHEMA_VERSION && root.has("materials")) {
+                val arr = root.optJSONArray("materials") ?: JSONArray()
+                val loaded = mutableListOf<LearningMaterialItem>()
+                for (i in 0 until arr.length()) {
+                    val obj = arr.optJSONObject(i) ?: continue
+                    parseMaterial(obj)?.let { loaded.add(it) }
+                }
+                val sanitized = sanitizeLinks(loaded)
+                if (sanitized.isNotEmpty()) {
+                    runBlocking(persistDispatcher) {
+                        dao.insertLearningMaterialsIgnore(sanitized.map { LearningMaterialEntityCodec.toEntity(it) })
+                    }
+                }
+            }
+            prefs?.edit()?.putBoolean(KEY_LEGACY_PROGRESS_JSON_MIGRATED, true)?.apply()
+        } catch (_: Exception) {
+            // Do not mark migrated on transient I/O errors unless corrupt JSON is unreadable
+        }
     }
 
     private fun loadFromDiskSync() {
+        val dataFile = legacyJsonFile ?: return
         synchronized(stateLock) {
             if (!dataFile.exists() || dataFile.length() == 0L) {
                 _materials.value = emptyList()
@@ -108,16 +196,18 @@ class ProgressManagementRepository(
     }
 
     private fun schedulePersist(snapshot: List<LearningMaterialItem>) {
-        if (customStorageFile != null) {
-            persistInternalSync(snapshot)
-        } else {
-            scope.launch {
-                persistInternalSync(snapshot)
+        val dao = roomDao
+        if (dao != null) {
+            runBlocking(persistDispatcher) {
+                dao.replaceAllLearningMaterials(snapshot.map { LearningMaterialEntityCodec.toEntity(it) })
             }
+        } else {
+            persistInternalSync(snapshot)
         }
     }
 
     private fun persistInternalSync(items: List<LearningMaterialItem>) {
+        val dataFile = legacyJsonFile ?: return
         synchronized(stateLock) {
             try {
                 dataFile.parentFile?.let { parent ->
@@ -638,7 +728,9 @@ class ProgressManagementRepository(
     ) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
-            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).format(Date(now))
+            val todayStr = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA).apply {
+                timeZone = TimeZone.getTimeZone("Asia/Seoul")
+            }.format(Date(now))
             val safeAmount = amountStudied.coerceAtLeast(0)
             val newLog = StudyLogEntry(
                 id = "log_" + UUID.randomUUID().toString().take(8),
@@ -979,6 +1071,8 @@ class ProgressManagementRepository(
     companion object {
         const val SCHEMA_VERSION = 2
         private const val STORE_FILE_NAME = "progress_management_store.json"
+        private const val MIGRATION_PREFS_NAME = "learning_migration_prefs"
+        private const val KEY_LEGACY_PROGRESS_JSON_MIGRATED = "progress_json_v2_migrated_to_room"
 
         @Volatile
         private var instance: ProgressManagementRepository? = null

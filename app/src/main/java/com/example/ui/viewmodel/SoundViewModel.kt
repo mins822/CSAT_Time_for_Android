@@ -1652,6 +1652,7 @@ class SoundViewModel(
         selectedSounds: List<com.example.data.model.CustomSound>,
         exportSettings: Boolean,
         includeDeveloperSettings: Boolean,
+        includeLearningData: Boolean = true,
         onResult: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
@@ -1667,6 +1668,30 @@ class SoundViewModel(
             } else {
                 null
             }
+            val (learningBundle, writableDb) = if (includeLearningData) {
+                withContext(Dispatchers.IO) {
+                    val subjectRepo = com.example.data.repository.SubjectManagementRepository.getInstance(application)
+                    com.example.data.repository.ProgressManagementRepository.getInstance(application)
+                    runCatching { subjectRepo.migrateLegacyProgressMaterials() }
+                    val db = AppDatabase.getDatabase(application)
+                    val dao = db.subjectManagementDao()
+                    val bundle = com.example.data.local.LearningBackupBundle(
+                        subjects = dao.getAllSubjectsOnce(),
+                        chapters = dao.getAllChaptersOnce(),
+                        goals = dao.getAllGoalsOnce(),
+                        relations = dao.getAllRelationsOnce(),
+                        chapterProgress = dao.getAllChapterProgressOnce(),
+                        materials = dao.getAllLearningMaterialsOnce(),
+                        records = dao.getAllLearningRecordsOnce(),
+                        recordSubjects = dao.getAllRecordSubjectsOnce(),
+                        studyPlans = dao.getAllStudyPlansOnce()
+                    )
+                    val sqlDb = runCatching { db.openHelper.writableDatabase }.getOrNull()
+                    bundle to sqlDb
+                }
+            } else {
+                null to null
+            }
             val result = com.example.data.local.BackupHelper.exportData(
                 context = context,
                 groups = selectedGroups,
@@ -1675,7 +1700,9 @@ class SoundViewModel(
                 customUriStr = _backupExportPath.value,
                 settingsMap = settingsMap,
                 csatTimerSettingsMap = csatTimerSettingsMap,
-                includeDeveloperSettings = includeDeveloperSettings
+                includeDeveloperSettings = includeDeveloperSettings,
+                learningData = learningBundle,
+                writableDatabase = writableDb
             ) { status, frac ->
                 updateBackupProgress(exportingTitle, status, frac)
             }
@@ -1717,6 +1744,7 @@ class SoundViewModel(
         selectedGroups: List<com.example.data.model.SoundGroup>?,
         selectedSounds: List<com.example.data.model.CustomSound>?,
         importSettings: Boolean,
+        importLearningData: Boolean = true,
         skipInvalidReferences: Boolean = true,
         onResult: (Boolean) -> Unit
     ) {
@@ -1818,11 +1846,41 @@ class SoundViewModel(
                     }
 
                     if (importSettings && (backupData.settings != null || backupData.csatTimerSettings != null)) {
-                        updateBackupProgress(restoringTitle, context.tr("설정 데이터 복구 중...", "Restoring app settings..."), 0.92f)
+                        updateBackupProgress(restoringTitle, context.tr("설정 데이터 복구 중...", "Restoring app settings..."), 0.90f)
                         withContext(Dispatchers.Main) {
                             restoreSettings(backupData.settings, backupData.csatTimerSettings)
                         }
-                        updateBackupProgress(restoringTitle, context.tr("설정 데이터 복구 완료", "App settings restored"), 0.95f)
+                        updateBackupProgress(restoringTitle, context.tr("설정 데이터 복구 완료", "App settings restored"), 0.93f)
+                    }
+
+                    val learningBundle = backupData.learningData
+                    if (importLearningData && learningBundle != null) {
+                        updateBackupProgress(restoringTitle, context.tr("학습 관리 데이터 복구 중...", "Restoring learning data..."), 0.96f)
+                        val dao = AppDatabase.getDatabase(application).subjectManagementDao()
+                        dao.replaceAllLearningDataTransactional(
+                            subjects = learningBundle.subjects,
+                            chapters = learningBundle.chapters,
+                            goals = learningBundle.goals,
+                            relations = learningBundle.relations,
+                            chapterProgress = learningBundle.chapterProgress,
+                            materials = learningBundle.materials,
+                            records = learningBundle.records,
+                            recordSubjects = learningBundle.recordSubjects,
+                            studyPlans = learningBundle.studyPlans
+                        )
+                        application.getSharedPreferences("learning_migration_prefs", android.content.Context.MODE_PRIVATE)
+                            .edit()
+                            .putBoolean("progress_json_v2_migrated_to_room", true)
+                            .apply()
+                        com.example.data.repository.ProgressManagementRepository.getInstance(application).reloadFromStorage()
+                        updateBackupProgress(
+                            restoringTitle,
+                            context.tr(
+                                "학습 관리 복구 완료 (과목 ${learningBundle.subjects.size}, 자료 ${learningBundle.materials.size}, 기록 ${learningBundle.records.size}, 계획 ${learningBundle.studyPlans.size})",
+                                "Learning data restored (${learningBundle.subjects.size} subjects, ${learningBundle.materials.size} materials, ${learningBundle.records.size} logs, ${learningBundle.studyPlans.size} plans)"
+                            ),
+                            0.98f
+                        )
                     }
                 }
                 updateBackupProgress(restoringTitle, context.tr("복구 작업이 성공적으로 완료되었습니다!", "Restore completed successfully!"), 1.0f)

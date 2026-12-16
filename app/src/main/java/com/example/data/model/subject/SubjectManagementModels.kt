@@ -220,7 +220,8 @@ data class SubjectChapterProgressEntity(
         Index(value = ["materialId"]),
         Index(value = ["subjectId"]),
         Index(value = ["chapterId"]),
-        Index(value = ["createdAt"])
+        Index(value = ["createdAt"]),
+        Index(value = ["logDate"])
     ]
 )
 data class LearningRecordEntity(
@@ -236,7 +237,9 @@ data class LearningRecordEntity(
     val durationSeconds: Long = 0L,
     val amountStudied: Int = 0,
     val content: String? = null,
-    val createdAt: Long = System.currentTimeMillis()
+    val createdAt: Long = System.currentTimeMillis(),
+    val logDate: String = "",
+    val memo: String? = null
 ) {
     val allSubjectIds: Set<String>
         get() = buildSet {
@@ -250,6 +253,307 @@ data class LearningRecordEntity(
 
     val isMultiSubjectRecord: Boolean
         get() = allSubjectIds.size > 1
+}
+
+/**
+ * G. 학습 기록 ↔ 과목 다대다 정규화 교차 테이블 (복수 과목 연결 시 시간 중복 합산 방지용 인덱스)
+ */
+@Entity(
+    tableName = "record_subjects",
+    primaryKeys = ["recordId", "subjectId"],
+    indices = [
+        Index(value = ["recordId"]),
+        Index(value = ["subjectId"])
+    ]
+)
+data class LearningRecordSubjectEntity(
+    val recordId: String,
+    val subjectId: String
+)
+
+/**
+ * H. 학습 자료(강좌·교재·자율 학습) Room 엔티티 (단일 진실 공급원)
+ */
+@Entity(
+    tableName = "learning_materials",
+    indices = [
+        Index(value = ["materialType"]),
+        Index(value = ["updatedAt"])
+    ]
+)
+data class LearningMaterialEntity(
+    @PrimaryKey
+    val id: String,
+    val materialType: String,
+    val title: String,
+    val titleLinkedSourceId: String? = null,
+    val institution: String = "",
+    val instructor: String = "",
+    val totalCount: Int = 0,
+    val completedCount: Int = 0,
+    val problemTotalCount: Int = 0,
+    val problemCompletedCount: Int = 0,
+    val quickActionTargetsJson: String = "[]",
+    val seriesConfigJson: String? = null,
+    val presetKindsJson: String = "[]",
+    val customKind: String = "",
+    val selectedAreasJson: String = "[]",
+    val selectedSubjectIdsJson: String = "[]",
+    val selectedChapterIdsBySubjectJson: String = "{}",
+    val linkedMaterialIdsJson: String = "[]",
+    val studyLogsJson: String = "[]",
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+/**
+ * I. 학습 계획 Room 엔티티 (과목/자료/단원과 ID 기반 연결)
+ */
+@Entity(
+    tableName = "study_plans",
+    indices = [
+        Index(value = ["subjectId"]),
+        Index(value = ["materialId"]),
+        Index(value = ["targetDate"]),
+        Index(value = ["isCompleted"])
+    ]
+)
+data class StudyPlanEntity(
+    @PrimaryKey
+    val id: String,
+    val title: String,
+    val subjectId: String? = null,
+    val materialId: String? = null,
+    val chapterId: String? = null,
+    val targetDate: Long? = null,
+    val plannedDurationMinutes: Int = 30,
+    val plannedAmount: Int = 0,
+    val isCompleted: Boolean = false,
+    val memo: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+    val updatedAt: Long = System.currentTimeMillis()
+)
+
+object LearningMaterialEntityCodec {
+    fun toEntity(item: LearningMaterialItem): LearningMaterialEntity {
+        val quickJson = org.json.JSONArray(item.quickActionTargets.map { it.name }).toString()
+        val seriesJson = item.seriesConfig?.let { cfg ->
+            org.json.JSONObject().apply {
+                put("enabled", cfg.enabled)
+                put("seriesName", cfg.seriesName)
+                put("unitPreset", cfg.unitPreset.name)
+                put("customUnitLabel", cfg.customUnitLabel)
+                put("unitPrefix", cfg.unitPrefix)
+                val seasonsArr = org.json.JSONArray()
+                cfg.seasons.forEach { season ->
+                    seasonsArr.put(org.json.JSONObject().apply {
+                        put("id", season.id)
+                        put("name", season.name)
+                        put("totalUnits", season.safeTotalUnits)
+                        put("completedUnitIndices", org.json.JSONArray(season.safeCompletedIndices.sorted()))
+                    })
+                }
+                put("seasons", seasonsArr)
+            }.toString()
+        }
+        val presetKindsJson = org.json.JSONArray(item.presetKinds.map { it.name }).toString()
+        val areasJson = org.json.JSONArray(item.selectedAreas.map { it.name }).toString()
+        val subjectsJson = org.json.JSONArray(item.selectedSubjectIds.toList()).toString()
+        val chaptersJson = org.json.JSONObject().apply {
+            item.selectedChapterIdsBySubject.forEach { (subjectId, chapterIds) ->
+                put(subjectId, org.json.JSONArray(chapterIds))
+            }
+        }.toString()
+        val linkedJson = org.json.JSONArray(item.linkedMaterialIds).toString()
+        val logsJson = org.json.JSONArray().apply {
+            item.studyLogs.forEach { log ->
+                put(org.json.JSONObject().apply {
+                    put("id", log.id)
+                    put("date", log.date)
+                    put("amountStudied", log.amountStudied)
+                    put("studyDurationMinutes", log.studyDurationMinutes)
+                    put("studyContent", log.studyContent)
+                    put("memo", log.memo)
+                    put("createdAt", log.createdAt)
+                })
+            }
+        }.toString()
+
+        return LearningMaterialEntity(
+            id = item.id,
+            materialType = item.materialType.name,
+            title = item.title,
+            titleLinkedSourceId = item.titleLinkedSourceId,
+            institution = item.institution,
+            instructor = item.instructor,
+            totalCount = item.totalCount,
+            completedCount = item.completedCount,
+            problemTotalCount = item.problemTotalCount,
+            problemCompletedCount = item.problemCompletedCount,
+            quickActionTargetsJson = quickJson,
+            seriesConfigJson = seriesJson,
+            presetKindsJson = presetKindsJson,
+            customKind = item.customKind,
+            selectedAreasJson = areasJson,
+            selectedSubjectIdsJson = subjectsJson,
+            selectedChapterIdsBySubjectJson = chaptersJson,
+            linkedMaterialIdsJson = linkedJson,
+            studyLogsJson = logsJson,
+            createdAt = item.createdAt,
+            updatedAt = item.updatedAt
+        )
+    }
+
+    fun toDomain(entity: LearningMaterialEntity): LearningMaterialItem {
+        val type = runCatching { MaterialType.valueOf(entity.materialType) }.getOrDefault(MaterialType.COURSE)
+
+        val quickTargets = linkedSetOf<com.example.data.model.progress.QuickProgressTarget>()
+        runCatching {
+            val arr = org.json.JSONArray(entity.quickActionTargetsJson)
+            for (i in 0 until arr.length()) {
+                com.example.data.model.progress.QuickProgressTarget.fromKey(arr.optString(i))?.let { quickTargets.add(it) }
+            }
+        }
+
+        val seriesConfig = entity.seriesConfigJson?.takeIf { it.isNotBlank() }?.let { rawSeries ->
+            runCatching {
+                val seriesObj = org.json.JSONObject(rawSeries)
+                if (!seriesObj.optBoolean("enabled", false)) null
+                else {
+                    val seasonsArr = seriesObj.optJSONArray("seasons") ?: org.json.JSONArray()
+                    val seasons = mutableListOf<com.example.data.model.progress.SeriesSeasonSpec>()
+                    for (i in 0 until seasonsArr.length()) {
+                        val sObj = seasonsArr.optJSONObject(i) ?: continue
+                        val sId = sObj.optString("id").takeIf { it.isNotBlank() } ?: "season_${i + 1}"
+                        val sTotal = sObj.optInt("totalUnits", 1).coerceAtLeast(1)
+                        val compArr = sObj.optJSONArray("completedUnitIndices") ?: org.json.JSONArray()
+                        val compSet = linkedSetOf<Int>()
+                        for (j in 0 until compArr.length()) {
+                            val idx = compArr.optInt(j, -1)
+                            if (idx in 1..sTotal) compSet.add(idx)
+                        }
+                        seasons.add(
+                            com.example.data.model.progress.SeriesSeasonSpec(
+                                id = sId,
+                                name = sObj.optString("name", ""),
+                                totalUnits = sTotal,
+                                completedUnitIndices = compSet
+                            )
+                        )
+                    }
+                    com.example.data.model.progress.MaterialSeriesConfig(
+                        enabled = true,
+                        seriesName = seriesObj.optString("seriesName", ""),
+                        unitPreset = com.example.data.model.progress.EpisodeUnitPreset.fromKey(seriesObj.optString("unitPreset")),
+                        customUnitLabel = seriesObj.optString("customUnitLabel", ""),
+                        unitPrefix = seriesObj.optString("unitPrefix", ""),
+                        seasons = seasons
+                    )
+                }
+            }.getOrNull()
+        }
+
+        val presetKinds = linkedSetOf<com.example.data.model.progress.MaterialKindPreset>()
+        runCatching {
+            val arr = org.json.JSONArray(entity.presetKindsJson)
+            for (i in 0 until arr.length()) {
+                runCatching { com.example.data.model.progress.MaterialKindPreset.valueOf(arr.getString(i)) }
+                    .getOrNull()?.let { presetKinds.add(it) }
+            }
+        }
+
+        val selectedAreas = linkedSetOf<ExamAreaId>()
+        runCatching {
+            val arr = org.json.JSONArray(entity.selectedAreasJson)
+            for (i in 0 until arr.length()) {
+                runCatching { ExamAreaId.valueOf(arr.getString(i)) }
+                    .getOrNull()?.let { selectedAreas.add(it) }
+            }
+        }
+
+        val selectedSubjects = linkedSetOf<String>()
+        runCatching {
+            val arr = org.json.JSONArray(entity.selectedSubjectIdsJson)
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { selectedSubjects.add(it) }
+            }
+        }
+
+        val chaptersMap = linkedMapOf<String, List<String>>()
+        runCatching {
+            val chaptersObj = org.json.JSONObject(entity.selectedChapterIdsBySubjectJson)
+            val keys = chaptersObj.keys()
+            while (keys.hasNext()) {
+                val subjId = keys.next()
+                val chArr = chaptersObj.optJSONArray(subjId) ?: org.json.JSONArray()
+                val chList = mutableListOf<String>()
+                for (i in 0 until chArr.length()) {
+                    chArr.optString(i).takeIf { it.isNotBlank() }?.let { chList.add(it) }
+                }
+                chaptersMap[subjId] = chList
+            }
+        }
+
+        val linkedIds = mutableListOf<String>()
+        runCatching {
+            val arr = org.json.JSONArray(entity.linkedMaterialIdsJson)
+            for (i in 0 until arr.length()) {
+                arr.optString(i).takeIf { it.isNotBlank() }?.let { linkedIds.add(it) }
+            }
+        }
+
+        val logs = mutableListOf<com.example.data.model.progress.StudyLogEntry>()
+        runCatching {
+            val logsArr = org.json.JSONArray(entity.studyLogsJson)
+            for (i in 0 until logsArr.length()) {
+                val lObj = logsArr.optJSONObject(i) ?: continue
+                val logId = lObj.optString("id").takeIf { it.isNotBlank() } ?: continue
+                logs.add(
+                    com.example.data.model.progress.StudyLogEntry(
+                        id = logId,
+                        date = lObj.optString("date", ""),
+                        amountStudied = lObj.optInt("amountStudied", 0),
+                        studyDurationMinutes = lObj.optInt("studyDurationMinutes", 0),
+                        studyContent = lObj.optString("studyContent", ""),
+                        memo = lObj.optString("memo", ""),
+                        createdAt = lObj.optLong("createdAt", entity.createdAt)
+                    )
+                )
+            }
+        }
+
+        val hasSeries = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
+        val safeProblemTotal = entity.problemTotalCount.coerceAtLeast(0)
+        val safeTotal = if (hasSeries || safeProblemTotal > 0) {
+            entity.totalCount.coerceAtLeast(0)
+        } else {
+            entity.totalCount.coerceAtLeast(1)
+        }
+
+        return LearningMaterialItem(
+            id = entity.id,
+            materialType = type,
+            title = entity.title,
+            titleLinkedSourceId = entity.titleLinkedSourceId?.takeIf { it.isNotBlank() },
+            institution = entity.institution,
+            instructor = entity.instructor,
+            totalCount = safeTotal,
+            completedCount = entity.completedCount.coerceIn(0, safeTotal),
+            problemTotalCount = safeProblemTotal,
+            problemCompletedCount = entity.problemCompletedCount.coerceAtLeast(0),
+            quickActionTargets = quickTargets,
+            seriesConfig = seriesConfig,
+            presetKinds = presetKinds,
+            customKind = entity.customKind,
+            selectedAreas = selectedAreas,
+            selectedSubjectIds = selectedSubjects,
+            selectedChapterIdsBySubject = chaptersMap,
+            linkedMaterialIds = linkedIds,
+            studyLogs = logs,
+            createdAt = entity.createdAt,
+            updatedAt = entity.updatedAt
+        )
+    }
 }
 
 /**

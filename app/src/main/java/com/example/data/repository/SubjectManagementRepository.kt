@@ -13,7 +13,9 @@ import com.example.data.model.subject.ExtendedCurriculumCatalog
 import com.example.data.model.subject.ImportableProgressSubjectCandidate
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
+import com.example.data.model.subject.LearningRecordSubjectEntity
 import com.example.data.model.subject.MaterialRelationType
+import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.SubjectChapterProgressEntity
 import com.example.data.model.subject.SubjectDeleteImpact
@@ -27,14 +29,19 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.TimeZone
 import java.util.UUID
 
 /**
  * 과목 관리(Subject Management) ↔ 진도 관리(Progress Management) 통합 연동 저장소.
  *
  * - 과목 관리: UserSubject / SubjectChapter / SubjectGoal / SubjectChapterProgress 원본 소유
- * - 진도 관리: LearningMaterialItem 원본 소유 (ProgressManagementRepository)
- * - 공통 연동: LearningMaterialRelation / LearningRecord (ID 기반 연결, 데이터 중복 저장 방지)
+ * - 진도 관리: LearningMaterialItem 원본 소유 (Room learning_materials + ProgressManagementRepository)
+ * - 학습 계획: StudyPlanEntity 원본 소유 (과목·자료·단원 ID 연동)
+ * - 공통 연동: LearningMaterialRelation / LearningRecord / LearningRecordSubjectEntity (ID 기반 연결)
  */
 class SubjectManagementRepository(
     private val dao: SubjectManagementDao,
@@ -50,6 +57,8 @@ class SubjectManagementRepository(
     val allRelations: Flow<List<LearningMaterialRelationEntity>> = dao.observeAllRelations()
     val allChapterProgress: Flow<List<SubjectChapterProgressEntity>> = dao.observeAllChapterProgress()
     val allLearningRecords: Flow<List<LearningRecordEntity>> = dao.observeAllLearningRecords()
+    val allRecordSubjects: Flow<List<LearningRecordSubjectEntity>> = dao.observeAllRecordSubjects()
+    val allStudyPlans: Flow<List<StudyPlanEntity>> = dao.observeAllStudyPlans()
     val materials: StateFlow<List<LearningMaterialItem>> = progressRepository.materials
 
     private val progressListener = object : ProgressMaterialChangeListener {
@@ -510,12 +519,21 @@ class SubjectManagementRepository(
         dao.deleteRelationsForMaterial(materialId)
     }
 
+    private fun formatKstDate(timestampMs: Long): String {
+        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
+        sdf.timeZone = TimeZone.getTimeZone("Asia/Seoul")
+        return sdf.format(Date(timestampMs))
+    }
+
     suspend fun recordStudyLogForMaterial(
         material: LearningMaterialItem,
         log: StudyLogEntry,
         chapterId: String? = null
     ) {
         val subjectIds = material.selectedSubjectIds.toList()
+        val resolvedDate = log.date.trim().ifEmpty { formatKstDate(log.createdAt) }
+        val resolvedMemo = log.memo.trim().takeIf { it.isNotEmpty() }
+        val resolvedContent = log.studyContent.trim().ifBlank { resolvedMemo.orEmpty() }.takeIf { it.isNotBlank() }
         val record = LearningRecordEntity(
             id = log.id,
             materialId = material.id,
@@ -527,19 +545,26 @@ class SubjectManagementRepository(
             completedAt = log.createdAt,
             durationSeconds = log.studyDurationMinutes.coerceAtLeast(0) * 60L,
             amountStudied = log.amountStudied.coerceAtLeast(0),
-            content = log.studyContent.ifBlank { log.memo }.takeIf { it.isNotBlank() },
-            createdAt = log.createdAt
+            content = resolvedContent,
+            createdAt = log.createdAt,
+            logDate = resolvedDate,
+            memo = resolvedMemo
         )
-        dao.upsertLearningRecord(record)
+        dao.upsertLearningRecordWithSubjects(record)
     }
 
     suspend fun addDirectSubjectStudyRecord(
         subjectId: String,
         chapterId: String? = null,
         durationMinutes: Int,
-        content: String
+        content: String,
+        memo: String? = null,
+        logDate: String? = null,
+        amountStudied: Int = 0
     ): LearningRecordEntity {
         val now = System.currentTimeMillis()
+        val resolvedDate = logDate?.trim()?.takeIf { it.isNotEmpty() } ?: formatKstDate(now)
+        val resolvedMemo = memo?.trim()?.takeIf { it.isNotEmpty() }
         val record = LearningRecordEntity(
             id = "rec_${UUID.randomUUID().toString().take(8)}",
             materialId = null,
@@ -550,12 +575,65 @@ class SubjectManagementRepository(
             startedAt = now - durationMinutes.coerceAtLeast(0) * 60_000L,
             completedAt = now,
             durationSeconds = durationMinutes.coerceAtLeast(0) * 60L,
-            amountStudied = 0,
+            amountStudied = amountStudied.coerceAtLeast(0),
             content = content.trim().takeIf { it.isNotEmpty() },
-            createdAt = now
+            createdAt = now,
+            logDate = resolvedDate,
+            memo = resolvedMemo
         )
-        dao.upsertLearningRecord(record)
+        dao.upsertLearningRecordWithSubjects(record)
         return record
+    }
+
+    // =========================================================================
+    // 5. 학습 계획(StudyPlan) 관리
+    // =========================================================================
+
+    suspend fun addStudyPlan(
+        title: String,
+        subjectId: String? = null,
+        materialId: String? = null,
+        chapterId: String? = null,
+        targetDate: Long? = null,
+        plannedDurationMinutes: Int = 30,
+        plannedAmount: Int = 0,
+        memo: String? = null
+    ): StudyPlanEntity {
+        val now = System.currentTimeMillis()
+        val plan = StudyPlanEntity(
+            id = "plan_${UUID.randomUUID().toString().take(8)}",
+            title = title.trim(),
+            subjectId = subjectId?.takeIf { it.isNotBlank() },
+            materialId = materialId?.takeIf { it.isNotBlank() },
+            chapterId = chapterId?.takeIf { it.isNotBlank() },
+            targetDate = targetDate,
+            plannedDurationMinutes = plannedDurationMinutes.coerceAtLeast(0),
+            plannedAmount = plannedAmount.coerceAtLeast(0),
+            isCompleted = false,
+            memo = memo?.trim()?.takeIf { it.isNotEmpty() },
+            createdAt = now,
+            updatedAt = now
+        )
+        dao.upsertStudyPlan(plan)
+        return plan
+    }
+
+    suspend fun updateStudyPlan(plan: StudyPlanEntity): StudyPlanEntity {
+        val updated = plan.copy(
+            title = plan.title.trim(),
+            memo = plan.memo?.trim()?.takeIf { it.isNotEmpty() },
+            updatedAt = System.currentTimeMillis()
+        )
+        dao.upsertStudyPlan(updated)
+        return updated
+    }
+
+    suspend fun toggleStudyPlanCompleted(planId: String, isCompleted: Boolean) {
+        dao.setStudyPlanCompleted(planId, isCompleted, System.currentTimeMillis())
+    }
+
+    suspend fun deleteStudyPlan(planId: String) {
+        dao.deleteStudyPlanById(planId)
     }
 
     /**
@@ -564,8 +642,10 @@ class SubjectManagementRepository(
     suspend fun migrateLegacyProgressMaterials() {
         val now = System.currentTimeMillis()
         val allMaterials = progressRepository.materials.value
-        val existingRecordIds = dao.getAllLearningRecordsOnce().mapTo(hashSetOf()) { it.id }
-        val newRecords = mutableListOf<LearningRecordEntity>()
+        val existingRecordsById = dao.getAllLearningRecordsOnce().associateBy { it.id }
+        val existingRecordSubjectKeys = dao.getAllRecordSubjectsOnce()
+            .mapTo(hashSetOf()) { it.recordId to it.subjectId }
+        val recordsToUpsert = mutableListOf<LearningRecordEntity>()
 
         for (material in allMaterials) {
             val desiredRelations = buildRelationsForMaterial(material, material.createdAt.takeIf { it > 0L } ?: now)
@@ -573,8 +653,11 @@ class SubjectManagementRepository(
 
             val subjectIds = material.selectedSubjectIds.toList()
             for (log in material.studyLogs) {
-                if (log.id !in existingRecordIds) {
-                    newRecords.add(
+                val existing = existingRecordsById[log.id]
+                val resolvedDate = log.date.trim().ifEmpty { formatKstDate(log.createdAt) }
+                val resolvedMemo = log.memo.trim().takeIf { it.isNotEmpty() }
+                if (existing == null) {
+                    recordsToUpsert.add(
                         LearningRecordEntity(
                             id = log.id,
                             materialId = material.id,
@@ -587,15 +670,44 @@ class SubjectManagementRepository(
                             durationSeconds = log.studyDurationMinutes.coerceAtLeast(0) * 60L,
                             amountStudied = log.amountStudied.coerceAtLeast(0),
                             content = log.studyContent.ifBlank { log.memo }.takeIf { it.isNotBlank() },
-                            createdAt = log.createdAt
+                            createdAt = log.createdAt,
+                            logDate = resolvedDate,
+                            memo = resolvedMemo
                         )
                     )
+                } else {
+                    val needsBackfill = (existing.logDate.isBlank() && resolvedDate.isNotBlank()) ||
+                        (existing.memo.isNullOrBlank() && resolvedMemo != null)
+                    if (needsBackfill) {
+                        recordsToUpsert.add(
+                            existing.copy(
+                                logDate = existing.logDate.ifBlank { resolvedDate },
+                                memo = existing.memo ?: resolvedMemo
+                            )
+                        )
+                    }
                 }
             }
         }
 
-        if (newRecords.isNotEmpty()) {
-            dao.upsertLearningRecords(newRecords)
+        // 기존 레코드의 logDate / record_subjects 보정
+        val missingLinks = mutableListOf<LearningRecordSubjectEntity>()
+        existingRecordsById.values.forEach { rec ->
+            if (rec.logDate.isBlank() && rec.createdAt > 0L && recordsToUpsert.none { it.id == rec.id }) {
+                recordsToUpsert.add(rec.copy(logDate = formatKstDate(rec.createdAt)))
+            }
+            rec.allSubjectIds.forEach { sid ->
+                if ((rec.id to sid) !in existingRecordSubjectKeys) {
+                    missingLinks.add(LearningRecordSubjectEntity(recordId = rec.id, subjectId = sid))
+                }
+            }
+        }
+
+        if (recordsToUpsert.isNotEmpty()) {
+            dao.upsertLearningRecordsWithSubjects(recordsToUpsert)
+        }
+        if (missingLinks.isNotEmpty()) {
+            dao.upsertRecordSubjects(missingLinks)
         }
     }
 

@@ -512,9 +512,19 @@ internal fun LearningManagementPlaceholderPane(
     onOpenProgressMaterial: (String) -> Unit = {},
     onOpenProgressManagement: () -> Unit = {},
     onOpenSubjectManagement: (String?) -> Unit = {},
+    onOpenStudyRecords: () -> Unit = {},
     onRequestScrollToTop: () -> Unit = {}
 ) {
     when (item) {
+        LearningManagementItemId.STUDY_PLAN -> {
+            StudyPlanPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = contentHorizontalPadding,
+                onOpenSubjectManagement = onOpenSubjectManagement,
+                onOpenProgressManagement = onOpenProgressManagement,
+                onOpenStudyRecords = onOpenStudyRecords
+            )
+        }
         LearningManagementItemId.SUBJECT_MANAGEMENT -> {
             SubjectManagementPane(
                 cardShape = cardShape,
@@ -538,20 +548,12 @@ internal fun LearningManagementPlaceholderPane(
                 onRequestScrollToTop = onRequestScrollToTop
             )
         }
-        else -> {
-            StructuredServicePlaceholderPane(
-                id = "learning_placeholder_${item.name}",
-                title = item.localizedTitle(),
-                subtitle = item.localizedShortDescription(),
-                icon = item.icon,
-                descriptionText = tr(
-                    "현재 단계에서는 학습 관리 서비스 진입 구조만 제공됩니다. 세부 기능은 이후 작업에서 연결됩니다.",
-                    "This area currently defines the navigation entry structure for Learning Management. Detailed features will be added in a separate task."
-                ),
+        LearningManagementItemId.STUDY_RECORD -> {
+            StudyRecordPane(
                 cardShape = cardShape,
-                actionLabel = null,
-                onActionClick = null,
-                modifier = Modifier.padding(horizontal = contentHorizontalPadding)
+                contentHorizontalPadding = contentHorizontalPadding,
+                onOpenSubjectManagement = onOpenSubjectManagement,
+                onOpenProgressManagement = onOpenProgressManagement
             )
         }
     }
