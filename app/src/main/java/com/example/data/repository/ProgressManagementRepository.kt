@@ -829,6 +829,56 @@ class ProgressManagementRepository(
         }
     }
 
+    fun incrementSeasonProgress(materialId: String, seasonId: String, delta: Int = 1) {
+        if (delta == 0) return
+        synchronized(stateLock) {
+            val now = System.currentTimeMillis()
+            var changedItem: LearningMaterialItem? = null
+            val updated = _materials.value.map { item ->
+                val cfg = item.seriesConfig
+                if (item.id == materialId && cfg != null && cfg.enabled) {
+                    val updatedSeasons = cfg.seasons.map { season ->
+                        if (season.id == seasonId) {
+                            val completed = season.safeCompletedIndices.toMutableSet()
+                            var steps = kotlin.math.abs(delta)
+                            if (delta > 0) {
+                                while (steps > 0) {
+                                    val nextMissing = (1..season.safeTotalUnits).firstOrNull { it !in completed }
+                                    if (nextMissing != null) {
+                                        completed.add(nextMissing)
+                                        steps--
+                                    } else {
+                                        break
+                                    }
+                                }
+                            } else {
+                                while (steps > 0) {
+                                    val lastDone = completed.maxOrNull()
+                                    if (lastDone != null) {
+                                        completed.remove(lastDone)
+                                        steps--
+                                    } else {
+                                        break
+                                    }
+                                }
+                            }
+                            season.copy(completedUnitIndices = completed)
+                        } else {
+                            season
+                        }
+                    }
+                    item.copy(seriesConfig = cfg.copy(seasons = updatedSeasons), updatedAt = now)
+                        .also { changedItem = it }
+                } else {
+                    item
+                }
+            }
+            val changed = changedItem ?: return
+            _materials.value = updated
+            persistRoomUpserts(listOf(changed), updated)
+        }
+    }
+
     fun updateQuickActionTargets(materialId: String, targets: Set<QuickProgressTarget>) {
         synchronized(stateLock) {
             val now = System.currentTimeMillis()
