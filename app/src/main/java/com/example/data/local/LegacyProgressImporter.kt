@@ -73,6 +73,7 @@ object LegacyProgressImporter {
     const val MIGRATION_KEY_PROGRESS_V2 = "progress_json_v2"
     const val MIGRATION_KEY_RELATIONS_BACKFILL_V1 = "relations_records_backfill_v1"
     const val MIGRATION_KEY_LEGACY_STUDY_LOGS_CLEANUP_V1 = "legacy_study_logs_cleanup_v1"
+    const val MIGRATION_KEY_MEMO_BACKFILL_V1 = "legacy_memo_backfill_v1"
 
     const val STORE_FILE_NAME = "progress_management_store.json"
     const val BACKUP_FILE_NAME = "progress_management_store.json.bak"
@@ -144,7 +145,7 @@ object LegacyProgressImporter {
                 (existingState.status == MigrationStateStatus.COMPLETED ||
                     existingState.status == MigrationStateStatus.COMPLETED_WITH_ISSUES)
             ) {
-                runVersionedFollowUpIfNeeded(db, dao, force = false, now = now)
+                runVersionedFollowUpIfNeeded(db, dao, legacyFile, force = false, now = now)
                 val unresolvedDbQuarantines = dao.getUnresolvedQuarantineCountOnce()
                 return@withContext LegacyImportResult(
                     status = existingState.status,
@@ -158,6 +159,7 @@ object LegacyProgressImporter {
             runVersionedFollowUpIfNeeded(
                 db = db,
                 dao = dao,
+                legacyFile = legacyFile,
                 force = (mode == ImportMode.RETRY_FAILED),
                 now = now
             )
@@ -244,6 +246,7 @@ object LegacyProgressImporter {
             runVersionedFollowUpIfNeeded(
                 db = db,
                 dao = dao,
+                legacyFile = legacyFile,
                 force = (mode == ImportMode.RETRY_FAILED),
                 now = now
             )
@@ -474,6 +477,7 @@ object LegacyProgressImporter {
         runVersionedFollowUpIfNeeded(
             db = db,
             dao = dao,
+            legacyFile = legacyFile,
             force = true,
             now = now
         )
@@ -495,6 +499,7 @@ object LegacyProgressImporter {
     private suspend fun runVersionedFollowUpIfNeeded(
         db: AppDatabase,
         dao: SubjectManagementDao,
+        legacyFile: File,
         force: Boolean,
         now: Long
     ) {
@@ -540,6 +545,63 @@ object LegacyProgressImporter {
                         .put("cleanedMaterials", cleanedCount)
                         .put("remainingMaterials", remainingAfter)
                         .toString(),
+                    updatedAt = now
+                )
+            )
+        }
+
+        restoreLegacyMemosIfNeeded(db, dao, legacyFile, now)
+    }
+
+    /**
+     * DB v16 앱은 자료 학습 로그를 memo 없이 learning_records에 같은 ID로 미리 저장했으므로,
+     * ID가 겹치는 기록을 건너뛰는 1차 이관만으로는 JSON의 메모가 Room에 옮겨지지 않습니다.
+     * 원본 JSON을 읽어 비어 있는 memo만 채웁니다. 삭제된 기록은 되살리지 않습니다.
+     *
+     * 사용자가 이후에 비운 값이 다시 채워지지 않도록 `force`와 무관하게 1회만 실행합니다.
+     */
+    private suspend fun restoreLegacyMemosIfNeeded(
+        db: AppDatabase,
+        dao: SubjectManagementDao,
+        legacyFile: File,
+        now: Long
+    ) {
+        val state = dao.getMigrationState(MIGRATION_KEY_MEMO_BACKFILL_V1)
+        if (state?.status == MigrationStateStatus.COMPLETED) return
+
+        val sources = listOf(File(legacyFile.parentFile, BACKUP_FILE_NAME), legacyFile)
+            .filter { it.exists() && it.length() > 0L }
+        val root = sources.firstNotNullOfOrNull { file ->
+            runCatching { JSONObject(file.readText(Charsets.UTF_8)) }.getOrNull()
+        }
+        // 파일은 있는데 읽지 못하면 완료로 표시하지 않고 다음 실행에서 다시 시도
+        if (sources.isNotEmpty() && root == null) return
+
+        var restoredCount = 0
+        db.withTransaction {
+            val materials = root?.optJSONArray("materials") ?: JSONArray()
+            for (i in 0 until materials.length()) {
+                val material = materials.optJSONObject(i) ?: continue
+                val materialId = material.optString("id").trim()
+                val logs = material.optJSONArray("studyLogs") ?: continue
+                val parsed = LegacyStudyLogParser.parse(
+                    rawStudyLogsJson = logs.toString(),
+                    materialId = materialId,
+                    fallbackCreatedAt = material.optLong("createdAt", 0L)
+                )
+                for (log in parsed.valid.map { it.entry }) {
+                    if (log.memo.isNotBlank()) {
+                        restoredCount += dao.fillBlankLearningRecordMemo(log.id, materialId, log.memo)
+                    }
+                }
+            }
+            dao.upsertMigrationState(
+                MigrationStateEntity(
+                    key = MIGRATION_KEY_MEMO_BACKFILL_V1,
+                    status = MigrationStateStatus.COMPLETED,
+                    migratedCount = restoredCount,
+                    quarantinedCount = 0,
+                    detailsJson = JSONObject().put("restoredMemos", restoredCount).toString(),
                     updatedAt = now
                 )
             )

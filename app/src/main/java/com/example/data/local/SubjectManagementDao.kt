@@ -254,6 +254,14 @@ interface SubjectManagementDao {
         linkedSubjectIdsCsv: String
     )
 
+    @Query(
+        """
+        UPDATE learning_records SET memo = :memo
+        WHERE id = :recordId AND materialId = :materialId AND (memo IS NULL OR TRIM(memo) = '')
+        """
+    )
+    suspend fun fillBlankLearningRecordMemo(recordId: String, materialId: String, memo: String): Int
+
     @Query("UPDATE learning_records SET planId = NULL, planItemId = NULL WHERE planId = :planId")
     suspend fun unlinkRecordsFromPlan(planId: String)
 

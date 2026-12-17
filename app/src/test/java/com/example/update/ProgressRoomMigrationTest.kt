@@ -424,4 +424,41 @@ class ProgressRoomMigrationTest {
 
         if (exportedQuarantine.exists()) exportedQuarantine.delete()
     }
+
+    @Test
+    fun memoIsRestoredForRecordsAlreadyMirroredByV16_onlyOnce() = runBlocking {
+        legacyJsonFile.writeText(
+            """
+            {"schemaVersion":2,"materials":[{"id":"mat_memo","title":"자료","createdAt":1765324800000,
+              "studyLogs":[{"id":"log_memo","studyContent":"1강","memo":"복습 필요","createdAt":1765324800000}]}]}
+            """.trimIndent()
+        )
+        val dao = db.subjectManagementDao()
+        // v16 앱이 미리 만들어 둔 memo 없는 기록
+        dao.upsertLearningRecord(
+            com.example.data.model.subject.LearningRecordEntity(
+                id = "log_memo",
+                materialId = "mat_memo",
+                content = "1강",
+                createdAt = 1765324800000L
+            )
+        )
+
+        com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile
+        )
+        assertEquals("복습 필요", dao.getLearningRecordById("log_memo")?.memo)
+
+        // 이관 후 비운 메모는 재검증을 실행해도 되살아나지 않아야 함
+        dao.upsertLearningRecord(dao.getLearningRecordById("log_memo")!!.copy(memo = null))
+        com.example.data.local.LegacyProgressImporter.importIfNeeded(
+            context = context,
+            db = db,
+            legacyFile = legacyJsonFile,
+            mode = com.example.data.local.ImportMode.RETRY_FAILED
+        )
+        assertEquals(null, dao.getLearningRecordById("log_memo")?.memo)
+    }
 }

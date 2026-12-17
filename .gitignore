@@ -19,3 +19,4 @@ debug.keystore
 /public/
 /.aistudio/
 /.build-outputs/
+*.jks
