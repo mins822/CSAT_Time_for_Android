@@ -82,31 +82,47 @@
         </activity>
 
         <activity
-            android:name=".ui.activities.ExamOperationActivity"
+            android:name="com.mins822.csattime.bell.BellActivity"
             android:exported="false"
             android:hardwareAccelerated="true" />
         <activity
-            android:name=".ui.activities.StopwatchActivity"
+            android:name="com.mins822.csattime.reservation.ReservationActivity"
             android:exported="false"
             android:hardwareAccelerated="true" />
         <activity
-            android:name=".ui.activities.StudyPlanActivity"
+            android:name="com.mins822.csattime.group.GroupManagementActivity"
             android:exported="false"
             android:hardwareAccelerated="true" />
         <activity
-            android:name=".ui.activities.SubjectManagementActivity"
+            android:name="com.mins822.csattime.sound.SoundLibraryActivity"
             android:exported="false"
             android:hardwareAccelerated="true" />
         <activity
-            android:name=".ui.activities.ProgressManagementActivity"
+            android:name="com.mins822.csattime.exam.ExamOperationActivity"
             android:exported="false"
             android:hardwareAccelerated="true" />
         <activity
-            android:name=".ui.activities.StudyRecordActivity"
+            android:name="com.mins822.csattime.stopwatch.StopwatchActivity"
             android:exported="false"
             android:hardwareAccelerated="true" />
         <activity
-            android:name=".ui.activities.ScheduleManagementActivity"
+            android:name="com.mins822.csattime.studyplan.StudyPlanActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.subject.SubjectManagementActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.progress.ProgressManagementActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.studyrecord.StudyRecordActivity"
+            android:exported="false"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.schedule.ScheduleManagementActivity"
             android:exported="false"
             android:hardwareAccelerated="true" />
 

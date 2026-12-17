@@ -4,20 +4,25 @@ import android.content.Context
 import android.content.Intent
 import com.example.MainActivity
 import com.example.alarm.TimerWakeLockService
-import com.example.ui.activities.ExamOperationActivity
-import com.example.ui.activities.ProgressManagementActivity
-import com.example.ui.activities.ScheduleManagementActivity
-import com.example.ui.activities.StopwatchActivity
-import com.example.ui.activities.StudyPlanActivity
-import com.example.ui.activities.StudyRecordActivity
-import com.example.ui.activities.SubjectManagementActivity
+import com.mins822.csattime.bell.BellActivity
+import com.mins822.csattime.exam.ExamOperationActivity
+import com.mins822.csattime.group.GroupManagementActivity
+import com.mins822.csattime.progress.ProgressManagementActivity
+import com.mins822.csattime.reservation.ReservationActivity
+import com.mins822.csattime.schedule.ScheduleManagementActivity
+import com.mins822.csattime.sound.SoundLibraryActivity
+import com.mins822.csattime.stopwatch.StopwatchActivity
+import com.mins822.csattime.studyplan.StudyPlanActivity
+import com.mins822.csattime.studyrecord.StudyRecordActivity
+import com.mins822.csattime.subject.SubjectManagementActivity
 import com.example.ui.screens.ExamOperationItemId
 import com.example.ui.screens.LearningManagementItemId
 import com.example.ui.screens.ScheduleManagementItemId
 import com.example.ui.viewmodel.NavigationViewModel
 
 /**
- * 전체 서비스(시험 운영·학습 관리·일정 관리) 및 스톱워치를 기능별 독립 Activity로 실행하는 통합 런처.
+ * 전체 서비스(시험 운영·학습 관리·일정 관리) 및 핵심 실행 기능(타종·스톱워치·예약·그룹·사운드 보관함)을
+ * 기능별 독립 Activity로 실행하는 통합 런처.
  */
 object AllServicesActivityLauncher {
     const val EXTRA_EXAM_ITEM = "extra_exam_operation_item"
@@ -29,6 +34,53 @@ object AllServicesActivityLauncher {
     const val EXTRA_CHAPTER_ID = "extra_chapter_id"
     const val EXTRA_STOPWATCH_LABEL = "extra_stopwatch_label"
     const val EXTRA_SCHEDULE_ITEM = "extra_schedule_management_item"
+    const val EXTRA_GROUP_ID = "extra_group_id"
+
+    fun bellIntent(
+        context: Context,
+        infoSectionIndex: Int = -1
+    ): Intent = Intent(context, BellActivity::class.java).apply {
+        if (infoSectionIndex >= 0) {
+            putExtra(EXTRA_OPEN_INFO_SECTION, infoSectionIndex)
+        }
+    }
+
+    fun launchBell(
+        context: Context,
+        infoSectionIndex: Int = -1
+    ) {
+        context.startActivity(bellIntent(context, infoSectionIndex))
+    }
+
+    fun reservationIntent(
+        context: Context,
+        groupId: Long? = null
+    ): Intent = Intent(context, ReservationActivity::class.java).apply {
+        if (groupId != null && groupId >= 0L) {
+            putExtra(EXTRA_GROUP_ID, groupId)
+        }
+    }
+
+    fun launchReservation(
+        context: Context,
+        groupId: Long? = null
+    ) {
+        context.startActivity(reservationIntent(context, groupId))
+    }
+
+    fun groupManagementIntent(context: Context): Intent =
+        Intent(context, GroupManagementActivity::class.java)
+
+    fun launchGroupManagement(context: Context) {
+        context.startActivity(groupManagementIntent(context))
+    }
+
+    fun soundLibraryIntent(context: Context): Intent =
+        Intent(context, SoundLibraryActivity::class.java)
+
+    fun launchSoundLibrary(context: Context) {
+        context.startActivity(soundLibraryIntent(context))
+    }
 
     fun examOperationIntent(
         context: Context,

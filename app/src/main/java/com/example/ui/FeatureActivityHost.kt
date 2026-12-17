@@ -104,11 +104,13 @@ fun FeatureActivityHost(
             themeMode = themeMode,
             dynamicColor = dynamicColorEnabled
         ) {
-            Surface(
-                modifier = Modifier.fillMaxSize(),
-                color = MaterialTheme.colorScheme.background
-            ) {
-                content()
+            com.example.ui.utils.ProvideUnifiedViscoelasticEngine {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = MaterialTheme.colorScheme.background
+                ) {
+                    content()
+                }
             }
         }
     }

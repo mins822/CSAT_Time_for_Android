@@ -1691,12 +1691,27 @@ private fun MainContentScreen(
         }
         val customSounds by if (tab == 4 || tab == 5) viewModel.allCustomSounds.collectAsStateWithLifecycle(emptyList()) else remember { mutableStateOf(emptyList()) }
 
-        if (tab == 1 || tab == 2) {
-            TimerScreen(
+        if (tab == 1) {
+            com.example.ui.features.bell.BellScreen(
                 onPlayAlarmSound = { uri, vol -> viewModel.testPlaySound(uri, vol) },
                 viewModel = viewModel,
                 csatTimerVm = csatTimerVm,
-                isStopwatchMode = tab == 2,
+                isActiveTab = tab == selectedTab,
+                contentScaleProvider = contentScaleProvider,
+                bottomNavInsetDp = timerBottomNavInsetDp,
+                sidebarInsetDp = timerSidebarInsetDp,
+                onFullscreenChanged = onTimerFullscreenChanged,
+                onTimerThemePrefChanged = onTimerThemePrefChanged,
+                onLeftOverlayActiveChanged = onTimerLeftOverlayActiveChanged,
+                onTimerRunningChanged = onTimerRunningChanged,
+                onTimerModalOpenChanged = onTimerModalOpenChanged,
+                onNavigateToReservationTab = onOpenReservationFromBell
+            )
+        } else if (tab == 2) {
+            com.example.ui.features.stopwatch.StopwatchScreen(
+                onPlayAlarmSound = { uri, vol -> viewModel.testPlaySound(uri, vol) },
+                viewModel = viewModel,
+                csatTimerVm = csatTimerVm,
                 isActiveTab = tab == selectedTab,
                 contentScaleProvider = contentScaleProvider,
                 bottomNavInsetDp = timerBottomNavInsetDp,
@@ -1735,7 +1750,7 @@ private fun MainContentScreen(
                     }
                 ) {
                     when (tab) {
-        0 -> SoundSchedulesScreen(
+        0 -> com.example.ui.features.reservation.ReservationScreen(
             nextAlarmText = nextAlarmText,
             schedules = schedules,
             preparedSoundGroupBuckets = preparedSoundGroupBuckets,
@@ -1796,7 +1811,7 @@ private fun MainContentScreen(
                 }
             }
         )
-        3 -> GroupManagementScreen(
+        3 -> com.example.ui.features.group.GroupManagementFeatureScreen(
             groups = groups,
             schedules = schedules,
             onToggleGroup = { viewModel.toggleGroup(it) },
@@ -1806,7 +1821,7 @@ private fun MainContentScreen(
             onDeleteGroupOnly = { viewModel.deleteGroupOnly(it) },
             onDeleteGroupAndSchedules = { viewModel.deleteGroupAndSchedules(it) }
         )
-        4 -> SoundLibraryScreen(
+        4 -> com.example.ui.features.sound.SoundLibraryFeatureScreen(
             customSounds = customSounds,
             isTestingSound = isTestingSound,
             testingSoundUri = testingSoundUri,

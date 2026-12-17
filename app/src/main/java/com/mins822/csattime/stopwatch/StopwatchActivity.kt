@@ -1,17 +1,22 @@
-package com.example.ui.activities
+package com.mins822.csattime.stopwatch
 
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
-import com.example.data.local.AppContainer
 import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.FeatureActivityHost
-import com.example.ui.screens.TimerScreen
+import com.example.ui.features.stopwatch.StopwatchScreen
+import com.example.ui.features.stopwatch.StopwatchViewModel
 import com.example.ui.viewmodel.SoundViewModel
 
+/**
+ * 스톱워치 독립 실행 Activity.
+ * - 패키지 규격: `com.mins822.csattime.stopwatch`
+ */
 class StopwatchActivity : ComponentActivity() {
+    private val stopwatchViewModel: StopwatchViewModel by viewModels()
     private val soundViewModel: SoundViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -19,13 +24,12 @@ class StopwatchActivity : ComponentActivity() {
         applyPlanContextFromIntent(intent)
         setContent {
             FeatureActivityHost(activity = this) {
-                TimerScreen(
+                StopwatchScreen(
                     onPlayAlarmSound = { uri, vol -> soundViewModel.testPlaySound(uri, vol) },
                     viewModel = soundViewModel,
-                    isStopwatchMode = true,
                     isActiveTab = true,
                     onNavigateToReservationTab = {
-                        AllServicesActivityLauncher.launchMainReservationTab(this)
+                        AllServicesActivityLauncher.launchReservation(this)
                     },
                     onSwitchToBellMode = {
                         AllServicesActivityLauncher.launchMainBellTab(this)
@@ -50,15 +54,13 @@ class StopwatchActivity : ComponentActivity() {
         val materialId = sourceIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_MATERIAL_ID)
         val chapterId = sourceIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_CHAPTER_ID)
         val label = sourceIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_STOPWATCH_LABEL).orEmpty()
-        if (planId != null || planItemId != null || subjectId != null || materialId != null || chapterId != null || label.isNotBlank()) {
-            AppContainer.get(this).timerRuntimeController.attachPlanContext(
-                planId = planId,
-                planItemId = planItemId,
-                subjectId = subjectId,
-                materialId = materialId,
-                chapterId = chapterId,
-                label = label
-            )
-        }
+        stopwatchViewModel.attachPlanContext(
+            planId = planId,
+            planItemId = planItemId,
+            subjectId = subjectId,
+            materialId = materialId,
+            chapterId = chapterId,
+            label = label
+        )
     }
 }
