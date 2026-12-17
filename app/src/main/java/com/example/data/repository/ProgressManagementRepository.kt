@@ -837,9 +837,11 @@ class ProgressManagementRepository(
             val updated = _materials.value.map { item ->
                 val cfg = item.seriesConfig
                 if (item.id == materialId && cfg != null && cfg.enabled) {
+                    var seasonUpdated = false
                     val updatedSeasons = cfg.seasons.map { season ->
                         if (season.id == seasonId) {
-                            val completed = season.safeCompletedIndices.toMutableSet()
+                            val currentCompleted = season.safeCompletedIndices
+                            val completed = currentCompleted.toMutableSet()
                             var steps = kotlin.math.abs(delta)
                             if (delta > 0) {
                                 while (steps > 0) {
@@ -862,13 +864,22 @@ class ProgressManagementRepository(
                                     }
                                 }
                             }
-                            season.copy(completedUnitIndices = completed)
+                            if (completed != currentCompleted) {
+                                seasonUpdated = true
+                                season.copy(completedUnitIndices = completed)
+                            } else {
+                                season
+                            }
                         } else {
                             season
                         }
                     }
-                    item.copy(seriesConfig = cfg.copy(seasons = updatedSeasons), updatedAt = now)
-                        .also { changedItem = it }
+                    if (seasonUpdated) {
+                        item.copy(seriesConfig = cfg.copy(seasons = updatedSeasons), updatedAt = now)
+                            .also { changedItem = it }
+                    } else {
+                        item
+                    }
                 } else {
                     item
                 }
@@ -1072,6 +1083,8 @@ class ProgressManagementRepository(
                         put("name", season.name)
                         put("totalUnits", season.safeTotalUnits)
                         put("completedUnitIndices", JSONArray(season.safeCompletedIndices.sorted()))
+                        put("pageCount", season.pageCount.coerceAtLeast(0))
+                        put("problemCount", season.problemCount.coerceAtLeast(0))
                     })
                 }
                 put("seasons", seasonsArr)

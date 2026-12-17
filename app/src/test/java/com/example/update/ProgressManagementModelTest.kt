@@ -637,4 +637,69 @@ class ProgressManagementModelTest {
         assertEquals(160, loaded.seriesConfig?.seasons?.get(1)?.pageCount)
         assertEquals(240, loaded.seriesConfig?.seasons?.get(1)?.problemCount)
     }
+
+    @Test
+    fun incrementSeasonProgress_updatesTargetSeasonIndependentlyAndPersists() {
+        val storeFile = tempFolder.newFile("independent_season_progress_store.json").apply { delete() }
+        val repo = ProgressManagementRepository(customStorageFile = storeFile)
+
+        val saved = repo.registerMaterial(
+            LearningMaterialItem(
+                id = "",
+                materialType = MaterialType.BOOK,
+                title = "서바이벌 시즌제 모의고사",
+                quickActionTargets = setOf(QuickProgressTarget.EPISODE),
+                seriesConfig = MaterialSeriesConfig(
+                    enabled = true,
+                    unitPreset = EpisodeUnitPreset.ROUND_STEP,
+                    seasons = listOf(
+                        SeriesSeasonSpec(id = "season_1", name = "시즌 1", totalUnits = 9, completedUnitIndices = (1..8).toSet()),
+                        SeriesSeasonSpec(id = "season_2", name = "시즌 2", totalUnits = 10, completedUnitIndices = emptySet()),
+                        SeriesSeasonSpec(id = "season_3", name = "시즌 3", totalUnits = 8, completedUnitIndices = emptySet())
+                    )
+                ),
+                selectedAreas = setOf(ExamAreaId.MATH),
+                selectedSubjectIds = setOf("math_1")
+            )
+        )
+
+        fun seasonCounts(targetRepo: ProgressManagementRepository): List<Int> =
+            targetRepo.materials.value.first { it.id == saved.id }
+                .seriesConfig!!.seasons.map { it.completedCount }
+
+        // 초기 상태: 시즌1=8/9, 시즌2=0/10, 시즌3=0/8
+        assertEquals(listOf(8, 0, 0), seasonCounts(repo))
+
+        // 시즌 3 +1 시 시즌 1, 2는 변하지 않고 시즌 3만 1 증가
+        repo.incrementSeasonProgress(saved.id, "season_3", 1)
+        assertEquals(listOf(8, 0, 1), seasonCounts(repo))
+
+        // 시즌 2 +1 시 시즌 1, 3은 변하지 않고 시즌 2만 1 증가
+        repo.incrementSeasonProgress(saved.id, "season_2", 1)
+        assertEquals(listOf(8, 1, 1), seasonCounts(repo))
+
+        // 시즌 1 +1 시 시즌 1만 9/9 도달, 상한 초과(+1 추가 호출)해도 9 유지
+        repo.incrementSeasonProgress(saved.id, "season_1", 1)
+        assertEquals(listOf(9, 1, 1), seasonCounts(repo))
+        repo.incrementSeasonProgress(saved.id, "season_1", 3)
+        assertEquals(listOf(9, 1, 1), seasonCounts(repo))
+
+        // 시즌 2 -1 시 시즌 2만 0으로 감소, 0에서 -1 추가 호출해도 0 유지 (음수 불가)
+        repo.incrementSeasonProgress(saved.id, "season_2", -1)
+        assertEquals(listOf(9, 0, 1), seasonCounts(repo))
+        repo.incrementSeasonProgress(saved.id, "season_2", -2)
+        assertEquals(listOf(9, 0, 1), seasonCounts(repo))
+
+        // 존재하지 않는 seasonId 전달 시 모든 시즌 상태 유지
+        repo.incrementSeasonProgress(saved.id, "non_existent_season", 1)
+        assertEquals(listOf(9, 0, 1), seasonCounts(repo))
+
+        // 저장소 재로딩 후에도 시즌별 완료 상태가 동일하게 유지됨
+        val reopened = ProgressManagementRepository(customStorageFile = storeFile)
+        assertEquals(listOf(9, 0, 1), seasonCounts(reopened))
+        val persistedSeasons = reopened.materials.value.first { it.id == saved.id }.seriesConfig!!.seasons
+        assertEquals((1..9).toSet(), persistedSeasons[0].completedUnitIndices)
+        assertEquals(emptySet<Int>(), persistedSeasons[1].completedUnitIndices)
+        assertEquals(setOf(1), persistedSeasons[2].completedUnitIndices)
+    }
 }

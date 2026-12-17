@@ -79,6 +79,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.example.data.model.progress.CurriculumCatalog
+import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.LearningMaterialItem
 import com.example.data.model.progress.LinkedMaterialDraft
 import com.example.data.model.progress.MaterialType
@@ -205,8 +206,7 @@ internal fun ProgressManagementPane(
                 },
                 onIncrementProgress = { id, delta -> repository.incrementProgress(id, delta) },
                 onIncrementProblemProgress = { id, delta -> repository.incrementProblemProgress(id, delta) },
-                onIncrementSeriesProgress = { id, delta -> repository.incrementSeriesProgress(id, delta) },
-                onToggleSeriesUnit = { id, seasonId, idx -> repository.toggleSeriesUnit(id, seasonId, idx) },
+                onIncrementSeasonProgress = { id, seasonId, delta -> repository.incrementSeasonProgress(id, seasonId, delta) },
                 onUpdateQuickTargets = { id, targets -> repository.updateQuickActionTargets(id, targets) },
                 onStartLinkedAddition = { source ->
                     detailMaterialId = null
@@ -380,8 +380,8 @@ internal fun ProgressManagementPane(
                         onQuickIncrementProblem = { item ->
                             repository.incrementProblemProgress(item.id, 1)
                         },
-                        onQuickIncrementSeries = { item ->
-                            repository.incrementSeriesProgress(item.id, 1)
+                        onQuickIncrementSeason = { item, seasonId ->
+                            repository.incrementSeasonProgress(item.id, seasonId, 1)
                         },
                         onOpenAddLog = { item -> logTargetMaterial = item },
                         isKo = isKo,
@@ -779,7 +779,7 @@ private fun ProgressStatusOverviewSection(
     onLongPressItem: (LearningMaterialItem) -> Unit,
     onQuickIncrement: (LearningMaterialItem) -> Unit,
     onQuickIncrementProblem: (LearningMaterialItem) -> Unit,
-    onQuickIncrementSeries: (LearningMaterialItem) -> Unit,
+    onQuickIncrementSeason: (LearningMaterialItem, String) -> Unit,
     onOpenAddLog: (LearningMaterialItem) -> Unit,
     isKo: Boolean,
     cardShape: Shape
@@ -908,7 +908,7 @@ private fun ProgressStatusOverviewSection(
                     onLongPressItem = onLongPressItem,
                     onQuickIncrement = onQuickIncrement,
                     onQuickIncrementProblem = onQuickIncrementProblem,
-                    onQuickIncrementSeries = onQuickIncrementSeries,
+                    onQuickIncrementSeason = onQuickIncrementSeason,
                     onOpenAddLog = onOpenAddLog
                 )
                 SplitGroupSection(
@@ -921,7 +921,7 @@ private fun ProgressStatusOverviewSection(
                     onLongPressItem = onLongPressItem,
                     onQuickIncrement = onQuickIncrement,
                     onQuickIncrementProblem = onQuickIncrementProblem,
-                    onQuickIncrementSeries = onQuickIncrementSeries,
+                    onQuickIncrementSeason = onQuickIncrementSeason,
                     onOpenAddLog = onOpenAddLog
                 )
             } else {
@@ -980,7 +980,7 @@ private fun ProgressStatusOverviewSection(
                                             onLongClick = { onLongPressItem(item) },
                                             onQuickIncrement = { onQuickIncrement(item) },
                                             onQuickIncrementProblem = { onQuickIncrementProblem(item) },
-                                            onQuickIncrementSeries = { onQuickIncrementSeries(item) },
+                                            onQuickIncrementSeason = { seasonId -> onQuickIncrementSeason(item, seasonId) },
                                             onOpenAddLog = { onOpenAddLog(item) }
                                         )
                                     }
@@ -1004,7 +1004,7 @@ private fun ProgressStatusOverviewSection(
                                             onLongClick = { onLongPressItem(item) },
                                             onQuickIncrement = { onQuickIncrement(item) },
                                             onQuickIncrementProblem = { onQuickIncrementProblem(item) },
-                                            onQuickIncrementSeries = { onQuickIncrementSeries(item) },
+                                            onQuickIncrementSeason = { seasonId -> onQuickIncrementSeason(item, seasonId) },
                                             onOpenAddLog = { onOpenAddLog(item) }
                                         )
                                     }
@@ -1033,7 +1033,7 @@ private fun ProgressStatusOverviewSection(
                                         onLongClick = { onLongPressItem(leftItem) },
                                         onQuickIncrement = { onQuickIncrement(leftItem) },
                                         onQuickIncrementProblem = { onQuickIncrementProblem(leftItem) },
-                                        onQuickIncrementSeries = { onQuickIncrementSeries(leftItem) },
+                                        onQuickIncrementSeason = { seasonId -> onQuickIncrementSeason(leftItem, seasonId) },
                                         onOpenAddLog = { onOpenAddLog(leftItem) },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -1052,7 +1052,7 @@ private fun ProgressStatusOverviewSection(
                                         onLongClick = { onLongPressItem(rightItem) },
                                         onQuickIncrement = { onQuickIncrement(rightItem) },
                                         onQuickIncrementProblem = { onQuickIncrementProblem(rightItem) },
-                                        onQuickIncrementSeries = { onQuickIncrementSeries(rightItem) },
+                                        onQuickIncrementSeason = { seasonId -> onQuickIncrementSeason(rightItem, seasonId) },
                                         onOpenAddLog = { onOpenAddLog(rightItem) },
                                         modifier = Modifier.weight(1f)
                                     )
@@ -1076,7 +1076,7 @@ private fun ProgressStatusOverviewSection(
                     onLongPressItem = onLongPressItem,
                     onQuickIncrement = onQuickIncrement,
                     onQuickIncrementProblem = onQuickIncrementProblem,
-                    onQuickIncrementSeries = onQuickIncrementSeries,
+                    onQuickIncrementSeason = onQuickIncrementSeason,
                     onOpenAddLog = onOpenAddLog
                 )
             }
@@ -1113,7 +1113,7 @@ private fun ProgressStatusOverviewSection(
                     onLongClick = { onLongPressItem(item) },
                     onQuickIncrement = { onQuickIncrement(item) },
                     onQuickIncrementProblem = { onQuickIncrementProblem(item) },
-                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
+                    onQuickIncrementSeason = { seasonId -> onQuickIncrementSeason(item, seasonId) },
                     onOpenAddLog = { onOpenAddLog(item) }
                 )
             }
@@ -1132,7 +1132,7 @@ private fun SplitGroupSection(
     onLongPressItem: (LearningMaterialItem) -> Unit,
     onQuickIncrement: (LearningMaterialItem) -> Unit,
     onQuickIncrementProblem: (LearningMaterialItem) -> Unit,
-    onQuickIncrementSeries: (LearningMaterialItem) -> Unit,
+    onQuickIncrementSeason: (LearningMaterialItem, String) -> Unit,
     onOpenAddLog: (LearningMaterialItem) -> Unit
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -1151,7 +1151,7 @@ private fun SplitGroupSection(
                     onLongClick = { onLongPressItem(item) },
                     onQuickIncrement = { onQuickIncrement(item) },
                     onQuickIncrementProblem = { onQuickIncrementProblem(item) },
-                    onQuickIncrementSeries = { onQuickIncrementSeries(item) },
+                    onQuickIncrementSeason = { seasonId -> onQuickIncrementSeason(item, seasonId) },
                     onOpenAddLog = { onOpenAddLog(item) }
                 )
             }
@@ -1252,7 +1252,7 @@ private fun LearningMaterialCard(
     onLongClick: () -> Unit,
     onQuickIncrement: () -> Unit,
     onQuickIncrementProblem: () -> Unit,
-    onQuickIncrementSeries: () -> Unit,
+    onQuickIncrementSeason: (String) -> Unit,
     onOpenAddLog: () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -1489,7 +1489,22 @@ private fun LearningMaterialCard(
                 }
             }
 
-            if (progressVisibility.showMain || progressVisibility.showProblem || progressVisibility.showSeries) {
+            val activeSeasons = seriesCfg?.activeSeasons.orEmpty()
+            val isProblemUnitSeries = item.materialType == MaterialType.BOOK &&
+                progressVisibility.showSeries &&
+                seriesCfg != null &&
+                seriesCfg.unitPreset == EpisodeUnitPreset.PROBLEM
+            val showGeneralProblem = progressVisibility.showProblem && !isProblemUnitSeries
+            val showSeasonSection = progressVisibility.showSeries && seriesCfg != null && activeSeasons.isNotEmpty()
+            val bottomQuickTargets = quickTargets.filter { target ->
+                when (target) {
+                    QuickProgressTarget.EPISODE -> false
+                    QuickProgressTarget.PROBLEM -> !isProblemUnitSeries
+                    QuickProgressTarget.MAIN -> true
+                }
+            }
+
+            if (progressVisibility.showMain || showGeneralProblem || showSeasonSection) {
                 Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                     if (progressVisibility.showMain) {
                         Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -1518,7 +1533,7 @@ private fun LearningMaterialCard(
                         }
                     }
 
-                    if (progressVisibility.showProblem) {
+                    if (showGeneralProblem) {
                         if (item.hasProblemProgress) {
                             Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
                                 LinearProgressIndicator(
@@ -1553,34 +1568,120 @@ private fun LearningMaterialCard(
                         }
                     }
 
-                    if (progressVisibility.showSeries && seriesCfg != null) {
-                        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                            LinearProgressIndicator(
-                                progress = { seriesCfg.seriesProgressPercent / 100f },
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(if (isCompact) 6.dp else 7.dp)
-                                    .clip(CircleShape)
-                            )
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Text(
-                                    text = seriesCfg.formatProgressRatio(
-                                        completed = seriesCfg.completedUnitsCount,
-                                        total = seriesCfg.totalUnitsCount,
-                                        isKo = isKo,
-                                        materialType = item.materialType
-                                    ),
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = colorScheme.onSurfaceVariant
+                    if (showSeasonSection && seriesCfg != null) {
+                        val isDarkCard = colorScheme.background.luminance() < 0.5f
+                        val seasonBlockColor = if (isDarkCard) {
+                            Color.White.copy(alpha = 0.05f)
+                        } else {
+                            Color.Black.copy(alpha = 0.035f)
+                        }
+                        Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp)) {
+                            activeSeasons.forEachIndexed { index, season ->
+                                val seasonName = season.name.ifBlank {
+                                    tr("시즌 ${index + 1}", "Season ${index + 1}")
+                                }
+                                val seasonRatio = seriesCfg.formatProgressRatio(
+                                    completed = season.completedCount,
+                                    total = season.safeTotalUnits,
+                                    isKo = isKo,
+                                    materialType = item.materialType
                                 )
-                                Text(
-                                    text = "${seriesCfg.seriesProgressPercent}%",
-                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                    color = colorScheme.primary
-                                )
+                                Surface(
+                                    shape = RoundedCornerShape(if (isCompact) 16.dp else 20.dp),
+                                    color = seasonBlockColor,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .testTag("progress_card_season_block_${item.id}_${season.id}")
+                                ) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .padding(
+                                                horizontal = if (isCompact) 10.dp else 12.dp,
+                                                vertical = if (isCompact) 8.dp else 10.dp
+                                            ),
+                                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.SpaceBetween,
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Text(
+                                                text = seasonName,
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                                color = colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f)
+                                            )
+                                            Spacer(modifier = Modifier.width(6.dp))
+                                            Text(
+                                                text = "${season.progressPercent}%",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = colorScheme.primary
+                                            )
+                                        }
+                                        LinearProgressIndicator(
+                                            progress = { season.progressPercent / 100f },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(if (isCompact) 6.dp else 7.dp)
+                                                .clip(CircleShape)
+                                                .testTag("progress_card_season_bar_${item.id}_${season.id}")
+                                        )
+                                        if (isCompact) {
+                                            Text(
+                                                text = seasonRatio,
+                                                style = MaterialTheme.typography.labelSmall,
+                                                color = colorScheme.onSurfaceVariant,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis
+                                            )
+                                            if (QuickProgressTarget.EPISODE in quickTargets) {
+                                                Button(
+                                                    onClick = { onQuickIncrementSeason(season.id) },
+                                                    enabled = season.completedCount < season.safeTotalUnits,
+                                                    shape = CircleShape,
+                                                    modifier = Modifier
+                                                        .fillMaxWidth()
+                                                        .heightIn(min = 48.dp)
+                                                        .testTag("progress_card_plus_season_${item.id}_${season.id}")
+                                                ) {
+                                                    Text("+1 $seriesUnitLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                }
+                                            }
+                                        } else {
+                                            Row(
+                                                modifier = Modifier.fillMaxWidth(),
+                                                horizontalArrangement = Arrangement.SpaceBetween,
+                                                verticalAlignment = Alignment.CenterVertically
+                                            ) {
+                                                Text(
+                                                    text = seasonRatio,
+                                                    style = MaterialTheme.typography.labelMedium,
+                                                    color = colorScheme.onSurfaceVariant,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                if (QuickProgressTarget.EPISODE in quickTargets) {
+                                                    Spacer(modifier = Modifier.width(8.dp))
+                                                    Button(
+                                                        onClick = { onQuickIncrementSeason(season.id) },
+                                                        enabled = season.completedCount < season.safeTotalUnits,
+                                                        shape = CircleShape,
+                                                        modifier = Modifier
+                                                            .heightIn(min = 48.dp)
+                                                            .testTag("progress_card_plus_season_${item.id}_${season.id}")
+                                                    ) {
+                                                        Text("+1 $seriesUnitLabel", maxLines = 1)
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
                     }
@@ -1588,9 +1689,9 @@ private fun LearningMaterialCard(
             }
 
             if (isCompact) {
-                if (quickTargets.isNotEmpty()) {
+                if (bottomQuickTargets.isNotEmpty()) {
                     Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                        quickTargets.forEach { target ->
+                        bottomQuickTargets.forEach { target ->
                             when (target) {
                                 QuickProgressTarget.MAIN -> Button(
                                     onClick = onQuickIncrement,
@@ -1615,17 +1716,7 @@ private fun LearningMaterialCard(
                                 ) {
                                     Text(tr("+1 문제", "+1 Q"), maxLines = 1)
                                 }
-                                QuickProgressTarget.EPISODE -> Button(
-                                    onClick = onQuickIncrementSeries,
-                                    enabled = (seriesCfg?.completedUnitsCount ?: 0) < (seriesCfg?.totalUnitsCount ?: 0),
-                                    shape = CircleShape,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .heightIn(min = 48.dp)
-                                        .testTag("progress_card_plus_episode_btn_${item.id}")
-                                ) {
-                                    Text("+1 $seriesUnitLabel", maxLines = 1)
-                                }
+                                QuickProgressTarget.EPISODE -> Unit
                             }
                         }
                     }
@@ -1649,7 +1740,7 @@ private fun LearningMaterialCard(
                         Text(tr("기록 추가", "Add Log"), maxLines = 1)
                     }
 
-                    quickTargets.forEach { target ->
+                    bottomQuickTargets.forEach { target ->
                         when (target) {
                             QuickProgressTarget.MAIN -> Button(
                                 onClick = onQuickIncrement,
@@ -1672,16 +1763,7 @@ private fun LearningMaterialCard(
                             ) {
                                 Text(tr("+1 문제", "+1 Q"), maxLines = 1)
                             }
-                            QuickProgressTarget.EPISODE -> Button(
-                                onClick = onQuickIncrementSeries,
-                                enabled = (seriesCfg?.completedUnitsCount ?: 0) < (seriesCfg?.totalUnitsCount ?: 0),
-                                shape = CircleShape,
-                                modifier = Modifier
-                                    .heightIn(min = 48.dp)
-                                    .testTag("progress_card_plus_episode_btn_${item.id}")
-                            ) {
-                                Text("+1 $seriesUnitLabel", maxLines = 1)
-                            }
+                            QuickProgressTarget.EPISODE -> Unit
                         }
                     }
                 }
