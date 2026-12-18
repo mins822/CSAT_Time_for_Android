@@ -43,6 +43,9 @@ import com.mins822.csattime.subject.SubjectManagementActivity
 object AllServicesActivityLauncher {
     const val EXTRA_EXAM_ITEM = "extra_exam_operation_item"
     const val EXTRA_OPEN_INFO_SECTION = "extra_open_info_section"
+
+    /** 타종 화면(BellActivity)이 열린 직후 해당 타임테이블 단계부터 타종을 시작하도록 전달하는 nodeId */
+    const val EXTRA_BELL_START_NODE_ID = "extra_bell_start_node_id"
     const val EXTRA_SUBJECT_ID = "extra_subject_id"
     const val EXTRA_MATERIAL_ID = "extra_material_id"
     const val EXTRA_PLAN_ID = "extra_plan_id"
@@ -62,18 +65,23 @@ object AllServicesActivityLauncher {
 
     fun bellIntent(
         context: Context,
-        infoSectionIndex: Int = -1
+        infoSectionIndex: Int = -1,
+        startNodeId: String? = null
     ): Intent = Intent(context, BellActivity::class.java).apply {
         if (infoSectionIndex >= 0) {
             putExtra(EXTRA_OPEN_INFO_SECTION, infoSectionIndex)
+        }
+        if (!startNodeId.isNullOrBlank()) {
+            putExtra(EXTRA_BELL_START_NODE_ID, startNodeId)
         }
     }
 
     fun launchBell(
         context: Context,
-        infoSectionIndex: Int = -1
+        infoSectionIndex: Int = -1,
+        startNodeId: String? = null
     ) {
-        context.startActivity(bellIntent(context, infoSectionIndex))
+        context.startActivity(bellIntent(context, infoSectionIndex, startNodeId))
     }
 
     fun stopwatchIntent(context: Context): Intent =

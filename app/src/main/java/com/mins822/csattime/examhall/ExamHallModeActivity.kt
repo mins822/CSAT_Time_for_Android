@@ -40,8 +40,8 @@ class ExamHallModeActivity : ComponentActivity() {
                     onOpenSoundLibrary = {
                         AllServicesActivityLauncher.launchSoundLibrary(this)
                     },
-                    onJumpToBellTab = {
-                        AllServicesActivityLauncher.launchBell(this)
+                    onJumpToBellTab = { startNodeId ->
+                        AllServicesActivityLauncher.launchBell(this, startNodeId = startNodeId)
                         finish()
                     }
                 )

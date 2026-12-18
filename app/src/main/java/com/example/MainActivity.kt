@@ -50,6 +50,10 @@ class MainActivity : ComponentActivity() {
     private lateinit var vulkanFramePacingController: VulkanFramePacingController
     private lateinit var playUpdateController: PlayAppUpdateController
 
+    /** 첫 프레임 이후 업데이트 단계가 시작되기 전에는 Play Core 호출(서비스 바인딩/IPC)을 피합니다. */
+    @Volatile
+    private var isPlayUpdateStageReady = false
+
     private val playUpdateFlowLauncher = registerForActivityResult(
         ActivityResultContracts.StartIntentSenderForResult()
     ) { result ->
@@ -105,12 +109,14 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        // DB 파일 열기를 가장 먼저 백그라운드에서 시작해 창 설정·첫 컴포지션과 병렬로 진행
+        com.example.data.local.AppContainer.get(applicationContext).warmUpDatabaseAsync()
+
         val isInitialProcessLaunch = savedInstanceState == null
         val splashScreen = installSplashScreen()
         super.onCreate(savedInstanceState)
         AppStateManager.setForegroundVisible(true)
         playUpdateController = PlayAppUpdateController(applicationContext)
-        playUpdateController.registerInstallListener()
 
         // Screen On/Off receiver
         val screenFilter = android.content.IntentFilter().apply {
@@ -175,10 +181,13 @@ class MainActivity : ComponentActivity() {
                 com.example.ui.components.prewarmClothLiftShaderAsync()
                 com.example.ui.components.prewarmAmbientVulkanShaderAsync()
                 com.example.ui.screens.timer.prewarmCsatMembraneShaderAsync()
-                com.example.alarm.NotificationChannels.ensureAll(this@MainActivity)
+                // 알림 채널 생성은 NotificationManager IPC이므로 메인 스레드 밖에서 수행
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+                    com.example.alarm.NotificationChannels.ensureAll(this@MainActivity)
+                }
+                // 타종/스톱워치 화면이 바로 필요로 하는 활성 세션 복구만 먼저 수행 (학습 초기화는 아래 3단계로 지연)
                 com.example.data.local.AppContainer.get(this@MainActivity).ensureAsync(
-                    com.example.data.local.AppContainer.Need.TIMER_SESSION,
-                    com.example.data.local.AppContainer.Need.LEARNING
+                    com.example.data.local.AppContainer.Need.TIMER_SESSION
                 )
 
                 // 3단계(유휴 시간): 초기 데이터 표시 완료 후 보조 진단·권한 요청 실행
@@ -186,9 +195,17 @@ class MainActivity : ComponentActivity() {
                     viewModel.isInitialDataLoaded.first { it }
                 }
                 viewModel.warmUpAfterFirstFrame()
+                // 학습 데이터 초기화(레거시 JSON 이관·동기화)는 첫 데이터 표시 이후에 시작해 첫 화면 구간과 경합하지 않게 함.
+                // 학습 화면은 진입 시 스스로 Need.LEARNING을 요청하므로(FeatureActivityHost/LearningDataReadinessBanner) 안전합니다.
+                com.example.data.local.AppContainer.get(this@MainActivity).ensureAsync(
+                    com.example.data.local.AppContainer.Need.LEARNING
+                )
                 kotlinx.coroutines.delay(600)
                 requestSystemPermissions()
                 if (::playUpdateController.isInitialized) {
+                    playUpdateController.registerInstallListener()
+                    isPlayUpdateStageReady = true
+                    playUpdateController.resumeInProgressIfNeeded(playUpdateFlowLauncher)
                     playUpdateController.checkForUpdate(
                         isUserInitiated = false,
                         launcher = playUpdateFlowLauncher
@@ -269,7 +286,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         AppStateManager.setForegroundVisible(true)
-        if (::playUpdateController.isInitialized) {
+        if (::playUpdateController.isInitialized && isPlayUpdateStageReady) {
             playUpdateController.resumeInProgressIfNeeded(playUpdateFlowLauncher)
         }
         PlaybackLogger.logEventIfEnabled(

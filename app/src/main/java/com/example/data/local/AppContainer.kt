@@ -109,6 +109,8 @@ class AppContainer private constructor(
     private val _learningReadiness = MutableStateFlow<LearningDataReadiness>(LearningDataReadiness.Loading)
     val learningReadiness: StateFlow<LearningDataReadiness> = _learningReadiness.asStateFlow()
 
+    private val dbWarmUpLaunched = java.util.concurrent.atomic.AtomicBoolean(false)
+
     @Volatile
     private var learningInitialized = false
 
@@ -142,6 +144,18 @@ class AppContainer private constructor(
             scope.launch {
                 ensure(*pending.toTypedArray())
             }
+        }
+        return this
+    }
+
+    /**
+     * 첫 쿼리 이전에 Room DB 파일 열기(마이그레이션·스키마 검증 포함)를 IO 스레드에서 미리 시작합니다.
+     * 메인 스레드의 창 설정·첫 컴포지션과 병렬로 진행되어 최초 쿼리가 DB 오픈을 기다리는 시간을 줄입니다.
+     * 이미 열려 있으면 즉시 반환하며, 실패해도 첫 쿼리에서 동일한 예외 경로로 처리되므로 여기서는 삼킵니다.
+     */
+    fun warmUpDatabaseAsync(): AppContainer {
+        if (dbWarmUpLaunched.compareAndSet(false, true)) {
+            scope.launch { runCatching { db.openHelper.writableDatabase } }
         }
         return this
     }

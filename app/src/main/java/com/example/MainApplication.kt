@@ -39,7 +39,13 @@ class MainApplication : Application(), ComponentCallbacks2 {
 
     override fun onCreate() {
         super.onCreate()
-        
+
+        // 0. 시작 경로에서 읽는 SharedPreferences 파일의 디스크 로드를 먼저 병렬로 시작합니다.
+        //    getSharedPreferences()는 백그라운드 스레드에서 로드를 시작하고 즉시 반환(비차단)하므로,
+        //    이후 initLogger()/ViewModel 초기화의 첫 읽기가 파일별 순차 로드가 아닌 병렬 로드를 기다립니다.
+        getSharedPreferences(com.example.ui.screens.timer.CsatTimerViewModel.PREFS_NAME, Context.MODE_PRIVATE)
+        getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+
         // 1. Initialize PlaybackLogger System Cache & Settings (최소 필수 전역 초기화만 수행)
         PlaybackLogger.initLogger(this)
 

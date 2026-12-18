@@ -61,7 +61,7 @@ fun ExamOperationStandaloneScreen(
     examOperationViewModel: com.example.ui.features.exam.ExamOperationViewModel = viewModel(),
     onBack: () -> Unit,
     onOpenSoundLibrary: () -> Unit,
-    onJumpToBellTab: () -> Unit,
+    onJumpToBellTab: (startNodeId: String?) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -304,9 +304,9 @@ fun ExamOperationStandaloneScreen(
             metrics = modalMetrics,
             onJumpToNodeId = { nodeId ->
                 timerVm.closeInfoModal()
-                timerVm.setStopwatchMode(false)
-                timerVm.startFromTimetableNodeId(nodeId)
-                onJumpToBellTab()
+                // 이 화면의 ViewModel은 곧 finish()로 폐기되므로 여기서 타종을 시작하지 않고,
+                // 실제 실행 화면(BellActivity)이 해당 단계부터 시작하도록 nodeId만 전달합니다.
+                onJumpToBellTab(nodeId)
             },
             onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
             onClose = timerVm::closeInfoModal,
