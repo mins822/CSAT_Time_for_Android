@@ -64,6 +64,9 @@ internal fun LearningDataReadinessBanner(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val container = AppContainer.get(context)
+    androidx.compose.runtime.LaunchedEffect(container) {
+        container.ensureAsync(AppContainer.Need.LEARNING)
+    }
     val readiness by container.learningReadiness.collectAsStateWithLifecycle()
     val liveQuarantineCount by container.subjectRepository.unresolvedQuarantineCount.collectAsState(initial = 0)
 

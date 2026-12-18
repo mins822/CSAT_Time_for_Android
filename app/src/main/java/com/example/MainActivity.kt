@@ -175,6 +175,11 @@ class MainActivity : ComponentActivity() {
                 com.example.ui.components.prewarmClothLiftShaderAsync()
                 com.example.ui.components.prewarmAmbientVulkanShaderAsync()
                 com.example.ui.screens.timer.prewarmCsatMembraneShaderAsync()
+                com.example.alarm.NotificationChannels.ensureAll(this@MainActivity)
+                com.example.data.local.AppContainer.get(this@MainActivity).ensureAsync(
+                    com.example.data.local.AppContainer.Need.TIMER_SESSION,
+                    com.example.data.local.AppContainer.Need.LEARNING
+                )
 
                 // 3단계(유휴 시간): 초기 데이터 표시 완료 후 보조 진단·권한 요청 실행
                 kotlinx.coroutines.withTimeoutOrNull(2_000L) {
@@ -202,14 +207,6 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                    var editingSchedule by remember { mutableStateOf<SoundSchedule?>(null) }
-                    var showScheduleDialog by remember { mutableStateOf(false) }
-
-                    var editingGroup by remember { mutableStateOf<SoundGroup?>(null) }
-                    var showGroupDialog by remember { mutableStateOf(false) }
-
-                    val activePlayback by viewModel.activePlayback.collectAsStateWithLifecycle()
-
                     var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
 
                     // Handle Intent data only on fresh launch (not on OS process recreation, so NavigationViewModel's restored tab is preserved)
@@ -226,61 +223,13 @@ class MainActivity : ComponentActivity() {
                         }
                     }
 
-                    // SAF Audio File Picker (.mp3 / .wav) - Multiple items supported
-                    val audioPickerLauncher = rememberLauncherForActivityResult(
-                        contract = ActivityResultContracts.GetMultipleContents()
-                    ) { uris: List<Uri> ->
-                        if (uris.isNotEmpty()) {
-                            var addedCount = 0
-                            uris.forEach { uri ->
-                                try {
-                                    val takeFlags = android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION
-                                    contentResolver.takePersistableUriPermission(uri, takeFlags)
-                                } catch (e: Exception) {
-                                    e.printStackTrace()
-                                }
-                                val fileName = getFileNameFromUri(uri) ?: tr(
-                                    "사용자 음원 (${System.currentTimeMillis() % 1000})",
-                                    "Custom Sound (${System.currentTimeMillis() % 1000})"
-                                )
-                                viewModel.addCustomSound(fileName, uri.toString())
-                                addedCount++
-                            }
-                            Toast.makeText(
-                                this,
-                                tr("${addedCount}개의 음원 추가 완료", "Added $addedCount sound(s)"),
-                                Toast.LENGTH_SHORT
-                            ).show()
-                        }
-                    }
-
                     val playUpdateUiState by playUpdateController.uiState.collectAsStateWithLifecycle()
 
-                    MainLayout(
+                    com.example.ui.features.navigation.NavigationShellHost(
+                        activity = this@MainActivity,
                         viewModel = viewModel,
-                        onSelectCustomAudioFile = { audioPickerLauncher.launch("audio/*") },
-                        initialPendingRestoreUri = pendingRestoreUri,
+                        pendingRestoreUri = pendingRestoreUri,
                         onClearPendingRestoreUri = { pendingRestoreUri = null },
-                        onOpenAddScheduleDialog = {
-                            PlaybackLogger.logEventIfEnabled(this@MainActivity, "UI_INTERACTION_OPEN_ADD_SCHEDULE", "알람 추가 창 열기")
-                            editingSchedule = null
-                            showScheduleDialog = true
-                        },
-                        onOpenAddGroupDialog = {
-                            PlaybackLogger.logEventIfEnabled(this@MainActivity, "UI_INTERACTION_OPEN_ADD_GROUP", "그룹 추가 창 열기")
-                            editingGroup = null
-                            showGroupDialog = true
-                        },
-                        onClickEditSchedule = { schedule ->
-                            PlaybackLogger.logEventIfEnabled(this@MainActivity, "UI_INTERACTION_OPEN_EDIT_SCHEDULE", "알람 편집 창 열기 (ID: ${schedule.id})")
-                            editingSchedule = schedule
-                            showScheduleDialog = true
-                        },
-                        onClickEditGroup = { group ->
-                            PlaybackLogger.logEventIfEnabled(this@MainActivity, "UI_INTERACTION_OPEN_EDIT_GROUP", "그룹 편집 창 열기 (ID: ${group.id})")
-                            editingGroup = group
-                            showGroupDialog = true
-                        },
                         playUpdateUiState = playUpdateUiState,
                         onCheckForPlayUpdate = {
                             playUpdateController.checkForUpdate(
@@ -298,90 +247,6 @@ class MainActivity : ComponentActivity() {
                             playUpdateController.openPlayStoreListing(this@MainActivity)
                         }
                     )
-
-                    // Edit / Add Schedule Dialog
-                    if (showScheduleDialog) {
-                        val groups by viewModel.allGroups.collectAsState()
-                        val customSounds by viewModel.allCustomSounds.collectAsState()
-                        val isTestingSound by viewModel.isTestingSound.collectAsState()
-                        val selectedGroupFilter by viewModel.selectedGroupFilter.collectAsState()
-                        val rememberedTemplate = viewModel.getRememberedScheduleTemplate()
-                        val defaultVibrate by viewModel.defaultVibrate.collectAsState()
-                        val defaultVolume by viewModel.defaultVolume.collectAsState()
-                        val autoSelectAmPmInEditor by viewModel.autoSelectAmPmInEditor.collectAsState()
-                        val showBtMacInEditor by viewModel.showBtMacInEditor.collectAsState()
-                        val logCategoryAlarmEdit by viewModel.logCategoryAlarmEdit.collectAsState()
-                        val templateSchedule = if (rememberedTemplate != null) {
-                            if (selectedGroupFilter != null) rememberedTemplate.copy(groupId = selectedGroupFilter) else rememberedTemplate
-                        } else null
-                        EditScheduleDialog(
-                            schedule = editingSchedule,
-                            groups = groups,
-                            customSounds = customSounds,
-                            isTestingSound = isTestingSound,
-                            templateSchedule = templateSchedule,
-                            defaultVibrate = defaultVibrate,
-                            defaultVolume = defaultVolume,
-                            autoSelectAmPmInEditor = autoSelectAmPmInEditor,
-                            showBtMacInEditor = showBtMacInEditor,
-                            logCategoryAlarmEdit = logCategoryAlarmEdit,
-                            onLogEvent = { message -> 
-                                PlaybackLogger.logEventIfEnabled(applicationContext, "ALARM_EDIT: $message")
-                            },
-                            initialGroupId = selectedGroupFilter,
-                            onTestPlaySound = { uri, vol, dev -> viewModel.testPlaySound(uri, vol, dev) },
-                            onStopTestSound = { viewModel.stopTestSound() },
-                            onSelectCustomFile = { audioPickerLauncher.launch("audio/*") },
-                            onSave = { savedSchedule ->
-                                viewModel.saveSchedule(savedSchedule)
-                                showScheduleDialog = false
-                            },
-                            onDelete = { scheduleToDelete ->
-                                viewModel.deleteSchedule(scheduleToDelete)
-                                showScheduleDialog = false
-                            },
-                            onDismiss = { showScheduleDialog = false }
-                        )
-                    }
-
-                    // Edit / Add Group Dialog
-                    if (showGroupDialog) {
-                        val allSchedulesList by viewModel.allSchedules.collectAsState()
-                        val filteredSchedules = editingGroup?.let { g ->
-                            allSchedulesList.filter { it.groupId == g.id }
-                        } ?: emptyList()
-                        EditGroupDialog(
-                            group = editingGroup,
-                            groupSchedules = filteredSchedules,
-                            onSave = { savedGroup, schedulesToSync ->
-                                viewModel.saveGroup(savedGroup, schedulesToSync)
-                                showGroupDialog = false
-                            },
-                            onDelete = { groupToDelete ->
-                                viewModel.deleteGroup(groupToDelete)
-                                showGroupDialog = false
-                            },
-                            onDismiss = { showGroupDialog = false }
-                        )
-                    }
-
-                    // Active Sound Playback Overlay Dialog
-                    activePlayback?.let { playback ->
-                        var userDismissedActiveDialog by remember(playback.title, playback.soundTitle) { mutableStateOf(false) }
-                        val isSnoozing by viewModel.isSnoozing.collectAsState()
-                        val snoozeEndTime by viewModel.snoozeEndTime.collectAsState()
-
-                        if (!userDismissedActiveDialog) {
-                            ActivePlaybackDialog(
-                                title = playback.title,
-                                soundTitle = playback.soundTitle,
-                                isSnoozing = isSnoozing,
-                                snoozeEndTime = snoozeEndTime,
-                                onDismiss = { userDismissedActiveDialog = true }
-                            )
-                        }
-                    }
-
                 }
             }
             }

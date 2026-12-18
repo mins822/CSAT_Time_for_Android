@@ -51,10 +51,16 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.runtime.getValue
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.features.schedule.ScheduleViewModel
 import com.example.ui.utils.ViscoelasticAnimatedVisibility
 import com.example.ui.utils.ViscoelasticRippleIndication
+import com.example.utils.DDayCalculator
 import com.example.utils.tr
+import java.util.Locale
 
 /**
  * 전체 서비스 상단 헤더:
@@ -560,35 +566,352 @@ internal fun LearningManagementPlaceholderPane(
 }
 
 /**
- * 일정 관리 하위 구조 진입 시 표시되는 구조 안내 패널.
+ * 일정 관리 하위 구조 진입 시 표시되는 1단계 실데이터 연동 패널.
+ * - D-Day: 기존 `sound_groups` 중 `cardDisplayMode == "D_DAY"` 항목과 공용 `DDayCalculator`를 표시
+ * - 일정 알림: 기존 `sound_schedules` 목록과 활성 상태를 표시
+ * - 시험·모의고사 일정: `reservationType == "BELL"`이면서 단발 날짜(`oneTimeDate`)가 지정된 예약을 표시
+ * - 수업·학원 / 개인 일정: 1단계 구조 안내 + 예약 관리 바로가기 제공
  */
 @Composable
 internal fun ScheduleManagementPlaceholderPane(
     item: ScheduleManagementItemId,
     cardShape: Shape,
-    onOpenReservation: () -> Unit
+    onOpenReservation: () -> Unit,
+    scheduleViewModel: ScheduleViewModel = viewModel()
 ) {
-    val showReservationShortcut = item == ScheduleManagementItemId.SCHEDULE_ALERTS
-    StructuredServicePlaceholderPane(
-        id = "schedule_placeholder_${item.name}",
-        title = item.localizedTitle(),
-        subtitle = item.localizedShortDescription(),
-        icon = item.icon,
-        descriptionText = if (showReservationShortcut) {
-            tr(
-                "일정별 알림 및 사전 알림 구조 영역입니다. 아래 버튼으로 기존 시간별 사운드·타종 예약 화면을 바로 열 수 있습니다.",
-                "This area manages schedule alerts and reminders. You can also jump directly to the existing sound & bell schedule manager below."
-            )
-        } else {
-            tr(
-                "현재 단계에서는 일정 관리 서비스 진입 구조만 제공됩니다. 세부 일정 기능은 이후 작업에서 연결됩니다.",
-                "This area currently defines the navigation entry structure for Schedule Management. Detailed features will be added in a separate task."
-            )
-        },
-        cardShape = cardShape,
-        actionLabel = if (showReservationShortcut) tr("예약 관리 화면 열기", "Open Schedule Manager") else null,
-        onActionClick = if (showReservationShortcut) onOpenReservation else null
-    )
+    val dDayGroups by scheduleViewModel.dDayGroups.collectAsStateWithLifecycle()
+    val allSchedules by scheduleViewModel.allSchedules.collectAsStateWithLifecycle()
+    val examBellSchedules by scheduleViewModel.examBellSchedules.collectAsStateWithLifecycle()
+
+    val id = "schedule_placeholder_${item.name}"
+    val isDarkCard = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val rowSurfaceColor = if (isDarkCard) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.035f)
+
+    SettingsClothCard(
+        id = id,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag(id),
+        shape = cardShape,
+        clothShape = ClothLiftShape.RoundedRect(40.dp),
+        lift = 0.98f,
+        verticalArrangement = Arrangement.Top
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(24.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .settingsClothPill(
+                            id = "${id}_icon",
+                            lift = 0.50f,
+                            shape = ClothLiftShape.Circle
+                        )
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.surface),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = item.icon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Column {
+                    Text(
+                        text = item.localizedTitle(),
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Text(
+                        text = item.localizedShortDescription(),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            when (item) {
+                ScheduleManagementItemId.D_DAY -> {
+                    if (dDayGroups.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = rowSurfaceColor,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = tr(
+                                    "등록된 D-Day 그룹이 없습니다. 예약·그룹 관리에서 카드 표시 모드를 D-Day로 설정하면 이 화면에 자동 연동됩니다.",
+                                    "No D-Day groups yet. Set a group's display mode to D-Day in Schedule Manager and it will appear here automatically."
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    } else {
+                        dDayGroups.forEach { group ->
+                            val targetDate = group.targetDate.orEmpty()
+                            val dDay = remember(targetDate) { DDayCalculator.compute(targetDate) }
+                            val displayTitle = group.dDayTitle?.takeIf { it.isNotBlank() } ?: group.name
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = rowSurfaceColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("schedule_dday_item_${group.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = displayTitle,
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = dDay.formattedDate,
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = dDay.badgeText,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ScheduleManagementItemId.SCHEDULE_ALERTS -> {
+                    val activeCount = allSchedules.count { it.isEnabled }
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = rowSurfaceColor,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (allSchedules.isEmpty()) {
+                                tr(
+                                    "등록된 예약 알림이 없습니다. 아래 버튼으로 사운드·타종 예약을 추가해 보세요.",
+                                    "No scheduled alerts yet. Open Schedule Manager below to add sound or bell alerts."
+                                )
+                            } else {
+                                tr(
+                                    "등록된 예약 ${allSchedules.size}건 중 ${activeCount}건이 활성화되어 있습니다.",
+                                    "$activeCount of ${allSchedules.size} scheduled alerts are active."
+                                )
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                    allSchedules.take(8).forEach { schedule ->
+                        val timeLabel = String.format(Locale.US, "%02d:%02d", schedule.hour, schedule.minute)
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = rowSurfaceColor,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("schedule_alert_item_${schedule.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = schedule.title.ifBlank { tr("예약 알림", "Scheduled Alert") },
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                    Text(
+                                        text = buildString {
+                                            append(timeLabel)
+                                            if (!schedule.oneTimeDate.isNullOrBlank()) {
+                                                append(" · ")
+                                                append(schedule.oneTimeDate)
+                                            }
+                                        },
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Text(
+                                    text = if (schedule.isEnabled) tr("활성", "ON") else tr("꺼짐", "OFF"),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = if (schedule.isEnabled) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            }
+                        }
+                    }
+                }
+
+                ScheduleManagementItemId.EXAM_MOCK_SCHEDULE -> {
+                    if (examBellSchedules.isEmpty()) {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = rowSurfaceColor,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = tr(
+                                    "날짜가 지정된 모의고사·시험 타종 예약이 없습니다. 예약 관리에서 타종 예약에 시험 날짜를 지정하면 여기에 표시됩니다.",
+                                    "No date-specific exam bell schedules yet. Create a one-time Bell reservation in Schedule Manager to see it here."
+                                ),
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.padding(16.dp)
+                            )
+                        }
+                    } else {
+                        examBellSchedules.forEach { schedule ->
+                            val dateStr = schedule.oneTimeDate.orEmpty()
+                            val dDay = remember(dateStr) { DDayCalculator.compute(dateStr) }
+                            val timeLabel = String.format(Locale.US, "%02d:%02d", schedule.hour, schedule.minute)
+                            Surface(
+                                shape = RoundedCornerShape(20.dp),
+                                color = rowSurfaceColor,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("schedule_exam_item_${schedule.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 14.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = schedule.title.ifBlank { tr("시험 타종 예약", "Exam Bell Schedule") },
+                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                            color = MaterialTheme.colorScheme.onSurface,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "$dateStr · $timeLabel",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    Spacer(modifier = Modifier.width(12.dp))
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+                                    ) {
+                                        Text(
+                                            text = dDay.badgeText,
+                                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE,
+                ScheduleManagementItemId.PERSONAL_SCHEDULE -> {
+                    Surface(
+                        shape = RoundedCornerShape(20.dp),
+                        color = rowSurfaceColor,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text(
+                            text = if (item == ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE) {
+                                tr(
+                                    "요일별 수업·학원 시간표 전용 기능은 다음 스키마 단계에서 확장됩니다. 현재는 예약 관리에서 요일 반복 알림으로 등록할 수 있습니다.",
+                                    "Dedicated weekly class timetables will expand in the next schema stage. For now, you can register repeating weekday alerts in Schedule Manager."
+                                )
+                            } else {
+                                tr(
+                                    "개인 일정 전용 캘린더는 다음 스키마 단계에서 확장됩니다. 현재는 예약 관리에서 날짜 지정 알림으로 등록할 수 있습니다.",
+                                    "Personal calendar entries will expand in the next schema stage. For now, you can create dated reminders in Schedule Manager."
+                                )
+                            },
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(16.dp)
+                        )
+                    }
+                }
+            }
+
+            SettingsClothSubTile(
+                id = "${id}_action_btn",
+                onClick = onOpenReservation,
+                shape = CircleShape,
+                clothShape = ClothLiftShape.Pill,
+                lift = 0.58f,
+                isSelected = true,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .testTag("${id}_action_btn")
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.Center,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(18.dp)
+                    )
+                    Spacer(modifier = Modifier.width(8.dp))
+                    Text(
+                        text = tr("예약 관리 화면 열기", "Open Schedule Manager"),
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable

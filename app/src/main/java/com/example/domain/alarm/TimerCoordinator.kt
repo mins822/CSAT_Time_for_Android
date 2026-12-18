@@ -68,6 +68,7 @@ object TimerCoordinator {
 
     private val ownerLock = Any()
     private val attachedViewModelTokens = linkedSetOf<String>()
+    private val executionCapableTokens = linkedSetOf<String>()
 
     @Volatile
     private var activeSessionOwnerToken: String? = null
@@ -98,10 +99,30 @@ object TimerCoordinator {
     fun hasAnyActiveSession(): Boolean =
         _isCsatTimerActive.value || _hasRuntimeSessionActive.value
 
-    fun attachViewModel(ownerToken: String) {
+    fun attachViewModel(ownerToken: String, canExecuteSession: Boolean = true) {
         synchronized(ownerLock) {
             attachedViewModelTokens.add(ownerToken)
+            if (canExecuteSession) {
+                executionCapableTokens.add(ownerToken)
+            } else {
+                executionCapableTokens.remove(ownerToken)
+            }
             _isCsatViewModelAttached.value = attachedViewModelTokens.isNotEmpty()
+        }
+    }
+
+    fun setViewModelExecutionCapable(ownerToken: String, canExecuteSession: Boolean) {
+        synchronized(ownerLock) {
+            if (canExecuteSession) {
+                if (attachedViewModelTokens.contains(ownerToken)) {
+                    executionCapableTokens.add(ownerToken)
+                }
+            } else {
+                executionCapableTokens.remove(ownerToken)
+                if (activeSessionOwnerToken == ownerToken) {
+                    activeSessionOwnerToken = executionCapableTokens.lastOrNull()
+                }
+            }
         }
     }
 
@@ -111,8 +132,9 @@ object TimerCoordinator {
      */
     fun detachViewModel(ownerToken: String): Boolean = synchronized(ownerLock) {
         attachedViewModelTokens.remove(ownerToken)
+        executionCapableTokens.remove(ownerToken)
         if (activeSessionOwnerToken == ownerToken) {
-            activeSessionOwnerToken = attachedViewModelTokens.lastOrNull()
+            activeSessionOwnerToken = executionCapableTokens.lastOrNull()
         }
         val noneLeft = attachedViewModelTokens.isEmpty()
         _isCsatViewModelAttached.value = !noneLeft
@@ -123,9 +145,24 @@ object TimerCoordinator {
         attachedViewModelTokens.size
     }
 
+    /**
+     * 타종 예약 트리거를 포그라운드에서 실행할 수 있는 소유자 ViewModel이 있는지 반환합니다.
+     * 설정 전용 화면만 열려 있으면 false를 반환하여 백그라운드 서비스([com.example.alarm.TimerWakeLockService])로
+     * 안전하게 위임되도록 합니다.
+     */
+    fun hasSessionHandler(): Boolean = synchronized(ownerLock) {
+        val currentOwner = activeSessionOwnerToken
+        if (currentOwner != null) {
+            executionCapableTokens.contains(currentOwner)
+        } else {
+            executionCapableTokens.isNotEmpty()
+        }
+    }
+
     fun claimSessionOwner(ownerToken: String) {
         synchronized(ownerLock) {
             attachedViewModelTokens.add(ownerToken)
+            executionCapableTokens.add(ownerToken)
             activeSessionOwnerToken = ownerToken
             _isCsatViewModelAttached.value = true
         }
@@ -148,14 +185,17 @@ object TimerCoordinator {
 
     /**
      * T2: 여러 Activity의 ViewModel이 동시에 명령 Flow를 수집할 때
-     * 단일 소유자 ViewModel만 명령을 처리·소비하도록 판별합니다.
+     * 단일 실행 가능 소유자 ViewModel만 명령을 처리·소비하도록 판별합니다.
      */
     fun canHandleSessionCommand(ownerToken: String): Boolean = synchronized(ownerLock) {
+        if (attachedViewModelTokens.contains(ownerToken) && !executionCapableTokens.contains(ownerToken)) {
+            return false
+        }
         val currentOwner = activeSessionOwnerToken
         if (currentOwner != null) {
             currentOwner == ownerToken
         } else {
-            attachedViewModelTokens.isEmpty() || attachedViewModelTokens.lastOrNull() == ownerToken
+            executionCapableTokens.isEmpty() || executionCapableTokens.lastOrNull() == ownerToken
         }
     }
 
@@ -187,13 +227,14 @@ object TimerCoordinator {
     }
 
     fun triggerBellReservation(context: Context, trigger: BellReservationTrigger) {
+        val hasHandler = hasSessionHandler()
         PlaybackLogger.logEventIfEnabled(
             context,
             "BELL_RESERVATION_AUTO_START",
-            "타종 예약 자동 시작 트리거: id=${trigger.scheduleId}, title=${trigger.title}, startNodeId=${trigger.startNodeId ?: "처음부터"}, attached=${_isCsatViewModelAttached.value}"
+            "타종 예약 자동 시작 트리거: id=${trigger.scheduleId}, title=${trigger.title}, startNodeId=${trigger.startNodeId ?: "처음부터"}, attached=${_isCsatViewModelAttached.value}, hasSessionHandler=$hasHandler"
         )
         requestBellTabFocus()
-        if (_isCsatViewModelAttached.value) {
+        if (hasHandler) {
             val sent = _bellReservationChannel.trySend(trigger).isSuccess
             if (sent) return
         }
@@ -271,6 +312,7 @@ object TimerCoordinator {
     fun resetCoordinatorStateForTesting() {
         synchronized(ownerLock) {
             attachedViewModelTokens.clear()
+            executionCapableTokens.clear()
             activeSessionOwnerToken = null
         }
         _isCsatViewModelAttached.value = false

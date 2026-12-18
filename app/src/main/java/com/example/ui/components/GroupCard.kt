@@ -1057,38 +1057,8 @@ private fun calculateDDay(targetDateStr: String?, isKorean: Boolean): Pair<Strin
 }
 
 private fun computeDDay(targetDateStr: String): Pair<String, String> {
-    try {
-        val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.getDefault())
-        sdf.isLenient = false
-        val targetDate = sdf.parse(targetDateStr) ?: return "D-DAY" to targetDateStr
-
-        val todayCal = Calendar.getInstance().apply {
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-        val targetCal = Calendar.getInstance().apply {
-            time = targetDate
-            set(Calendar.HOUR_OF_DAY, 0)
-            set(Calendar.MINUTE, 0)
-            set(Calendar.SECOND, 0)
-            set(Calendar.MILLISECOND, 0)
-        }
-
-        val diffMillis = targetCal.timeInMillis - todayCal.timeInMillis
-        val diffDays = (diffMillis / (1000 * 60 * 60 * 24)).toInt()
-
-        val dDayText = when {
-            diffDays == 0 -> "D-DAY"
-            diffDays > 0 -> "D-$diffDays"
-            else -> "D+${-diffDays}"
-        }
-        val formattedTarget = SimpleDateFormat("yyyy.MM.dd", Locale.getDefault()).format(targetDate)
-        return dDayText to formattedTarget
-    } catch (e: Exception) {
-        return "D-DAY" to targetDateStr
-    }
+    val result = com.example.utils.DDayCalculator.compute(targetDateStr)
+    return result.badgeText to result.formattedDate
 }
 
 private fun formatNextAlarmFromSummary(summary: GroupCardSummary, isKorean: Boolean): Pair<String, String> {

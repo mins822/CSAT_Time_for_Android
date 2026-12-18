@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!--
+        Macrobenchmark 전용 매니페스트 오버라이드 (설계서 §1·§10).
+        release / debug 빌드에서는 exported="false"를 유지하고,
+        benchmark 빌드 타입에서만 독립 Activity 직접 콜드 스타트 측정을 허용합니다.
+    -->
+    <application>
+        <activity
+            android:name="com.mins822.csattime.bell.BellActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.stopwatch.StopwatchActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.allservices.AllServicesActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.search.SearchActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.navigation.NavigationActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.bellmanagement.BellManagementActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.examhall.ExamHallModeActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.bellsound.BellSoundManagementActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.examtimetable.ExamTimetableActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.studyplan.StudyPlanActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.studyrecord.StudyRecordActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.progress.ProgressManagementActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.subject.SubjectManagementActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.examschedule.ExamScheduleActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.classschedule.ClassScheduleActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.personalschedule.PersonalScheduleActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.dday.DdayActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.schedulenotification.ScheduleNotificationActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.reservation.ReservationActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.group.GroupManagementActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+        <activity
+            android:name="com.mins822.csattime.sound.SoundLibraryActivity"
+            android:exported="true"
+            tools:replace="android:exported" />
+    </application>
+</manifest>

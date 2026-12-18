@@ -79,51 +79,148 @@
                 <data android:mimeType="application/x-zip-compressed" />
                 <data android:mimeType="application/octet-stream" />
             </intent-filter>
+
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
         </activity>
 
+        <!-- 기본 기능 (2) -->
         <activity
             android:name="com.mins822.csattime.bell.BellActivity"
             android:exported="false"
-            android:hardwareAccelerated="true" />
-        <activity
-            android:name="com.mins822.csattime.reservation.ReservationActivity"
-            android:exported="false"
-            android:hardwareAccelerated="true" />
-        <activity
-            android:name="com.mins822.csattime.group.GroupManagementActivity"
-            android:exported="false"
-            android:hardwareAccelerated="true" />
-        <activity
-            android:name="com.mins822.csattime.sound.SoundLibraryActivity"
-            android:exported="false"
-            android:hardwareAccelerated="true" />
-        <activity
-            android:name="com.mins822.csattime.exam.ExamOperationActivity"
-            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
         <activity
             android:name="com.mins822.csattime.stopwatch.StopwatchActivity"
             android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
+
+        <!-- 공통 화면 (3) -->
+        <activity
+            android:name="com.mins822.csattime.allservices.AllServicesActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.search.SearchActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.navigation.NavigationActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+
+        <!-- 시험 운영 (4) -->
+        <activity
+            android:name="com.mins822.csattime.bellmanagement.BellManagementActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.examhall.ExamHallModeActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.bellsound.BellSoundManagementActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.examtimetable.ExamTimetableActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+
+        <!-- 학습 관리 (4) -->
         <activity
             android:name="com.mins822.csattime.studyplan.StudyPlanActivity"
             android:exported="false"
-            android:hardwareAccelerated="true" />
-        <activity
-            android:name="com.mins822.csattime.subject.SubjectManagementActivity"
-            android:exported="false"
-            android:hardwareAccelerated="true" />
-        <activity
-            android:name="com.mins822.csattime.progress.ProgressManagementActivity"
-            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
         <activity
             android:name="com.mins822.csattime.studyrecord.StudyRecordActivity"
             android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
         <activity
-            android:name="com.mins822.csattime.schedule.ScheduleManagementActivity"
+            android:name="com.mins822.csattime.progress.ProgressManagementActivity"
             android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.subject.SubjectManagementActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+
+        <!-- 일정 관리 (5) -->
+        <activity
+            android:name="com.mins822.csattime.examschedule.ExamScheduleActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.classschedule.ClassScheduleActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.personalschedule.PersonalScheduleActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.dday.DdayActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.schedulenotification.ScheduleNotificationActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+
+        <!-- 보조 실행 진입점 (예약 · 그룹 관리 · 사운드 보관함) -->
+        <activity
+            android:name="com.mins822.csattime.reservation.ReservationActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.group.GroupManagementActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.sound.SoundLibraryActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
 
         <receiver
@@ -140,6 +237,9 @@
             <intent-filter>
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+                <action android:name="android.intent.action.TIME_SET" />
+                <action android:name="android.intent.action.TIMEZONE_CHANGED" />
+                <action android:name="android.app.action.SCHEDULE_EXACT_ALARM_PERMISSION_STATE_CHANGED" />
             </intent-filter>
         </receiver>
 

@@ -2,6 +2,7 @@ package com.mins822.csattime.progress
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -22,11 +23,16 @@ class ProgressManagementActivity : ComponentActivity() {
     private val initialMaterialIdState = mutableStateOf<String?>(null)
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen().setKeepOnScreenCondition { false }
         super.onCreate(savedInstanceState)
         applyIntentExtras(intent)
 
         setContent {
-            FeatureActivityHost(activity = this) {
+            FeatureActivityHost(
+                activity = this,
+                requires = setOf(com.example.data.local.AppContainer.Need.LEARNING),
+                shaders = setOf(com.example.ui.ShaderKind.AMBIENT, com.example.ui.ShaderKind.CLOTH_LIFT)
+            ) {
                 val allDisplayMode by studyViewModel.progressAllDisplayMode.collectAsStateWithLifecycle()
                 val primaryFirstType by studyViewModel.progressPrimaryFirstType.collectAsStateWithLifecycle()
 

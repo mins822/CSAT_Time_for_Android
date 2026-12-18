@@ -1,6 +1,7 @@
 package com.mins822.csattime.studyrecord
 
 import android.os.Bundle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import com.example.ui.AllServicesActivityLauncher
@@ -13,9 +14,14 @@ import com.example.ui.screens.StudyRecordStandaloneScreen
  */
 class StudyRecordActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen().setKeepOnScreenCondition { false }
         super.onCreate(savedInstanceState)
         setContent {
-            FeatureActivityHost(activity = this) {
+            FeatureActivityHost(
+                activity = this,
+                requires = setOf(com.example.data.local.AppContainer.Need.LEARNING),
+                shaders = setOf(com.example.ui.ShaderKind.AMBIENT, com.example.ui.ShaderKind.CLOTH_LIFT)
+            ) {
                 StudyRecordStandaloneScreen(
                     onBack = { finish() },
                     onOpenSubjectManagement = { subjectId ->

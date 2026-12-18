@@ -58,6 +58,7 @@ import kotlinx.coroutines.launch
 fun ExamOperationStandaloneScreen(
     initialItem: ExamOperationItemId,
     initialInfoSectionIndex: Int = -1,
+    examOperationViewModel: com.example.ui.features.exam.ExamOperationViewModel = viewModel(),
     onBack: () -> Unit,
     onOpenSoundLibrary: () -> Unit,
     onJumpToBellTab: () -> Unit,
@@ -71,11 +72,16 @@ fun ExamOperationStandaloneScreen(
     val soundViewModel: SoundViewModel = viewModel()
     val timerVm: CsatTimerViewModel = viewModel()
     val csatState by timerVm.uiState.collectAsStateWithLifecycle()
-    val allCustomSounds by soundViewModel.allCustomSounds.collectAsStateWithLifecycle(emptyList())
+    val allCustomSounds by examOperationViewModel.allCustomSounds.collectAsStateWithLifecycle()
     val audioStreamUsageMode by soundViewModel.audioStreamUsageMode.collectAsStateWithLifecycle()
-    val defaultVolume by soundViewModel.defaultVolume.collectAsStateWithLifecycle()
+    val defaultVolume by examOperationViewModel.defaultVolume.collectAsStateWithLifecycle()
     val isTestingSound by soundViewModel.isTestingSound.collectAsStateWithLifecycle()
-    val developerModeEnabled by soundViewModel.developerModeEnabled.collectAsStateWithLifecycle()
+    val developerModeEnabled by examOperationViewModel.developerModeEnabled.collectAsStateWithLifecycle()
+
+    LaunchedEffect(initialItem) {
+        examOperationViewModel.setActiveExamItem(initialItem)
+        timerVm.setExecutionCapable(initialItem == ExamOperationItemId.EXAM_HALL_MODE)
+    }
 
     LaunchedEffect(allCustomSounds) {
         timerVm.syncCustomSounds(allCustomSounds)
@@ -497,12 +503,19 @@ fun StudyRecordStandaloneScreen(
 @Composable
 fun ScheduleManagementStandaloneScreen(
     initialItem: ScheduleManagementItemId,
+    scheduleViewModel: com.example.ui.features.schedule.ScheduleViewModel = viewModel(),
     onBack: () -> Unit,
     onOpenReservation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val cardShape = remember { RoundedCornerShape(40.dp) }
     val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    val activeItem by scheduleViewModel.activeScheduleItem.collectAsStateWithLifecycle()
+
+    LaunchedEffect(initialItem) {
+        scheduleViewModel.setActiveScheduleItem(initialItem)
+    }
+
     BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_schedule_management_screen")) {
         val scrollState = rememberScrollState()
         BindScrollToClothTracker(scrollState.isScrollInProgress)
@@ -514,17 +527,18 @@ fun ScheduleManagementStandaloneScreen(
         ) {
             TopSafeZoneSpacer()
             AllServicesSubDetailHeader(
-                title = initialItem.localizedTitle(),
-                subtitle = initialItem.localizedShortDescription(),
-                icon = initialItem.icon,
+                title = activeItem.localizedTitle(),
+                subtitle = activeItem.localizedShortDescription(),
+                icon = activeItem.icon,
                 showBackButton = true,
                 onBack = onBack
             )
             Spacer(modifier = Modifier.height(18.dp))
             ScheduleManagementPlaceholderPane(
-                item = initialItem,
+                item = activeItem,
                 cardShape = cardShape,
-                onOpenReservation = onOpenReservation
+                onOpenReservation = onOpenReservation,
+                scheduleViewModel = scheduleViewModel
             )
             Spacer(modifier = Modifier.height(36.dp))
         }

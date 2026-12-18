@@ -18,8 +18,9 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.util.Log
 import androidx.core.app.NotificationCompat
-import com.example.MainActivity
 import com.example.R
+import com.example.ui.EntryIntents
+import com.example.ui.FeatureEntry
 import com.example.domain.alarm.TimerCoordinator
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
@@ -734,23 +735,15 @@ class TimerWakeLockService : Service() {
     }
 
     private fun initNotificationResourceCache() {
-        cachedPendingOpenBell = PendingIntent.getActivity(
-            this,
-            41030,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_OPEN_TAB, 1)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        cachedPendingOpenBell = EntryIntents.pending(
+            context = this,
+            entry = FeatureEntry.BELL,
+            requestCode = 41030
         )
-        cachedPendingOpenStopwatch = PendingIntent.getActivity(
-            this,
-            41034,
-            Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_OPEN_TAB, 2)
-            },
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        cachedPendingOpenStopwatch = EntryIntents.pending(
+            context = this,
+            entry = FeatureEntry.STOPWATCH,
+            requestCode = 41034
         )
         cachedPendingTogglePause = PendingIntent.getService(
             this,
@@ -889,9 +882,9 @@ class TimerWakeLockService : Service() {
                 stopStandaloneBackgroundBellSequence(stopAudio = true)
                 if (currentIsStopwatchMode) {
                     runCatching {
-                        com.example.data.local.AppContainer.get(applicationContext)
-                            .timerRuntimeController
-                            .launchCancelStopwatch()
+                        val container = com.example.data.local.AppContainer.get(applicationContext)
+                        container.ensureAsync(com.example.data.local.AppContainer.Need.TIMER_SESSION)
+                        container.timerRuntimeController.launchCancelStopwatch()
                     }
                 }
                 TimerCoordinator.setCsatTimerActive(false)
@@ -1292,7 +1285,8 @@ class TimerWakeLockService : Service() {
         val canPostPromoted = LiveUpdateSupport.canPostPromotedNotificationsSafely(nm)
         val hasPromotableChars = LiveUpdateSupport.hasPromotableCharacteristicsSafely(notification)
         val isFlagPromoted = isCurrentlyPromotedOngoing(this)
-        val issues = AlarmExecutionService.verifyLiveUpdateReadiness(this, notification, CHANNEL_ID)
+        val activeChannelId = if (currentIsStopwatchMode) NotificationSpec.CHANNEL_STOPWATCH_LIVE else CHANNEL_ID
+        val issues = AlarmExecutionService.verifyLiveUpdateReadiness(this, notification, activeChannelId)
         lastTimerReadinessIssues = issues
         val summary = if (issues.isEmpty()) "PASS" else "FAIL(${issues.size}: ${issues.joinToString(", ")})"
         val deviceProfile = LiveUpdateLogcatInspector.collectDeviceSystemProfile(this)
@@ -1304,7 +1298,7 @@ class TimerWakeLockService : Service() {
         LiveUpdateLogcatInspector.scheduleDelayedPromotionVerification(
             context = this,
             notificationId = NOTIFICATION_ID,
-            channelId = CHANNEL_ID,
+            channelId = activeChannelId,
             sourceTag = "TimerWakeLockService",
             postedNotification = notification,
             initialFlagPromoted = isFlagPromoted,
@@ -1331,33 +1325,7 @@ class TimerWakeLockService : Service() {
     }
 
     private fun ensureNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val nm = notificationManager ?: getSystemService(Context.NOTIFICATION_SERVICE) as? NotificationManager ?: return
-            runCatching {
-                if (nm.getNotificationChannel(LEGACY_CHANNEL_ID) != null) {
-                    nm.deleteNotificationChannel(LEGACY_CHANNEL_ID)
-                }
-            }
-            val existing = nm.getNotificationChannel(CHANNEL_ID)
-            if (existing == null) {
-                // Android 16 Live Update 권장 중요도: IMPORTANCE_DEFAULT (IMPORTANCE_LOW 이상 필수, 무음/무진동)
-                val channel = NotificationChannel(
-                    CHANNEL_ID,
-                    tr("수능 타이머 실시간 정보 (Live Update)", "CSAT Timer Live Updates"),
-                    NotificationManager.IMPORTANCE_DEFAULT
-                ).apply {
-                    description = tr(
-                        "실행 중인 수능 타종 타이머 카운트다운 및 진행 상태를 상태바 칩과 잠금화면에 표시합니다.",
-                        "Shows live CSAT bell timer countdown and progress in the status bar chip and lock screen."
-                    )
-                    setShowBadge(false)
-                    enableVibration(false)
-                    setSound(null, null)
-                    lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-                }
-                nm.createNotificationChannel(channel)
-            }
-        }
+        NotificationChannels.ensureAll(this)
     }
 
     private fun isLiveNotificationsEnabled(): Boolean {
@@ -1399,13 +1367,14 @@ class TimerWakeLockService : Service() {
         val iconPause = cachedIconPause ?: Icon.createWithResource(this, android.R.drawable.ic_media_pause)
         val iconCancel = cachedIconCancel ?: Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel)
 
+        val activeChannelId = if (currentIsStopwatchMode) NotificationSpec.CHANNEL_STOPWATCH_LIVE else CHANNEL_ID
         if (Build.VERSION.SDK_INT >= 34) {
             val formattedTitle = CsatLiveUpdateBuilder.formatTitleWithChronometerSeparation(
                 title = safeTitle,
                 isLiveUpdate = applyLiveUpdate && Build.VERSION.SDK_INT >= 36,
                 isChronometerShown = activeChronometerRunning
             )
-            val builder = Notification.Builder(this, CHANNEL_ID)
+            val builder = Notification.Builder(this, activeChannelId)
                 .setSmallIcon(R.drawable.ic_notification)
                 .setContentTitle(formattedTitle)
                 .setContentText(safeContent)
@@ -1546,7 +1515,7 @@ class TimerWakeLockService : Service() {
         }
 
         // Android 13 이하 하위 호환 알림
-        val compat = NotificationCompat.Builder(this, CHANNEL_ID)
+        val compat = NotificationCompat.Builder(this, activeChannelId)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(safeTitle)
             .setContentText(safeContent)

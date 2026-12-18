@@ -1,6 +1,5 @@
 package com.example.ui
 
-import android.content.Context
 import androidx.activity.ComponentActivity
 import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
@@ -12,7 +11,6 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -34,19 +32,29 @@ import com.example.ui.graphics.VulkanRenderEngine
 import com.example.ui.screens.timer.prewarmCsatMembraneShaderAsync
 import com.example.ui.theme.MyApplicationTheme
 
+enum class ShaderKind {
+    AMBIENT,
+    CLOTH_LIFT,
+    CSAT_MEMBRANE
+}
+
 /**
- * 독립 실행되는 기능별 Activity를 위한 공통 호스트:
- * - MainActivity와 동일한 테마(app_settings), Vulkan GPU/ADPF 프레임 페이싱, Edge-to-Edge를 자동 구성합니다.
+ * 독립 실행되는 기능별 Activity를 위한 공통 호스트 (설계서 §5 진입점별 비용 분리):
+ * - [requires]에 명시된 [AppContainer.Need] 단위만 첫 프레임 이후 선택 초기화합니다.
+ * - [shaders]에 명시된 셰이더 종류만 프리워밍하여 일정·학습 화면에서 타종 셰이더 비용을 제거합니다.
  */
 @Composable
 fun FeatureActivityHost(
     activity: ComponentActivity,
+    requires: Set<AppContainer.Need> = emptySet(),
+    shaders: Set<ShaderKind> = setOf(ShaderKind.AMBIENT, ShaderKind.CLOTH_LIFT),
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
-    val settingsRepo = remember(context) { AppContainer.get(context).appSettingsRepository }
+    val container = remember(context) { AppContainer.get(context) }
+    val settingsRepo = remember(container) { container.appSettingsRepository }
     val themeMode by settingsRepo.themeMode.collectAsStateWithLifecycle()
     val dynamicColorEnabled by settingsRepo.dynamicColorEnabled.collectAsStateWithLifecycle()
 
@@ -55,24 +63,36 @@ fun FeatureActivityHost(
     var targetRefreshRateHz by remember { mutableFloatStateOf(60f) }
     val framePacingController = remember(activity) { VulkanFramePacingController(activity) }
 
-    LaunchedEffect(activity) {
+    LaunchedEffect(activity, requires, shaders) {
         runCatching {
             activity.enableEdgeToEdge()
             targetRefreshRateHz = VulkanRenderEngine.configureVulkanAcceleratedWindow(activity)
             framePacingController.start(targetRefreshRateHz)
         }
         androidx.compose.runtime.withFrameNanos { }
-        runCatching {
-            VulkanRenderEngine.warmUpVulkanShaders(
-                activity,
-                AMBIENT_VULKAN_SHADER_SOURCE,
-                CLOTH_LIFT_VULKAN_SHADER_SOURCE
-            ) { resolvedCaps ->
-                activity.runOnUiThread { vulkanCapabilities = resolvedCaps }
+
+        if (requires.isNotEmpty()) {
+            container.ensureAsync(*requires.toTypedArray())
+        }
+
+        if (shaders.isNotEmpty()) {
+            runCatching {
+                val vulkanSources = buildList {
+                    if (ShaderKind.AMBIENT in shaders) add(AMBIENT_VULKAN_SHADER_SOURCE)
+                    if (ShaderKind.CLOTH_LIFT in shaders) add(CLOTH_LIFT_VULKAN_SHADER_SOURCE)
+                }
+                if (vulkanSources.isNotEmpty()) {
+                    VulkanRenderEngine.warmUpVulkanShaders(
+                        activity,
+                        *vulkanSources.toTypedArray()
+                    ) { resolvedCaps ->
+                        activity.runOnUiThread { vulkanCapabilities = resolvedCaps }
+                    }
+                }
+                if (ShaderKind.CLOTH_LIFT in shaders) prewarmClothLiftShaderAsync()
+                if (ShaderKind.AMBIENT in shaders) prewarmAmbientVulkanShaderAsync()
+                if (ShaderKind.CSAT_MEMBRANE in shaders) prewarmCsatMembraneShaderAsync()
             }
-            prewarmClothLiftShaderAsync()
-            prewarmAmbientVulkanShaderAsync()
-            prewarmCsatMembraneShaderAsync()
         }
     }
 

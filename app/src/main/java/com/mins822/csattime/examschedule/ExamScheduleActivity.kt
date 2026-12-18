@@ -1,0 +1,43 @@
+package com.mins822.csattime.examschedule
+
+import android.os.Bundle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.setContent
+import androidx.activity.viewModels
+import com.example.ui.AllServicesActivityLauncher
+import com.example.ui.FeatureActivityHost
+import com.example.ui.features.schedule.ScheduleViewModel
+import com.example.ui.screens.ScheduleManagementItemId
+import com.example.ui.screens.ScheduleManagementStandaloneScreen
+
+/**
+ * 일정 관리 > 시험 및 모의고사 일정 독립 실행 Activity.
+ * - 패키지 규격: `com.mins822.csattime.examschedule`
+ */
+class ExamScheduleActivity : ComponentActivity() {
+    private val scheduleViewModel: ScheduleViewModel by viewModels()
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen().setKeepOnScreenCondition { false }
+        super.onCreate(savedInstanceState)
+        scheduleViewModel.setActiveScheduleItem(ScheduleManagementItemId.EXAM_MOCK_SCHEDULE)
+
+        setContent {
+            FeatureActivityHost(
+                activity = this,
+                requires = emptySet(),
+                shaders = setOf(com.example.ui.ShaderKind.AMBIENT, com.example.ui.ShaderKind.CLOTH_LIFT)
+            ) {
+                ScheduleManagementStandaloneScreen(
+                    initialItem = ScheduleManagementItemId.EXAM_MOCK_SCHEDULE,
+                    scheduleViewModel = scheduleViewModel,
+                    onBack = { finish() },
+                    onOpenReservation = {
+                        AllServicesActivityLauncher.launchReservation(this)
+                    }
+                )
+            }
+        }
+    }
+}

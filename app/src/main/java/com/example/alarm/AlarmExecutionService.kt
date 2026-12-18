@@ -257,15 +257,13 @@ class AlarmExecutionService : Service() {
     }
 
     private fun setupMediaSession() {
-        val contentIntent = Intent(this, MainActivity::class.java).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-            putExtra(EXTRA_SHOW_ACTIVE_DIALOG, true)
-        }
-        val pendingContentIntent = PendingIntent.getActivity(
-            this,
-            0,
-            contentIntent,
-            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        val pendingContentIntent = com.example.ui.EntryIntents.pending(
+            context = this,
+            entry = com.example.ui.FeatureEntry.RESERVATION,
+            requestCode = 0,
+            extras = android.os.Bundle().apply {
+                putBoolean(EXTRA_SHOW_ACTIVE_DIALOG, true)
+            }
         )
 
         mediaSession = MediaSessionCompat(this, "AlarmExecutionService").apply {
@@ -1740,16 +1738,15 @@ class AlarmExecutionService : Service() {
     }
 
     private fun buildNotification(title: String, soundTitle: String, scheduleId: Long, isInitial: Boolean = false): Notification {
-        if (cachedPendingContentIntent == null) {
-            val contentIntent = Intent(this, MainActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
-                putExtra(EXTRA_SHOW_ACTIVE_DIALOG, true)
-            }
-            cachedPendingContentIntent = PendingIntent.getActivity(
-                this,
-                0,
-                contentIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        if (cachedPendingContentIntent == null || cachedScheduleIdForIntents != scheduleId) {
+            cachedPendingContentIntent = com.example.ui.EntryIntents.pending(
+                context = this,
+                entry = com.example.ui.FeatureEntry.RESERVATION,
+                id = scheduleId.takeIf { it > 0L },
+                requestCode = 0,
+                extras = android.os.Bundle().apply {
+                    putBoolean(EXTRA_SHOW_ACTIVE_DIALOG, true)
+                }
             )
         }
         val pendingContentIntent = cachedPendingContentIntent!!
@@ -1914,7 +1911,7 @@ class AlarmExecutionService : Service() {
                     builder.addAction(Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_popup_sync), actionSnooze10Label, pendingSnooze10Intent).build())
                 }
 
-                if (isInitial) {
+                if (isInitial && NotificationChannels.canUseFullScreenIntentSafely(this)) {
                     builder.setFullScreenIntent(pendingContentIntent, true)
                 }
             } else {
@@ -1992,7 +1989,7 @@ class AlarmExecutionService : Service() {
                     builder.addAction(Notification.Action.Builder(Icon.createWithResource(this, android.R.drawable.ic_popup_sync), actionSnooze10Label, pendingSnooze10Intent).build())
                 }
 
-                if (isInitial) {
+                if (isInitial && NotificationChannels.canUseFullScreenIntentSafely(this)) {
                     builder.setFullScreenIntent(pendingContentIntent, true)
                 }
 
@@ -2182,7 +2179,7 @@ class AlarmExecutionService : Service() {
             builder.addAction(android.R.drawable.ic_popup_sync, actionSnooze10Label, pendingSnooze10Intent)
         }
 
-        if (isInitial) {
+        if (isInitial && NotificationChannels.canUseFullScreenIntentSafely(this)) {
             builder.setFullScreenIntent(pendingContentIntent, true)
         }
 
@@ -2316,55 +2313,7 @@ class AlarmExecutionService : Service() {
     }
 
     private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val notificationManager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
-            
-            val liveUpdateChannel = NotificationChannel(
-                CHANNEL_ID,
-                tr("실시간 정보 (예약, 타이머, 스톱워치)", "Live Updates (Schedules, Timer, Stopwatch)"),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = tr(
-                    "실시간 예약 카운트다운, 타이머, 스톱워치 진행 상태를 상태바 칩으로 표시합니다.",
-                    "Displays live countdowns for schedules, bell timers, and stopwatch in the status bar chip."
-                )
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-
-            val soundChannel = NotificationChannel(
-                CHANNEL_ID_SOUND,
-                tr("사운드 카테고리 (미디어)", "Sound Category (Media)"),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = tr(
-                    "음악 및 미디어 사운드 예약 재생 알림 카테고리입니다.",
-                    "Notification channel for music and media sound schedules."
-                )
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-
-            val notificationCategoryChannel = NotificationChannel(
-                CHANNEL_ID_NOTIFICATION,
-                tr("알림 카테고리 (알림음 및 신호)", "Alert Category (Chimes & Signals)"),
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = tr(
-                    "단발 알림 및 신호음 카테고리입니다.",
-                    "Notification channel for one-shot alerts and signal tones."
-                )
-                setSound(null, null)
-                enableVibration(false)
-                lockscreenVisibility = Notification.VISIBILITY_PUBLIC
-            }
-
-            notificationManager.createNotificationChannel(liveUpdateChannel)
-            notificationManager.createNotificationChannel(soundChannel)
-            notificationManager.createNotificationChannel(notificationCategoryChannel)
-        }
+        NotificationChannels.ensureAll(this)
     }
 
     override fun onDestroy() {

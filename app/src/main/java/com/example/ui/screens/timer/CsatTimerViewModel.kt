@@ -732,6 +732,22 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 )
             )
         }
+        if (_uiState.value.scheduledStartActive) {
+            if (scheduleWatcherJob?.isActive != true) {
+                startScheduleWatcher()
+            }
+        } else {
+            scheduleWatcherJob?.cancel()
+            scheduleWatcherJob = null
+        }
+    }
+
+    /**
+     * 설정 전용 화면에서 생성된 ViewModel이 백그라운드 타종 트리거를 가로채지 않도록
+     * 실행 가능 여부를 명시적으로 설정합니다.
+     */
+    fun setExecutionCapable(capable: Boolean) {
+        TimerCoordinator.setViewModelExecutionCapable(ownerToken, capable)
     }
 
     private fun handleCoordinatorCommand(action: String) {
@@ -1730,6 +1746,10 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 val curSec = cal.get(Calendar.HOUR_OF_DAY) * 3600 + cal.get(Calendar.MINUTE) * 60 + cal.get(Calendar.SECOND)
                 val targetSec = th * 3600 + tm * 60 + ts
                 if (curSec in targetSec..(targetSec + 2)) {
+                    if (!TimerCoordinator.canHandleSessionCommand(ownerToken)) {
+                        delay(3_000L)
+                        continue
+                    }
                     showToast(
                         tr(
                             "예약 시각(${s.scheduledStartHm})이 되어 타이머를 자동 시작합니다.",

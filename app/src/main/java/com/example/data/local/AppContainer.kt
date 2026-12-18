@@ -8,6 +8,7 @@ import com.example.data.repository.ScheduleDraftRepository
 import com.example.data.repository.SoundRepository
 import com.example.data.repository.SubjectManagementRepository
 import com.example.domain.alarm.TimerRuntimeController
+import com.example.ui.screens.timer.CsatSettingsStore
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,21 +30,28 @@ sealed interface LearningDataReadiness {
 }
 
 /**
- * 애플리케이션 전역 공용 DI 컨테이너.
+ * 애플리케이션 전역 공용 DI 컨테이너 (설계서 §5 단계별 지연 초기화).
  *
- * - MainApplication.onCreate() 또는 최초 접근 시 백그라운드(`Dispatchers.IO`)에서 Room DB 초기화,
- *   레거시 JSON 이관(`LegacyProgressImporter`), 활성 타이머 세션 복구(`TimerRuntimeController`)를 비차단으로 실행합니다.
- * - `soundRepository`, `appSettingsRepository`, `scheduleDraftRepository`, `timerRuntimeController`를
- *   싱글턴으로 보관하여 다중 Activity 환경에서도 모든 기능이 동일한 원본과 실행 상태를 공유합니다.
+ * - 0단계([get]): 컨테이너 객체만 반환하며 무거운 IO 초기화(학습 마이그레이션·타이머 세션 복구)를
+ *   무조건 시작하지 않습니다. 알람 수신/위젯 갱신/일정 화면 진입 시 불필요한 학습 초기화를 방지합니다.
+ * - 1단계([ensure] / [ensureAsync]): 진입점이 실제로 요구하는 [Need] 단위만 선택적으로 초기화합니다.
+ *   - [Need.LEARNING]: 레거시 JSON 이관(`LegacyProgressImporter`), 진도/과목 동기화
+ *   - [Need.TIMER_SESSION]: 활성 스톱워치/타이머 세션 복구(`TimerRuntimeController`)
  */
 class AppContainer private constructor(
     context: Context,
     private val db: AppDatabase = AppDatabase.getDatabase(context.applicationContext),
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+    enum class Need {
+        LEARNING,
+        TIMER_SESSION
+    }
+
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
-    private val initMutex = Mutex()
+    private val learningMutex = Mutex()
+    private val timerSessionMutex = Mutex()
 
     val database: AppDatabase
         get() = db
@@ -52,7 +60,7 @@ class AppContainer private constructor(
         AlarmScheduler(appContext)
     }
 
-    // 지연 생성(ensureInitializedAsync 경로에서 즉시 열지 않음)
+    // 지연 생성(get() 호출 시 즉시 열지 않음)
     val soundRepository: SoundRepository by lazy {
         SoundRepository(
             db = db,
@@ -64,6 +72,10 @@ class AppContainer private constructor(
 
     val appSettingsRepository: AppSettingsRepository by lazy {
         AppSettingsRepository(appContext)
+    }
+
+    val csatSettingsStore: CsatSettingsStore by lazy {
+        CsatSettingsStore(appContext)
     }
 
     val scheduleDraftRepository: ScheduleDraftRepository by lazy {
@@ -98,25 +110,51 @@ class AppContainer private constructor(
     val learningReadiness: StateFlow<LearningDataReadiness> = _learningReadiness.asStateFlow()
 
     @Volatile
-    private var initLaunched = false
+    private var learningInitialized = false
 
-    fun ensureInitializedAsync(): AppContainer {
-        if (!initLaunched) {
-            synchronized(this) {
-                if (!initLaunched) {
-                    initLaunched = true
-                    scope.launch {
-                        initializeInternal(ImportMode.NORMAL)
-                    }
-                }
+    @Volatile
+    private var timerSessionInitialized = false
+
+    fun isNeedInitialized(need: Need): Boolean = when (need) {
+        Need.LEARNING -> learningInitialized
+        Need.TIMER_SESSION -> timerSessionInitialized
+    }
+
+    /**
+     * 진입점이 필요로 하는 초기화 단위([Need])만 중복 안전하게 수행합니다.
+     * 이미 완료된 단위는 즉시 반환합니다.
+     */
+    suspend fun ensure(vararg needs: Need) {
+        for (need in needs) {
+            when (need) {
+                Need.TIMER_SESSION -> ensureTimerSessionInternal()
+                Need.LEARNING -> initializeLearningInternal(ImportMode.NORMAL)
+            }
+        }
+    }
+
+    /**
+     * 비차단 백그라운드에서 요청된 [Need] 단위만 선택 초기화합니다.
+     */
+    fun ensureAsync(vararg needs: Need): AppContainer {
+        val pending = needs.filterNot { isNeedInitialized(it) }
+        if (pending.isNotEmpty()) {
+            scope.launch {
+                ensure(*pending.toTypedArray())
             }
         }
         return this
     }
 
+    /**
+     * 기존 호출 호환용 전체 초기화(학습 + 타이머 세션) 비동기 트리거.
+     */
+    fun ensureInitializedAsync(): AppContainer =
+        ensureAsync(Need.TIMER_SESSION, Need.LEARNING)
+
     fun retryInitialization(mode: ImportMode = ImportMode.RETRY_FAILED) {
         scope.launch {
-            initializeInternal(mode)
+            initializeLearningInternal(mode)
         }
     }
 
@@ -124,12 +162,18 @@ class AppContainer private constructor(
         initializeBlockingForWork(mode = if (forceReverify) ImportMode.RETRY_FAILED else ImportMode.NORMAL)
 
     suspend fun initializeBlockingForWork(mode: ImportMode = ImportMode.NORMAL): LearningDataReadiness {
-        initLaunched = true
-        return initializeInternal(mode)
+        ensureTimerSessionInternal()
+        return initializeLearningInternal(mode)
     }
 
-    private suspend fun initializeInternal(mode: ImportMode): LearningDataReadiness = initMutex.withLock {
-        if (mode == ImportMode.NORMAL && _learningReadiness.value is LearningDataReadiness.Ready) {
+    private suspend fun ensureTimerSessionInternal() = timerSessionMutex.withLock {
+        if (timerSessionInitialized) return@withLock
+        runCatching { timerRuntimeController.restoreActiveSessionFromDb() }
+        timerSessionInitialized = true
+    }
+
+    private suspend fun initializeLearningInternal(mode: ImportMode): LearningDataReadiness = learningMutex.withLock {
+        if (mode == ImportMode.NORMAL && learningInitialized && _learningReadiness.value is LearningDataReadiness.Ready) {
             return _learningReadiness.value
         }
         if (mode != ImportMode.VERIFY_ONLY) {
@@ -141,7 +185,6 @@ class AppContainer private constructor(
                 db = db,
                 mode = mode
             )
-            runCatching { timerRuntimeController.restoreActiveSessionFromDb() }
             progressRepository.awaitInitialSync()
             // subjectRepository도 접근하여 Flow 구독 준비
             subjectRepository
@@ -150,6 +193,7 @@ class AppContainer private constructor(
                 importResult = importResult,
                 unresolvedQuarantineCount = unresolved
             )
+            learningInitialized = true
             _learningReadiness.value = ready
             ready
         } catch (t: Throwable) {
@@ -163,11 +207,13 @@ class AppContainer private constructor(
         @Volatile
         private var instance: AppContainer? = null
 
+        /**
+         * 0단계 진입: 싱글턴 객체만 반환하며 무거운 IO 초기화를 자동 실행하지 않습니다.
+         */
         fun get(context: Context): AppContainer {
-            val container = instance ?: synchronized(this) {
+            return instance ?: synchronized(this) {
                 instance ?: AppContainer(context.applicationContext).also { instance = it }
             }
-            return container.ensureInitializedAsync()
         }
 
         fun createForTesting(

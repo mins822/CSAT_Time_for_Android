@@ -3,15 +3,26 @@ package com.example.update
 import android.content.Context
 import androidx.test.core.app.ApplicationProvider
 import com.example.ui.AllServicesActivityLauncher
-import com.mins822.csattime.exam.ExamOperationActivity
+import com.example.ui.screens.ExamOperationItemId
+import com.example.ui.screens.ScheduleManagementItemId
+import com.mins822.csattime.allservices.AllServicesActivity
+import com.mins822.csattime.bell.BellActivity
+import com.mins822.csattime.bellmanagement.BellManagementActivity
+import com.mins822.csattime.bellsound.BellSoundManagementActivity
+import com.mins822.csattime.classschedule.ClassScheduleActivity
+import com.mins822.csattime.dday.DdayActivity
+import com.mins822.csattime.examhall.ExamHallModeActivity
+import com.mins822.csattime.examschedule.ExamScheduleActivity
+import com.mins822.csattime.examtimetable.ExamTimetableActivity
+import com.mins822.csattime.navigation.NavigationActivity
+import com.mins822.csattime.personalschedule.PersonalScheduleActivity
 import com.mins822.csattime.progress.ProgressManagementActivity
-import com.mins822.csattime.schedule.ScheduleManagementActivity
+import com.mins822.csattime.schedulenotification.ScheduleNotificationActivity
+import com.mins822.csattime.search.SearchActivity
 import com.mins822.csattime.stopwatch.StopwatchActivity
 import com.mins822.csattime.studyplan.StudyPlanActivity
 import com.mins822.csattime.studyrecord.StudyRecordActivity
 import com.mins822.csattime.subject.SubjectManagementActivity
-import com.example.ui.screens.ExamOperationItemId
-import com.example.ui.screens.ScheduleManagementItemId
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Test
@@ -21,7 +32,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * 전체 서비스 각 기능 및 스톱워치 독립 Activity 실행 및 인텐트 전달 검증 테스트.
+ * 18개 기능별 독립 Activity 실행 및 인텐트 전달 검증 테스트.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [36])
@@ -31,25 +42,58 @@ class FeatureActivitiesLaunchTest {
     fun allStandaloneFeatureActivities_createSuccessfullyWithExpectedIntents() {
         val context = ApplicationProvider.getApplicationContext<Context>()
 
-        val examIntent = AllServicesActivityLauncher.examOperationIntent(
-            context = context,
-            item = ExamOperationItemId.EXAM_HALL_MODE,
-            infoSectionIndex = 1
-        )
-        assertEquals(ExamOperationItemId.EXAM_HALL_MODE.name, examIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_EXAM_ITEM))
-        Robolectric.buildActivity(ExamOperationActivity::class.java, examIntent).setup().get().also {
+        Robolectric.buildActivity(BellActivity::class.java, AllServicesActivityLauncher.bellIntent(context)).setup().get().also {
             assertNotNull(it)
             it.finish()
         }
 
-        val stopwatchIntent = AllServicesActivityLauncher.stopwatchIntent(context)
-        Robolectric.buildActivity(StopwatchActivity::class.java, stopwatchIntent).setup().get().also {
+        Robolectric.buildActivity(StopwatchActivity::class.java, AllServicesActivityLauncher.stopwatchIntent(context)).setup().get().also {
             assertNotNull(it)
             it.finish()
         }
 
-        val studyPlanIntent = AllServicesActivityLauncher.studyPlanIntent(context)
-        Robolectric.buildActivity(StudyPlanActivity::class.java, studyPlanIntent).setup().get().also {
+        Robolectric.buildActivity(AllServicesActivity::class.java, AllServicesActivityLauncher.allServicesIntent(context)).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        Robolectric.buildActivity(SearchActivity::class.java, AllServicesActivityLauncher.searchIntent(context)).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        Robolectric.buildActivity(NavigationActivity::class.java, AllServicesActivityLauncher.navigationIntent(context)).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val bellMgmtIntent = AllServicesActivityLauncher.examOperationIntent(context, ExamOperationItemId.BELL_MANAGEMENT, infoSectionIndex = 1)
+        assertEquals(ExamOperationItemId.BELL_MANAGEMENT.name, bellMgmtIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_EXAM_ITEM))
+        Robolectric.buildActivity(BellManagementActivity::class.java, bellMgmtIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val examHallIntent = AllServicesActivityLauncher.examOperationIntent(context, ExamOperationItemId.EXAM_HALL_MODE)
+        assertEquals(ExamOperationItemId.EXAM_HALL_MODE.name, examHallIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_EXAM_ITEM))
+        Robolectric.buildActivity(ExamHallModeActivity::class.java, examHallIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val bellSoundIntent = AllServicesActivityLauncher.examOperationIntent(context, ExamOperationItemId.BELL_SOUND_MANAGEMENT)
+        Robolectric.buildActivity(BellSoundManagementActivity::class.java, bellSoundIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val timetableIntent = AllServicesActivityLauncher.examOperationIntent(context, ExamOperationItemId.EXAM_TIMETABLE)
+        Robolectric.buildActivity(ExamTimetableActivity::class.java, timetableIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        Robolectric.buildActivity(StudyPlanActivity::class.java, AllServicesActivityLauncher.studyPlanIntent(context)).setup().get().also {
             assertNotNull(it)
             it.finish()
         }
@@ -68,18 +112,38 @@ class FeatureActivitiesLaunchTest {
             it.finish()
         }
 
-        val studyRecordIntent = AllServicesActivityLauncher.studyRecordIntent(context)
-        Robolectric.buildActivity(StudyRecordActivity::class.java, studyRecordIntent).setup().get().also {
+        Robolectric.buildActivity(StudyRecordActivity::class.java, AllServicesActivityLauncher.studyRecordIntent(context)).setup().get().also {
             assertNotNull(it)
             it.finish()
         }
 
-        val scheduleIntent = AllServicesActivityLauncher.scheduleManagementIntent(
-            context = context,
-            item = ScheduleManagementItemId.D_DAY
-        )
-        assertEquals(ScheduleManagementItemId.D_DAY.name, scheduleIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_SCHEDULE_ITEM))
-        Robolectric.buildActivity(ScheduleManagementActivity::class.java, scheduleIntent).setup().get().also {
+        val examSchedIntent = AllServicesActivityLauncher.scheduleManagementIntent(context, ScheduleManagementItemId.EXAM_MOCK_SCHEDULE)
+        Robolectric.buildActivity(ExamScheduleActivity::class.java, examSchedIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val classSchedIntent = AllServicesActivityLauncher.scheduleManagementIntent(context, ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE)
+        Robolectric.buildActivity(ClassScheduleActivity::class.java, classSchedIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val personalSchedIntent = AllServicesActivityLauncher.scheduleManagementIntent(context, ScheduleManagementItemId.PERSONAL_SCHEDULE)
+        Robolectric.buildActivity(PersonalScheduleActivity::class.java, personalSchedIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val ddayIntent = AllServicesActivityLauncher.scheduleManagementIntent(context, ScheduleManagementItemId.D_DAY)
+        assertEquals(ScheduleManagementItemId.D_DAY.name, ddayIntent.getStringExtra(AllServicesActivityLauncher.EXTRA_SCHEDULE_ITEM))
+        Robolectric.buildActivity(DdayActivity::class.java, ddayIntent).setup().get().also {
+            assertNotNull(it)
+            it.finish()
+        }
+
+        val alertSchedIntent = AllServicesActivityLauncher.scheduleManagementIntent(context, ScheduleManagementItemId.SCHEDULE_ALERTS)
+        Robolectric.buildActivity(ScheduleNotificationActivity::class.java, alertSchedIntent).setup().get().also {
             assertNotNull(it)
             it.finish()
         }

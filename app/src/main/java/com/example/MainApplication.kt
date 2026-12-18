@@ -43,7 +43,7 @@ class MainApplication : Application(), ComponentCallbacks2 {
         // 1. Initialize PlaybackLogger System Cache & Settings (최소 필수 전역 초기화만 수행)
         PlaybackLogger.initLogger(this)
 
-        // 1-b. 학습 관리 계층 백그라운드 비동기 초기화 및 레거시 JSON 무손실 이관 시작
+        // 1-b. 0단계: 공용 DI 컨테이너 객체만 지연 준비 (학습/타이머 IO 초기화는 각 진입점 requires에서 수행)
         com.example.data.local.AppContainer.get(this)
 
         // 2. Check First Launch vs Subsequent Launch

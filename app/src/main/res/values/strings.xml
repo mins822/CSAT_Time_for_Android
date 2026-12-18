@@ -1,3 +1,11 @@
 <resources>
     <string name="app_name">수능타임</string>
+    <string name="shortcut_bell_short">타종</string>
+    <string name="shortcut_bell_long">수능 타종 바로 시작</string>
+    <string name="shortcut_stopwatch_short">스톱워치</string>
+    <string name="shortcut_stopwatch_long">스톱워치 바로 시작</string>
+    <string name="shortcut_search_short">검색</string>
+    <string name="shortcut_search_long">예약·기능 빠른 검색</string>
+    <string name="shortcut_dday_short">D-Day</string>
+    <string name="shortcut_dday_long">시험 D-Day 보기</string>
 </resources>

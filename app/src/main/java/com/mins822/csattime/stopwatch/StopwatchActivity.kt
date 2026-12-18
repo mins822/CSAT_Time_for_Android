@@ -2,6 +2,7 @@ package com.mins822.csattime.stopwatch
 
 import android.content.Intent
 import android.os.Bundle
+import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
@@ -20,19 +21,32 @@ class StopwatchActivity : ComponentActivity() {
     private val soundViewModel: SoundViewModel by viewModels()
 
     override fun onCreate(savedInstanceState: Bundle?) {
+        installSplashScreen().setKeepOnScreenCondition { false }
         super.onCreate(savedInstanceState)
         applyPlanContextFromIntent(intent)
         setContent {
-            FeatureActivityHost(activity = this) {
+            FeatureActivityHost(
+                activity = this,
+                requires = setOf(
+                    com.example.data.local.AppContainer.Need.TIMER_SESSION,
+                    com.example.data.local.AppContainer.Need.LEARNING
+                ),
+                shaders = setOf(
+                    com.example.ui.ShaderKind.AMBIENT,
+                    com.example.ui.ShaderKind.CLOTH_LIFT,
+                    com.example.ui.ShaderKind.CSAT_MEMBRANE
+                )
+            ) {
                 StopwatchScreen(
                     onPlayAlarmSound = { uri, vol -> soundViewModel.testPlaySound(uri, vol) },
                     viewModel = soundViewModel,
+                    stopwatchViewModel = stopwatchViewModel,
                     isActiveTab = true,
                     onNavigateToReservationTab = {
                         AllServicesActivityLauncher.launchReservation(this)
                     },
                     onSwitchToBellMode = {
-                        AllServicesActivityLauncher.launchMainBellTab(this)
+                        AllServicesActivityLauncher.launchBell(this)
                         finish()
                     }
                 )
