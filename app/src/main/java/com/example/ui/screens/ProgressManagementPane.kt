@@ -1490,10 +1490,15 @@ private fun LearningMaterialCard(
             }
 
             val activeSeasons = seriesCfg?.activeSeasons.orEmpty()
-            val isProblemUnitSeries = item.materialType == MaterialType.BOOK &&
-                progressVisibility.showSeries &&
-                seriesCfg != null &&
-                seriesCfg.unitPreset == EpisodeUnitPreset.PROBLEM
+            val isProblemUnitSeries = item.isProblemTrackingHandledBySeasons || (
+                item.materialType == MaterialType.BOOK &&
+                    progressVisibility.showSeries &&
+                    seriesCfg != null && (
+                        com.example.data.model.progress.MaterialKindPreset.N_JE in item.presetKinds ||
+                            seriesCfg.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                            seriesCfg.resolvedUnitSuffix(isKo = true, materialType = item.materialType) == "문제"
+                        )
+                )
             val showGeneralProblem = progressVisibility.showProblem && !isProblemUnitSeries
             val showSeasonSection = progressVisibility.showSeries && seriesCfg != null && activeSeasons.isNotEmpty()
             val bottomQuickTargets = quickTargets.filter { target ->

@@ -566,12 +566,17 @@ internal fun ProgressMaterialDetailPane(
         if (!isEditMode) {
             val seriesCfg = material.seriesConfig
             val hasActiveSeries = seriesCfg != null && seriesCfg.enabled && seriesCfg.totalUnitsCount > 0
-            val isProblemUnitSeries = material.materialType == MaterialType.BOOK &&
-                hasActiveSeries &&
-                seriesCfg?.unitPreset == EpisodeUnitPreset.PROBLEM
+            val isProblemUnitSeries = material.isProblemTrackingHandledBySeasons || (
+                material.materialType == MaterialType.BOOK &&
+                    hasActiveSeries && (
+                        MaterialKindPreset.N_JE in material.presetKinds ||
+                            seriesCfg?.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                            seriesCfg?.resolvedUnitSuffix(isKo = true, materialType = material.materialType) == "문제"
+                        )
+                )
             val showProblemSection = material.materialType == MaterialType.BOOK &&
                 (material.hasProblemProgress || material.supportsProblemCount || material.safeProblemCompletedCount > 0) &&
-                !(isProblemUnitSeries && material.safeProblemCompletedCount == 0)
+                !isProblemUnitSeries
 
             // 1. 일반 분량 및 문제 진도 카드 (추가/편집 화면의 분량 입력 순서와 일치)
             if (material.hasMainCountProgress || showProblemSection) {
@@ -1539,14 +1544,25 @@ internal fun ProgressMaterialDetailPane(
                             }
                             editSeriesConfig = updatedCfg
                             if (!wasEnabled && updatedCfg.enabled) {
-                                editQuickTargets = if (material.materialType == MaterialType.COURSE) {
-                                    if (QuickProgressTarget.MAIN in editQuickTargets) {
-                                        (editQuickTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
-                                    } else {
-                                        editQuickTargets
+                                val handlesProblemsViaSeason = material.materialType == MaterialType.BOOK && (
+                                    MaterialKindPreset.N_JE in editPresets ||
+                                        updatedCfg.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                                        updatedCfg.resolvedUnitSuffix(isKo = true, materialType = material.materialType) == "문제"
+                                    )
+                                editQuickTargets = when {
+                                    material.materialType == MaterialType.COURSE -> {
+                                        if (QuickProgressTarget.MAIN in editQuickTargets) {
+                                            (editQuickTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
+                                        } else {
+                                            editQuickTargets
+                                        }
                                     }
-                                } else {
-                                    editQuickTargets + QuickProgressTarget.EPISODE
+                                    handlesProblemsViaSeason -> {
+                                        (editQuickTargets - QuickProgressTarget.PROBLEM) + QuickProgressTarget.EPISODE
+                                    }
+                                    else -> {
+                                        editQuickTargets + QuickProgressTarget.EPISODE
+                                    }
                                 }
                             } else if (wasEnabled && !updatedCfg.enabled) {
                                 if (material.materialType == MaterialType.COURSE) {
@@ -1571,6 +1587,9 @@ internal fun ProgressMaterialDetailPane(
                                         editEpisodeCount = ""
                                         editQuickTargets = editQuickTargets - QuickProgressTarget.EPISODE
                                     }
+                                    if (MaterialKindPreset.N_JE in editPresets || MaterialKindPreset.PAST_QUESTIONS in editPresets) {
+                                        editQuickTargets = editQuickTargets + QuickProgressTarget.PROBLEM
+                                    }
                                 }
                             }
                         },
@@ -1594,6 +1613,12 @@ internal fun ProgressMaterialDetailPane(
                 (editTotalCount.toIntOrNull() ?: 0) > 0 || !editSeriesConfig.enabled
             }
             val editHasSeries = editSeriesConfig.enabled && editSeriesConfig.totalUnitsCount > 0
+            val editIsSeasonProblemBook = material.materialType == MaterialType.BOOK &&
+                editSeriesConfig.enabled && (
+                    MaterialKindPreset.N_JE in editPresets ||
+                        editSeriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                        editSeriesConfig.resolvedUnitSuffix(isKo = true, materialType = material.materialType) == "문제"
+                    )
             SettingsClothCard(
                 id = "progress_detail_edit_quick_targets_card",
                 modifier = Modifier.fillMaxWidth(),
@@ -1611,7 +1636,7 @@ internal fun ProgressMaterialDetailPane(
                     QuickProgressTargetsSelector(
                         materialType = material.materialType,
                         hasMainCount = editHasMain,
-                        supportsProblems = material.materialType == MaterialType.BOOK,
+                        supportsProblems = material.materialType == MaterialType.BOOK && !editIsSeasonProblemBook,
                         hasSeries = editHasSeries,
                         seriesUnitLabel = editSeriesConfig.quickButtonUnitLabel(isKo, material.materialType),
                         selectedTargets = editQuickTargets,

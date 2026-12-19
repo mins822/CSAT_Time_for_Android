@@ -11,9 +11,12 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.ClothTier
+import com.example.ui.theme.GlassTokens
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material3.HorizontalDivider
@@ -170,12 +173,8 @@ fun AppSidebarRail(
     val systemIsDarkCloth = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isDarkCloth = forceDarkTheme ?: systemIsDarkCloth
     val hasBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurHolder != null
-    val targetRailSurfaceBg = if (hasBackdropBlur) {
-        if (isDarkCloth) Color(0x9E141519) else Color(0xB2FFFFFF)
-    } else {
-        if (isDarkCloth) Color(0xE0141519) else Color(0xF4FFFFFF)
-    }
-    val targetActivePillBg = if (isDarkCloth) Color(0x2AFFFFFF) else Color(0x14000000)
+    val targetRailSurfaceBg = GlassTokens.surface(isDarkCloth, hasBackdropBlur)
+    val targetActivePillBg = GlassTokens.subTile(isDarkCloth, isSelected = true)
     val targetSelectedContentColor = if (isDarkCloth == systemIsDarkCloth) {
         MaterialTheme.colorScheme.onSurface
     } else if (isDarkCloth) {
@@ -198,10 +197,10 @@ fun AppSidebarRail(
         }
     )
 
-    val railSurfaceBg by animateColorAsState(targetRailSurfaceBg, tween(240), label = "railSurfaceBg")
-    val activePillBg by animateColorAsState(targetActivePillBg, tween(240), label = "railActivePillBg")
-    val selectedContentColor by animateColorAsState(targetSelectedContentColor, tween(240), label = "railSelectedContent")
-    val unselectedContentColor by animateColorAsState(targetUnselectedContentColor, tween(240), label = "railUnselectedContent")
+    val railSurfaceBg by animateColorAsState(targetRailSurfaceBg, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "railSurfaceBg")
+    val activePillBg by animateColorAsState(targetActivePillBg, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "railActivePillBg")
+    val selectedContentColor by animateColorAsState(targetSelectedContentColor, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "railSelectedContent")
+    val unselectedContentColor by animateColorAsState(targetUnselectedContentColor, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "railUnselectedContent")
 
     val capsuleShape = RoundedCornerShape(percent = 50)
     val itemSpacing = 8.dp
@@ -236,13 +235,14 @@ fun AppSidebarRail(
                 .clothLiftElement(
                     id = "app_sidebar_rail_capsule_v3",
                     shape = ClothLiftShape.Pill,
-                    lift = 1.04f,
+                    lift = ClothTier.LIFT_CHROME,
                     isExpandedDrag = false,
                     darkThemeOverride = isDarkCloth,
                     clipOutInterior = true
                 )
                 .clip(capsuleShape)
                 .background(railSurfaceBg)
+
                 .padding(horizontal = 10.dp, vertical = 10.dp)
         ) {
             val slotHeight = ((maxHeight - itemSpacing * (itemCount - 1)) / itemCount).coerceAtLeast(48.dp)

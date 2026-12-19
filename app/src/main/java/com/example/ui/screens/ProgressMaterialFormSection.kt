@@ -609,14 +609,25 @@ internal fun ProgressMaterialFormSection(
                             }
                             seriesConfig = updatedCfg
                             if (!wasEnabled && updatedCfg.enabled) {
-                                quickActionTargets = if (materialType == MaterialType.COURSE) {
-                                    if (QuickProgressTarget.MAIN in quickActionTargets) {
-                                        (quickActionTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
-                                    } else {
-                                        quickActionTargets
+                                val handlesProblemsViaSeason = materialType == MaterialType.BOOK && (
+                                    MaterialKindPreset.N_JE in selectedPresets ||
+                                        updatedCfg.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                                        updatedCfg.resolvedUnitSuffix(isKo = true, materialType = materialType) == "문제"
+                                    )
+                                quickActionTargets = when {
+                                    materialType == MaterialType.COURSE -> {
+                                        if (QuickProgressTarget.MAIN in quickActionTargets) {
+                                            (quickActionTargets - QuickProgressTarget.MAIN) + QuickProgressTarget.EPISODE
+                                        } else {
+                                            quickActionTargets
+                                        }
                                     }
-                                } else {
-                                    quickActionTargets + QuickProgressTarget.EPISODE
+                                    handlesProblemsViaSeason -> {
+                                        (quickActionTargets - QuickProgressTarget.PROBLEM) + QuickProgressTarget.EPISODE
+                                    }
+                                    else -> {
+                                        quickActionTargets + QuickProgressTarget.EPISODE
+                                    }
                                 }
                             } else if (wasEnabled && !updatedCfg.enabled) {
                                 if (materialType == MaterialType.COURSE) {
@@ -638,6 +649,9 @@ internal fun ProgressMaterialFormSection(
                                         episodeCountInput = ""
                                         quickActionTargets = quickActionTargets - QuickProgressTarget.EPISODE
                                     }
+                                    if (MaterialKindPreset.N_JE in selectedPresets || MaterialKindPreset.PAST_QUESTIONS in selectedPresets) {
+                                        quickActionTargets = quickActionTargets + QuickProgressTarget.PROBLEM
+                                    }
                                 }
                             }
                             validationMessage = null
@@ -657,6 +671,12 @@ internal fun ProgressMaterialFormSection(
             (totalCountInput.toIntOrNull() ?: 0) > 0 || !seriesConfig.enabled
         }
         val formHasSeries = seriesConfig.enabled && seriesConfig.totalUnitsCount > 0
+        val formIsSeasonProblemBook = materialType == MaterialType.BOOK &&
+            seriesConfig.enabled && (
+                MaterialKindPreset.N_JE in selectedPresets ||
+                    seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                    seriesConfig.resolvedUnitSuffix(isKo = true, materialType = materialType) == "문제"
+                )
         SettingsClothCard(
             id = "progress_form_quick_targets_card",
             modifier = Modifier.fillMaxWidth(),
@@ -674,7 +694,7 @@ internal fun ProgressMaterialFormSection(
                 QuickProgressTargetsSelector(
                     materialType = materialType,
                     hasMainCount = formHasMainCount,
-                    supportsProblems = materialType == MaterialType.BOOK,
+                    supportsProblems = materialType == MaterialType.BOOK && !formIsSeasonProblemBook,
                     hasSeries = formHasSeries,
                     seriesUnitLabel = seriesConfig.quickButtonUnitLabel(isKo, materialType),
                     selectedTargets = quickActionTargets,
@@ -688,6 +708,7 @@ internal fun ProgressMaterialFormSection(
                     isKo = isKo
                 )
                 if (materialType == MaterialType.BOOK &&
+                    !formIsSeasonProblemBook &&
                     QuickProgressTarget.PROBLEM in quickActionTargets &&
                     problemTotalCountInput.isBlank()
                 ) {

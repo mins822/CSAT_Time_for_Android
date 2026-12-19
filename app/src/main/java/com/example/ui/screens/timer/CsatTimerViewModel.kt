@@ -130,12 +130,17 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         const val PREFS_NAME = "csat_timer_custom_settings_v2"
         const val KEY_EXAM_HALL_ENABLED = "examHallEnabled"
         const val BELL_SCHEMA_VERSION = 3
-        private const val RISE_MS = 1600L
-        private const val APPEAR_T0_MS = 1250L
-        private const val STAGE_IN_MS = 400L
-        private const val STAGE_OUT_MS = 400L
-        private const val DROP_MS = 1200L
+        private const val RISE_MS = com.example.ui.theme.ClothMotion.RISE_MS
+        private const val APPEAR_T0_MS = com.example.ui.theme.ClothMotion.APPEAR_T0_MS
+        private const val STAGE_IN_MS = com.example.ui.theme.ClothMotion.STAGE_IN_MS
+        private const val STAGE_OUT_MS = com.example.ui.theme.ClothMotion.STAGE_OUT_MS
+        private const val DROP_MS = com.example.ui.theme.ClothMotion.DROP_MS
         private const val MAX_DRAFT_HISTORY = 25
+    }
+
+    private fun activeFrameDelayMs(): Long {
+        val hz = com.example.ui.graphics.VulkanRenderEngine.currentTargetRefreshRateHz
+        return if (hz >= 90f) 8L else 16L
     }
 
     private fun tr(ko: String, en: String): String =
@@ -1444,7 +1449,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                             }
                         }
                         syncExamHallWithRunningTimer()
-                        delay(if (uiActive) 16L else 250L)
+                        delay(if (uiActive) activeFrameDelayMs() else 250L)
                     }
 
                     CsatTimerPhase.HOLD -> {
@@ -1500,7 +1505,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                                 syncWakeLockService(asUpdateOnly = true)
                             }
                             if (uiActive) {
-                                delay(16L)
+                                delay(activeFrameDelayMs())
                             } else {
                                 // 백그라운드/화면꺼짐 스톱워치: 다음 정수 초 경계까지만 슬립하여 CPU 웨이크업 98% 절감
                                 val fracMs = ((elapsed - elapsedWholeSec) * 1000.0).toLong().coerceIn(0L, 950L)
@@ -1609,7 +1614,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                             }
 
                             if (uiActive) {
-                                delay(16L)
+                                delay(activeFrameDelayMs())
                             } else {
                                 // 백그라운드/화면꺼짐: 다음 타종 큐 시점과 다음 초 경계 중 더 빠른 시점으로 적응형 슬립
                                 val msToNextCue = (remToNext * 1000.0).toLong().coerceAtLeast(80L)
@@ -1664,7 +1669,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                                 )
                             }
                         }
-                        delay(16L)
+                        delay(activeFrameDelayMs())
                     }
                 }
             }

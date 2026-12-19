@@ -12,6 +12,8 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.ClothTier
+import com.example.ui.theme.GlassTokens
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.VolumeUp
 import androidx.compose.material.icons.filled.*
@@ -191,12 +193,11 @@ fun ScheduleCard(
     val clothLift = when {
         isDragging -> 1.22f
         isSelected -> 1.14f
-        schedule.isEnabled -> 1.0f
+        schedule.isEnabled -> ClothTier.LIFT_CARD
         else -> 0.45f
     }
-    val cardContainerColor = Color.Transparent
-    // 선택·드래그 시 테두리 없이 바깥 천과 자연스럽게 이어지는 무채색 그라데이션만 적용
-    val cardBorder: BorderStroke? = null
+    val cardContainerColor = GlassTokens.surface(isDarkCloth, hasBackdropBlur = true)
+    val cardFallbackColor = GlassTokens.surface(isDarkCloth, hasBackdropBlur = false)
     val cardElevation = 0.dp
 
     // rememberUpdatedState 약 20개 슬롯 대신 단일 비스냅샷 홀더를 사용하여 카드 진입 시 컴포지션 할당 비용 최소화
@@ -614,7 +615,13 @@ fun ScheduleCard(
                     id = "schedule_${schedule.id}",
                     shape = ClothLiftShape.RoundedRect(36.dp),
                     lift = clothLift,
-                    isExpandedDrag = isDragging
+                    isExpandedDrag = isDragging,
+                    clipOutInterior = true
+                )
+                .glassAmbientBackdrop(
+                    shape = SCHEDULE_CARD_SHAPE,
+                    tintColor = cardContainerColor,
+                    fallbackTintColor = cardFallbackColor
                 )
                 .clip(SCHEDULE_CARD_SHAPE)
                 .clickable(
@@ -634,19 +641,13 @@ fun ScheduleCard(
                 .padding(12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-                    val dataBoxBg = if (isDarkCloth) Color(0x16FFFFFF) else Color(0x0A000000)
-                    val dataBoxBorder = if (isDarkCloth) Color(0x22FFFFFF) else Color(0x14000000)
+                    val dataBoxBg = GlassTokens.subTile(isDarkCloth, isSelected = false)
                     // Left Data Box (100dp x 100dp)
                     Box(
                         modifier = Modifier
                             .size(100.dp)
                             .clip(SCHEDULE_DATA_BOX_SHAPE)
                             .background(dataBoxBg)
-                            .border(
-                                1.dp,
-                                dataBoxBorder,
-                                SCHEDULE_DATA_BOX_SHAPE
-                            )
                             .padding(6.dp),
                         contentAlignment = Alignment.Center
                     ) {

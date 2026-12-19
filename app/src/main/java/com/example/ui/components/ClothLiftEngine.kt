@@ -199,13 +199,13 @@ private fun computeClothBakeSpec(
     densityPx: Float,
     shadowSteps: Int
 ): ClothBakeSpec? {
-    val ex = ((sc - 1f) / 0.06f).coerceIn(0f, 1f)
+    val ex = ((sc - 1f) / 0.28f).coerceIn(0f, 1f)
     val effectiveH = (liftH * (1f + 0.30f * ex)).coerceIn(0f, 1.55f)
     if (effectiveH <= 0.001f) return null
 
     val quantW = quantizeCardDimPx(actualCardW)
     val quantH = quantizeCardDimPx(actualCardH)
-    val maxRefPx = 52f * densityPx
+    val maxRefPx = com.example.ui.theme.ClothLiftTuning.MAX_REF_DP * densityPx
 
     val hw = quantW * 0.5f * sc * if (shape is ClothLiftShape.Flower) 0.9f else 1f
     val hh = quantH * 0.5f * sc
@@ -219,8 +219,8 @@ private fun computeClothBakeSpec(
         is ClothLiftShape.Flower -> shape.petals.toFloat()
     }
 
-    val uSh = 0.0135f * effectiveRef
-    val reach = 0.44f * effectiveRef + 4f
+    val uSh = com.example.ui.theme.ClothLiftTuning.SHADOW_SCALE_RATIO * effectiveRef
+    val reach = com.example.ui.theme.ClothLiftTuning.APRON_REACH_RATIO * effectiveRef + 4f
     val shPad = 16.0f * uSh * 0.75f + 4f
 
     val qCx = quantW * 0.5f
@@ -285,12 +285,12 @@ private fun computeVerticalSplitRefHeightPx(
     densityPx: Float
 ): Float {
     val quantW = quantizeCardDimPx(actualCardW)
-    val maxRefPx = 52f * densityPx
+    val maxRefPx = com.example.ui.theme.ClothLiftTuning.MAX_REF_DP * densityPx
     val hw = quantW * 0.5f * sc
     val effectiveRef = min(hw, maxRefPx)
     val rPx = min(shape.cornerRadius.value * densityPx * sc, hw)
-    val uSh = 0.0135f * effectiveRef
-    val reach = 0.44f * effectiveRef + 4f
+    val uSh = com.example.ui.theme.ClothLiftTuning.SHADOW_SCALE_RATIO * effectiveRef
+    val reach = com.example.ui.theme.ClothLiftTuning.APRON_REACH_RATIO * effectiveRef + 4f
     val shPad = 16.0f * uSh * 0.75f + 4f
     val minHalfForSteadyEdge = ceil(rPx + reach + shPad + 8f)
     val minHalfForRef = ceil(maxRefPx + 8f)
@@ -467,7 +467,7 @@ private class ClothLiftElementAnimState(initialLift: Float) {
     var lightFrom: Float = 0f
     var lightTarget: Float = 0f
     var lightStartMs: Long = 0L
-    var lightDurationMs: Float = 240f
+    var lightDurationMs: Float = com.example.ui.theme.ClothMotion.THEME_MS.toFloat()
 
     fun syncLightTarget(isLight: Boolean, nowMs: Long): Boolean {
         val next = if (isLight) 1f else 0f
@@ -481,7 +481,7 @@ private class ClothLiftElementAnimState(initialLift: Float) {
             lightFrom = lightMix
             lightTarget = next
             lightStartMs = nowMs
-            lightDurationMs = max(240f * abs(next - lightMix), 90f)
+            lightDurationMs = max(com.example.ui.theme.ClothMotion.THEME_MS.toFloat() * abs(next - lightMix), 120f)
             return true
         }
         return false
@@ -494,11 +494,22 @@ private class ClothLiftElementAnimState(initialLift: Float) {
         liftTarget = clamped
         liftStartMs = 0L
         liftDurationMs = 1f
-        val sc = if (expanded) 1.06f else 1.0f
+        val sc = if (expanded) com.example.ui.theme.ClothMotion.DRAG_SCALE else 1.0f
         scaleSc = sc
         scaleTarget = sc
         scaleVel = 0f
         lightMix = -1f
+    }
+
+    fun snapLiftOnly(lift: Float): Boolean {
+        val clamped = lift.coerceIn(0f, 1.35f)
+        val changed = abs(clamped - liftH) >= 0.0005f || abs(clamped - liftTarget) >= 0.0005f
+        liftH = clamped
+        liftFrom = clamped
+        liftTarget = clamped
+        liftStartMs = 0L
+        liftDurationMs = 1f
+        return changed
     }
 
     fun updateTargets(targetLift: Float, expanded: Boolean, nowMs: Long): Boolean {
@@ -509,12 +520,16 @@ private class ClothLiftElementAnimState(initialLift: Float) {
             liftFrom = liftH
             liftTarget = clampedLift
             liftStartMs = nowMs
-            val baseDur = if (clampedLift > liftH) 680f else 500f
+            val baseDur = if (clampedLift > liftH) {
+                com.example.ui.theme.ClothMotion.CARD_RISE_MS
+            } else {
+                com.example.ui.theme.ClothMotion.CARD_DROP_MS
+            }
             liftDurationMs = max(baseDur * abs(clampedLift - liftH), 140f)
             changed = true
         }
 
-        val nextScaleTarget = if (expanded) 1.06f else 1.0f
+        val nextScaleTarget = if (expanded) com.example.ui.theme.ClothMotion.DRAG_SCALE else 1.0f
         if (abs(nextScaleTarget - scaleTarget) >= 0.0008f) {
             scaleTarget = nextScaleTarget
             changed = true
@@ -633,7 +648,8 @@ fun ClothLiftSurface(
             var lastNanos = 0L
             while (animCoordinator.hasRunnableNodesNow(SystemClock.uptimeMillis())) {
                 withFrameNanos { nowNanos ->
-                    val dt = if (lastNanos == 0L) 0.016f
+                    val defaultDt = 1f / VulkanRenderEngine.currentTargetRefreshRateHz.coerceIn(60f, 240f)
+                    val dt = if (lastNanos == 0L) defaultDt
                     else ((nowNanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.033f)
                     lastNanos = nowNanos
                     animCoordinator.stepFrame(SystemClock.uptimeMillis(), dt)
@@ -850,7 +866,8 @@ fun Modifier.clothLiftElement(
     darkThemeOverride: Boolean? = null,
     clipOutInterior: Boolean = false,
     isSizeAnimating: Boolean = false,
-    verticalSplitStretch: Boolean = false
+    verticalSplitStretch: Boolean = false,
+    directLift: Boolean = false
 ): Modifier = this.then(
     ClothLiftElementModifier(
         id = id,
@@ -861,7 +878,8 @@ fun Modifier.clothLiftElement(
         darkThemeOverride = darkThemeOverride,
         clipOutInterior = clipOutInterior,
         isSizeAnimating = isSizeAnimating,
-        verticalSplitStretch = verticalSplitStretch
+        verticalSplitStretch = verticalSplitStretch,
+        directLift = directLift
     )
 )
 
@@ -874,7 +892,8 @@ private data class ClothLiftElementModifier(
     val darkThemeOverride: Boolean? = null,
     val clipOutInterior: Boolean = false,
     val isSizeAnimating: Boolean = false,
-    val verticalSplitStretch: Boolean = false
+    val verticalSplitStretch: Boolean = false,
+    val directLift: Boolean = false
 ) : ModifierNodeElement<ClothLiftElementNode>() {
     override fun create(): ClothLiftElementNode = ClothLiftElementNode(
         elementId = id,
@@ -885,7 +904,8 @@ private data class ClothLiftElementModifier(
         darkThemeOverride = darkThemeOverride,
         clipOutInterior = clipOutInterior,
         isSizeAnimating = isSizeAnimating,
-        verticalSplitStretch = verticalSplitStretch
+        verticalSplitStretch = verticalSplitStretch,
+        directLift = directLift
     )
 
     override fun update(node: ClothLiftElementNode) {
@@ -898,7 +918,8 @@ private data class ClothLiftElementModifier(
             newDarkThemeOverride = darkThemeOverride,
             newClipOutInterior = clipOutInterior,
             newIsSizeAnimating = isSizeAnimating,
-            newVerticalSplitStretch = verticalSplitStretch
+            newVerticalSplitStretch = verticalSplitStretch,
+            newDirectLift = directLift
         )
     }
 
@@ -911,6 +932,7 @@ private data class ClothLiftElementModifier(
         properties["darkThemeOverride"] = darkThemeOverride
         properties["clipOutInterior"] = clipOutInterior
         properties["verticalSplitStretch"] = verticalSplitStretch
+        properties["directLift"] = directLift
     }
 }
 
@@ -923,12 +945,13 @@ private class ClothLiftElementNode(
     private var darkThemeOverride: Boolean? = null,
     private var clipOutInterior: Boolean = false,
     private var isSizeAnimating: Boolean = false,
-    private var verticalSplitStretch: Boolean = false
+    private var verticalSplitStretch: Boolean = false,
+    private var directLift: Boolean = false
 ) : Modifier.Node(), DrawModifierNode, CompositionLocalConsumerModifierNode, ClothLiftAnimatable {
     private val interiorClipPath = Path()
 
     private val animState = ClothLiftElementAnimState(
-        initialLift = if (animateInitialRise) 0.12f else targetLift
+        initialLift = if (animateInitialRise && !directLift) 0.12f else targetLift
     )
 
     private var appContext: Context? = null
@@ -1037,11 +1060,20 @@ private class ClothLiftElementNode(
         layerPool = currentValueOf(LocalClothLiftPool)
         animCoordinator = currentValueOf(LocalClothLiftAnimationCoordinator)
 
-        val changed = animState.updateTargets(
-            targetLift = targetLift,
-            expanded = isExpandedDrag,
-            nowMs = SystemClock.uptimeMillis()
-        )
+        val changed = if (directLift) {
+            animState.snapLiftOnly(targetLift) ||
+                animState.updateTargets(
+                    targetLift = animState.liftH,
+                    expanded = isExpandedDrag,
+                    nowMs = SystemClock.uptimeMillis()
+                )
+        } else {
+            animState.updateTargets(
+                targetLift = targetLift,
+                expanded = isExpandedDrag,
+                nowMs = SystemClock.uptimeMillis()
+            )
+        }
         if (changed || hasPendingAnimationWork()) {
             scheduleAnimationOnCoordinator()
         }
@@ -1093,7 +1125,8 @@ private class ClothLiftElementNode(
             var lastNanos = 0L
             while (isAttached && hasPendingAnimationWork()) {
                 withFrameNanos { nowNanos ->
-                    val dt = if (lastNanos == 0L) 0.016f
+                    val defaultDt = 1f / VulkanRenderEngine.currentTargetRefreshRateHz.coerceIn(60f, 240f)
+                    val dt = if (lastNanos == 0L) defaultDt
                     else ((nowNanos - lastNanos) / 1_000_000_000.0f).coerceIn(0.001f, 0.033f)
                     lastNanos = nowNanos
                     stepCoordinatedAnimation(SystemClock.uptimeMillis(), dt)
@@ -1114,7 +1147,8 @@ private class ClothLiftElementNode(
         newDarkThemeOverride: Boolean? = null,
         newClipOutInterior: Boolean = false,
         newIsSizeAnimating: Boolean = false,
-        newVerticalSplitStretch: Boolean = false
+        newVerticalSplitStretch: Boolean = false,
+        newDirectLift: Boolean = false
     ) {
         val idChanged = elementId != newId
         val shapeChanged = shape != newShape
@@ -1122,6 +1156,7 @@ private class ClothLiftElementNode(
         val clipOutChanged = clipOutInterior != newClipOutInterior
         val sizeAnimatingChanged = isSizeAnimating != newIsSizeAnimating
         val verticalSplitChanged = verticalSplitStretch != newVerticalSplitStretch
+        val directLiftChanged = directLift != newDirectLift
         elementId = newId
         shape = newShape
         targetLift = newLift
@@ -1131,6 +1166,7 @@ private class ClothLiftElementNode(
         clipOutInterior = newClipOutInterior
         isSizeAnimating = newIsSizeAnimating
         verticalSplitStretch = newVerticalSplitStretch
+        directLift = newDirectLift
 
         if (idChanged) {
             // LazyColumn/LazyRow 노드 재사용 시 이전 카드의 스프링만 즉시 초기화.
@@ -1146,7 +1182,7 @@ private class ClothLiftElementNode(
             crossfadeAlpha = 1f
             hasLoggedFirstDraw = false
             lastLoggedLookupKey = null
-            if (newAnimateInitialRise) {
+            if (newAnimateInitialRise && !newDirectLift) {
                 animState.snapTo(0.12f, newExpandedDrag)
                 animState.updateTargets(newLift, newExpandedDrag, SystemClock.uptimeMillis())
             } else {
@@ -1160,17 +1196,27 @@ private class ClothLiftElementNode(
         }
 
         val nowMs = SystemClock.uptimeMillis()
-        val targetChanged = animState.updateTargets(
-            targetLift = newLift,
-            expanded = newExpandedDrag,
-            nowMs = nowMs
-        )
+        val targetChanged = if (newDirectLift) {
+            val liftChanged = animState.snapLiftOnly(newLift)
+            val dragChanged = animState.updateTargets(
+                targetLift = animState.liftH,
+                expanded = newExpandedDrag,
+                nowMs = nowMs
+            )
+            liftChanged || dragChanged
+        } else {
+            animState.updateTargets(
+                targetLift = newLift,
+                expanded = newExpandedDrag,
+                nowMs = nowMs
+            )
+        }
         var themeAnimStarted = false
         if (darkOverrideChanged && isAttached) {
             val resolvedDark = newDarkThemeOverride ?: currentValueOf(LocalClothLiftConfig)?.isDarkTheme ?: false
             themeAnimStarted = animState.syncLightTarget(!resolvedDark, nowMs)
         }
-        if (isAttached && (targetChanged || shapeChanged || darkOverrideChanged || clipOutChanged || sizeAnimatingChanged || verticalSplitChanged || themeAnimStarted)) {
+        if (isAttached && (targetChanged || shapeChanged || darkOverrideChanged || clipOutChanged || sizeAnimatingChanged || verticalSplitChanged || directLiftChanged || themeAnimStarted)) {
             if (hasPendingAnimationWork()) {
                 scheduleAnimationOnCoordinator()
             }
@@ -1931,9 +1977,7 @@ uniform float uSh;
 uniform float uDpr;
 uniform float uAmbient;
 uniform int uSteps;
-
-const float3 LIGHT_DIR = float3(-0.742781, -0.742781, 0.519947);
-
+""" + com.example.ui.theme.CLOTH_COMMON_AGSL + """
 float sdf(float2 f) {
     float2 q = f - uCenter;
     if (uShape.x < 0.5) {
@@ -1944,19 +1988,6 @@ float sdf(float2 f) {
         return length(max(a, 0.0)) + min(max(a.x, a.y), 0.0) - uShape.y;
     }
     return (length(q) - uHalf.x * (1.0 + 0.11 * cos(uShape.y * atan(q.y, q.x)))) * 0.85;
-}
-
-float memz(float d, float H, float ref) {
-    float fil = 0.036 * (1.3 - 0.3 * H) * ref;
-    float L = 0.135 * (0.55 + 0.45 * sqrt(max(H, 0.0))) * ref;
-    float h = 0.22 * H * ref;
-    float s = clamp((d + fil) / max(2.0 * fil, 0.001), 0.0, 1.0);
-    float de = max(d - fil, 0.0) + fil * s * s * s * (2.0 - s);
-    float u = de / max(L, 0.001);
-    float u1 = 1.0 + u;
-    float core = pow(u1, -1.75) * exp(-0.08 * u * u / u1);
-    float w = clamp(1.0 - u / 2.5, 0.0, 1.0);
-    return h * core * w * w * w * (10.0 - 15.0 * w + 6.0 * w * w);
 }
 
 half4 main(float2 fragCoord) {
@@ -1978,7 +2009,7 @@ half4 main(float2 fragCoord) {
         return half4(0.0);
     }
 
-    float peakH = 0.22 * H * ref;
+    float peakH = 0.34 * H * ref;
     float fil = 0.036 * (1.3 - 0.3 * H) * ref;
     float2 qAbs = abs(dPos);
     float d = sdf(fragCoord);
@@ -2001,7 +2032,7 @@ half4 main(float2 fragCoord) {
         // 선택·드래그 시 테두리 없이 바깥(0)에서 안쪽으로 스며드는 무채색 그라데이션
         float sel = clamp((H - 1.02) / 0.14, 0.0, 1.0);
         if (sel > 0.001 && hb > 0.001) {
-            float normVal = hb / max(0.22 * ref, 1.0);
+            float normVal = hb / max(0.34 * ref, 1.0);
             float edgeFade = smoothstep(0.03, 0.96, normVal);
             float2 rel = dPos / max(uHalf, float2(1.0));
             float diag = clamp(0.72 - 0.30 * (rel.x * 0.707 + rel.y * 0.707), 0.28, 1.0);

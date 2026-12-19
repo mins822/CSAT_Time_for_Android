@@ -14,12 +14,11 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
-import androidx.compose.ui.FrameRateCategory
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.preferredFrameRate
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.input.pointer.pointerInput
@@ -28,6 +27,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.alarm.AppExecutionState
 import com.example.alarm.AppStateManager
+import kotlin.math.abs
 import kotlin.math.cos
 import kotlin.math.hypot
 import kotlin.math.min
@@ -130,6 +130,13 @@ fun AmbientBackground(
     val appState by AppStateManager.executionState.collectAsStateWithLifecycle()
     val isAmbientActive = enabled && appState == AppExecutionState.FOREGROUND
     val touchRelay = remember { AmbientTouchRelay() }
+    val glassBackdrop = LocalGlassBackdrop.current
+
+    LaunchedEffect(isAmbientActive, glassBackdrop) {
+        if (!isAmbientActive) {
+            glassBackdrop?.clearAmbient()
+        }
+    }
 
     val gestureModifier = if (isAmbientActive) {
         Modifier.pointerInput(touchRelay) {
@@ -462,11 +469,12 @@ private fun ActiveAmbientBackdrop(
     val baseCanvasColor = backgroundColor
     val frostedVeilAlpha = if (isDarkTheme) 0.16f else 0.10f
     val frostedVeilColor = backgroundColor.copy(alpha = frostedVeilAlpha)
+    val glassBackdrop = LocalGlassBackdrop.current
+    val scrollTracker = LocalClothScrollTracker.current
+    val lastGravitySnap = remember { FloatArray(2) { Float.NaN } }
 
     Canvas(
-        modifier = Modifier
-            .fillMaxSize()
-            .preferredFrameRate(FrameRateCategory.Normal)
+        modifier = Modifier.fillMaxSize()
     ) {
             val width = size.width
             val height = size.height
@@ -578,127 +586,193 @@ private fun ActiveAmbientBackdrop(
                     inkGeomBuf = inkGeomBuf,
                     inkColBuf = inkColBuf
                 )
+
+                if (glassBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val isScrolling = scrollTracker?.isAnyScrolling() == true
+                    val gravityMoved = lastGravitySnap[0].isNaN() ||
+                        abs(smoothGravityX - lastGravitySnap[0]) > 0.008f ||
+                        abs(smoothGravityY - lastGravitySnap[1]) > 0.008f
+                    val hasDynamicMotion = activeTouchPos != Offset.Unspecified || inkCount > 0 || gravityMoved
+                    if (glassBackdrop.shouldUpdateAmbient(nowMs, isScrolling, hasDynamicMotion)) {
+                        lastGravitySnap[0] = smoothGravityX
+                        lastGravitySnap[1] = smoothGravityY
+                        val vignetteR = maxOf(1f, screenDiagonal * 0.65f)
+                        glassBackdrop.recordAmbient(
+                            widthPx = width,
+                            heightPx = height,
+                            density = this,
+                            layoutDirection = layoutDirection,
+                            nowMs = nowMs
+                        ) { _, _, scaleFactor ->
+                            scale(scale = scaleFactor, pivot = Offset.Zero) {
+                                vulkanShaderHolder.draw(
+                                    canvas = drawContext.canvas.nativeCanvas,
+                                    width = width,
+                                    height = height,
+                                    baseColor = baseCanvasColor,
+                                    primaryColor = ambientPrimary,
+                                    secondaryColor = ambientSecondary,
+                                    tertiaryColor = ambientTertiary,
+                                    c1x = center1X, c1y = center1Y, r1 = radius1, a1 = blob1Alpha,
+                                    c2x = center2X, c2y = center2Y, r2 = radius2, a2 = blob2Alpha,
+                                    c3x = center3X, c3y = center3Y, r3 = radius3, a3 = blob3Alpha,
+                                    isDarkTheme = isDarkTheme,
+                                    veilAlpha = frostedVeilAlpha,
+                                    vignetteRadius = vignetteR,
+                                    inkCount = inkCount,
+                                    inkGeomBuf = inkGeomBuf,
+                                    inkColBuf = inkColBuf
+                                )
+                            }
+                        }
+                    }
+                }
             } else {
                 // =========================================================================
                 // API 24~32 레거시 Canvas 폴백 경로
                 // =========================================================================
-                drawRect(color = baseCanvasColor)
+                val drawLegacyAmbient: androidx.compose.ui.graphics.drawscope.DrawScope.() -> Unit = {
+                    drawRect(color = baseCanvasColor)
 
-                val b1 = blob1Brush
-                if (b1 != null) {
-                    val scale1 = radius1 / UNIT_BRUSH_RADIUS
-                    drawContext.transform.apply {
-                        translate(center1X, center1Y)
-                        scale(scale1, scale1, Offset.Zero)
-                    }
-                    drawCircle(brush = b1, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
-                    drawContext.transform.apply {
-                        scale(1f / scale1, 1f / scale1, Offset.Zero)
-                        translate(-center1X, -center1Y)
-                    }
-                }
-
-                val b2 = blob2Brush
-                if (b2 != null) {
-                    val scale2 = radius2 / UNIT_BRUSH_RADIUS
-                    drawContext.transform.apply {
-                        translate(center2X, center2Y)
-                        scale(scale2, scale2, Offset.Zero)
-                    }
-                    drawCircle(brush = b2, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
-                    drawContext.transform.apply {
-                        scale(1f / scale2, 1f / scale2, Offset.Zero)
-                        translate(-center2X, -center2Y)
-                    }
-                }
-
-                val b3 = blob3Brush
-                if (b3 != null) {
-                    val scale3 = radius3 / UNIT_BRUSH_RADIUS
-                    drawContext.transform.apply {
-                        translate(center3X, center3Y)
-                        scale(scale3, scale3, Offset.Zero)
-                    }
-                    drawCircle(brush = b3, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
-                    drawContext.transform.apply {
-                        scale(1f / scale3, 1f / scale3, Offset.Zero)
-                        translate(-center3X, -center3Y)
-                    }
-                }
-
-                for (i in 0 until MAX_INK_DROPS) {
-                    val spawnTime = inkDropRing.spawnMs[i]
-                    if (spawnTime <= 0L) continue
-                    val elapsed = (nowMs - spawnTime).toFloat()
-                    if (elapsed < 0f || elapsed >= INK_DROP_DURATION_MS) continue
-                    val dropBrush = inkDropRing.brushes[i] ?: continue
-
-                    val linearP = (elapsed / INK_DROP_DURATION_MS).coerceIn(0f, 1f)
-                    val inv = 1f - linearP
-                    val progress = 1f - (inv * inv)
-                    val fadeAlpha = (1f - progress).coerceIn(0f, 1f)
-                    if (fadeAlpha > 0.02f) {
-                        val dx = inkDropRing.centerX[i]
-                        val dy = inkDropRing.centerY[i]
-                        val dropRadius = maxOf(1f, (0.10f + progress * 0.90f) * minSide * 0.45f)
-                        val dropScale = dropRadius / UNIT_BRUSH_RADIUS
+                    val b1 = blob1Brush
+                    if (b1 != null) {
+                        val scale1 = radius1 / UNIT_BRUSH_RADIUS
                         drawContext.transform.apply {
-                            translate(dx, dy)
-                            scale(dropScale, dropScale, Offset.Zero)
+                            translate(center1X, center1Y)
+                            scale(scale1, scale1, Offset.Zero)
                         }
-                        drawCircle(
-                            brush = dropBrush,
-                            radius = UNIT_BRUSH_RADIUS,
-                            center = Offset.Zero,
-                            alpha = fadeAlpha
-                        )
+                        drawCircle(brush = b1, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
                         drawContext.transform.apply {
-                            scale(1f / dropScale, 1f / dropScale, Offset.Zero)
-                            translate(-dx, -dy)
+                            scale(1f / scale1, 1f / scale1, Offset.Zero)
+                            translate(-center1X, -center1Y)
                         }
                     }
-                }
 
-                val curTouchPos = activeTouchPos
-                val activeBrush = cachedTouchBrushes?.getOrNull(activeTouchColorIdx % (cachedTouchBrushes.size.coerceAtLeast(1)))
-                if (curTouchPos != Offset.Unspecified && activeBrush != null) {
-                    val touchElapsed = (nowMs - activeTouchDownMs).toFloat().coerceAtLeast(0f)
-                    val touchFade = (0.30f + 0.70f * (touchElapsed / 150f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
-                    if (touchFade > 0.02f) {
-                        val activeRadius = maxOf(1f, minSide * 0.35f * pulseScale)
-                        val activeScale = activeRadius / UNIT_BRUSH_RADIUS
+                    val b2 = blob2Brush
+                    if (b2 != null) {
+                        val scale2 = radius2 / UNIT_BRUSH_RADIUS
                         drawContext.transform.apply {
-                            translate(curTouchPos.x, curTouchPos.y)
-                            scale(activeScale, activeScale, Offset.Zero)
+                            translate(center2X, center2Y)
+                            scale(scale2, scale2, Offset.Zero)
                         }
-                        drawCircle(
-                            brush = activeBrush,
-                            radius = UNIT_BRUSH_RADIUS,
-                            center = Offset.Zero,
-                            alpha = touchFade
-                        )
+                        drawCircle(brush = b2, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
                         drawContext.transform.apply {
-                            scale(1f / activeScale, 1f / activeScale, Offset.Zero)
-                            translate(-curTouchPos.x, -curTouchPos.y)
+                            scale(1f / scale2, 1f / scale2, Offset.Zero)
+                            translate(-center2X, -center2Y)
+                        }
+                    }
+
+                    val b3 = blob3Brush
+                    if (b3 != null) {
+                        val scale3 = radius3 / UNIT_BRUSH_RADIUS
+                        drawContext.transform.apply {
+                            translate(center3X, center3Y)
+                            scale(scale3, scale3, Offset.Zero)
+                        }
+                        drawCircle(brush = b3, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
+                        drawContext.transform.apply {
+                            scale(1f / scale3, 1f / scale3, Offset.Zero)
+                            translate(-center3X, -center3Y)
+                        }
+                    }
+
+                    for (i in 0 until MAX_INK_DROPS) {
+                        val spawnTime = inkDropRing.spawnMs[i]
+                        if (spawnTime <= 0L) continue
+                        val elapsed = (nowMs - spawnTime).toFloat()
+                        if (elapsed < 0f || elapsed >= INK_DROP_DURATION_MS) continue
+                        val dropBrush = inkDropRing.brushes[i] ?: continue
+
+                        val linearP = (elapsed / INK_DROP_DURATION_MS).coerceIn(0f, 1f)
+                        val inv = 1f - linearP
+                        val progress = 1f - (inv * inv)
+                        val fadeAlpha = (1f - progress).coerceIn(0f, 1f)
+                        if (fadeAlpha > 0.02f) {
+                            val dx = inkDropRing.centerX[i]
+                            val dy = inkDropRing.centerY[i]
+                            val dropRadius = maxOf(1f, (0.10f + progress * 0.90f) * minSide * 0.45f)
+                            val dropScale = dropRadius / UNIT_BRUSH_RADIUS
+                            drawContext.transform.apply {
+                                translate(dx, dy)
+                                scale(dropScale, dropScale, Offset.Zero)
+                            }
+                            drawCircle(
+                                brush = dropBrush,
+                                radius = UNIT_BRUSH_RADIUS,
+                                center = Offset.Zero,
+                                alpha = fadeAlpha
+                            )
+                            drawContext.transform.apply {
+                                scale(1f / dropScale, 1f / dropScale, Offset.Zero)
+                                translate(-dx, -dy)
+                            }
+                        }
+                    }
+
+                    val curTouchPos = activeTouchPos
+                    val activeBrush = cachedTouchBrushes?.getOrNull(activeTouchColorIdx % (cachedTouchBrushes.size.coerceAtLeast(1)))
+                    if (curTouchPos != Offset.Unspecified && activeBrush != null) {
+                        val touchElapsed = (nowMs - activeTouchDownMs).toFloat().coerceAtLeast(0f)
+                        val touchFade = (0.30f + 0.70f * (touchElapsed / 150f).coerceIn(0f, 1f)).coerceIn(0f, 1f)
+                        if (touchFade > 0.02f) {
+                            val activeRadius = maxOf(1f, minSide * 0.35f * pulseScale)
+                            val activeScale = activeRadius / UNIT_BRUSH_RADIUS
+                            drawContext.transform.apply {
+                                translate(curTouchPos.x, curTouchPos.y)
+                                scale(activeScale, activeScale, Offset.Zero)
+                            }
+                            drawCircle(
+                                brush = activeBrush,
+                                radius = UNIT_BRUSH_RADIUS,
+                                center = Offset.Zero,
+                                alpha = touchFade
+                            )
+                            drawContext.transform.apply {
+                                scale(1f / activeScale, 1f / activeScale, Offset.Zero)
+                                translate(-curTouchPos.x, -curTouchPos.y)
+                            }
+                        }
+                    }
+
+                    drawRect(color = frostedVeilColor)
+
+                    val vig = vignetteBrush
+                    if (isDarkTheme && vig != null) {
+                        val vignetteScale = maxOf(1f, screenDiagonal * 0.65f) / UNIT_BRUSH_RADIUS
+                        val vx = width * 0.5f
+                        val vy = height * 0.5f
+                        drawContext.transform.apply {
+                            translate(vx, vy)
+                            scale(vignetteScale, vignetteScale, Offset.Zero)
+                        }
+                        drawCircle(brush = vig, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
+                        drawContext.transform.apply {
+                            scale(1f / vignetteScale, 1f / vignetteScale, Offset.Zero)
+                            translate(-vx, -vy)
                         }
                     }
                 }
-
-                drawRect(color = frostedVeilColor)
-
-                val vig = vignetteBrush
-                if (isDarkTheme && vig != null) {
-                    val vignetteScale = maxOf(1f, screenDiagonal * 0.65f) / UNIT_BRUSH_RADIUS
-                    val vx = width * 0.5f
-                    val vy = height * 0.5f
-                    drawContext.transform.apply {
-                        translate(vx, vy)
-                        scale(vignetteScale, vignetteScale, Offset.Zero)
-                    }
-                    drawCircle(brush = vig, radius = UNIT_BRUSH_RADIUS, center = Offset.Zero)
-                    drawContext.transform.apply {
-                        scale(1f / vignetteScale, 1f / vignetteScale, Offset.Zero)
-                        translate(-vx, -vy)
+                drawLegacyAmbient()
+                if (glassBackdrop != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                    val isScrolling = scrollTracker?.isAnyScrolling() == true
+                    val gravityMoved = lastGravitySnap[0].isNaN() ||
+                        abs(smoothGravityX - lastGravitySnap[0]) > 0.008f ||
+                        abs(smoothGravityY - lastGravitySnap[1]) > 0.008f
+                    val hasDynamicMotion = activeTouchPos != Offset.Unspecified || gravityMoved
+                    if (glassBackdrop.shouldUpdateAmbient(nowMs, isScrolling, hasDynamicMotion)) {
+                        lastGravitySnap[0] = smoothGravityX
+                        lastGravitySnap[1] = smoothGravityY
+                        glassBackdrop.recordAmbient(
+                            widthPx = width,
+                            heightPx = height,
+                            density = this,
+                            layoutDirection = layoutDirection,
+                            nowMs = nowMs
+                        ) { _, _, scaleFactor ->
+                            scale(scale = scaleFactor, pivot = Offset.Zero) {
+                                drawLegacyAmbient()
+                            }
+                        }
                     }
                 }
             }

@@ -119,12 +119,12 @@ fun CsatClockStage(
 
     val uB by animateFloatAsState(
         targetValue = if (palette.isDark) 0f else 1f,
-        animationSpec = tween(420),
+        animationSpec = tween(com.example.ui.theme.ClothMotion.THEME_MS),
         label = "clothThemeB"
     )
     val uS by animateFloatAsState(
         targetValue = if (palette.isSepia) 1f else 0f,
-        animationSpec = tween(420),
+        animationSpec = tween(com.example.ui.theme.ClothMotion.THEME_MS),
         label = "clothThemeS"
     )
 
@@ -1380,22 +1380,7 @@ private const val CSAT_MEMBRANE_AGSL_SOURCE = """
 uniform float2 uCenter;
 uniform float4 uParams; // x=radius, y=H, z=uB(1=light,0=dark), w=uS(1=sepia)
 uniform float uDpr;
-
-const float3 LIGHT_DIR = float3(-0.742781, -0.742781, 0.519947);
-
-float memz(float d, float H, float ref) {
-    float fil = 0.036 * (1.3 - 0.3 * H) * ref;
-    float L = 0.135 * (0.55 + 0.45 * sqrt(max(H, 0.0))) * ref;
-    float h = 0.22 * H * ref;
-    float s = clamp((d + fil) / max(2.0 * fil, 0.001), 0.0, 1.0);
-    float de = max(d - fil, 0.0) + fil * s * s * s * (2.0 - s);
-    float u = de / max(L, 0.001);
-    float u1 = 1.0 + u;
-    float core = pow(u1, -1.75) * exp(-0.08 * u * u / u1);
-    float w = clamp(1.0 - u / 2.5, 0.0, 1.0);
-    return h * core * w * w * w * (10.0 - 15.0 * w + 6.0 * w * w);
-}
-
+""" + com.example.ui.theme.CLOTH_COMMON_AGSL + """
 half4 main(float2 fragCoord) {
     float R = uParams.x;
     float H = uParams.y;
@@ -1420,7 +1405,7 @@ half4 main(float2 fragCoord) {
 
     float e = max(1.5, uDpr * 0.8);
     float d = length(dPos) - R;
-    float peakH = 0.22 * H * R;
+    float peakH = 0.34 * H * R;
     float fil = 0.036 * (1.3 - 0.3 * H) * R;
     float hb = (d < -(fil + e + 1.0)) ? peakH : memz(d, H, R);
 

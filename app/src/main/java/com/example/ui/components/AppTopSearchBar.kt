@@ -1,5 +1,6 @@
 package com.example.ui.components
 
+import android.os.Build
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
@@ -14,6 +15,11 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.platform.LocalDensity
+import com.example.ui.theme.ClothTier
+import com.example.ui.theme.GlassTokens
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.graphicsLayer
@@ -65,6 +71,7 @@ fun AppTopSearchBar(
     horizontalOuterPadding: Dp = if (isWideScreen) 16.dp else 18.dp,
     forceDarkTheme: Boolean? = null,
     isWidthAnimating: Boolean = false,
+    backdropBlurHolder: NavBackdropBlurHolder? = null,
     modifier: Modifier = Modifier
 ) {
     val latestRef = remember {
@@ -88,12 +95,20 @@ fun AppTopSearchBar(
     val clothLift = when {
         isExpandedPull -> 1.22f
         isPullingActive -> 1.14f
-        else -> 1.04f
+        else -> ClothTier.LIFT_CHROME
     }
 
-    // 사운드 탭 카드와 동일한 중립 무채색 표면 토큰 (타종 탭 테마 오버라이드 연동)
+    val hasBackdropBlur = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S && backdropBlurHolder != null
+    DisposableEffect(backdropBlurHolder) {
+        onDispose {
+            backdropBlurHolder?.clear(owner = "search_bar")
+        }
+    }
+
+    // 사운드 탭 카드 및 사이드바와 통일된 중립 반투명 글래스 표면 토큰
     val isDarkCloth = forceDarkTheme ?: (MaterialTheme.colorScheme.background.luminance() < 0.5f)
-    val barSurfaceBg = if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
+    val barSurfaceBg = GlassTokens.surface(isDarkCloth, hasBackdropBlur)
+
     val primaryContentColor = if (forceDarkTheme != null) {
         if (isDarkCloth) Color(0xFFF2F0EC) else Color(0xFF1A1A1A)
     } else {
@@ -112,6 +127,7 @@ fun AppTopSearchBar(
     val interactionSource = remember { MutableInteractionSource() }
 
     val searchOpenCd = tr("검색 열기", "Open search")
+    val density = LocalDensity.current
 
     Box(
         modifier = modifier
@@ -123,6 +139,18 @@ fun AppTopSearchBar(
             .semantics {
                 contentDescription = searchOpenCd
                 role = Role.Button
+            }
+            .onGloballyPositioned { coords ->
+                if (backdropBlurHolder != null && coords.isAttached) {
+                    val rootBounds = coords.boundsInRoot()
+                    val radiusPx = with(density) { barRadius.toPx() }
+                    backdropBlurHolder.updateBounds(
+                        boundsInRoot = rootBounds,
+                        radiusPx = radiusPx,
+                        alpha = 1f,
+                        owner = "search_bar"
+                    )
+                }
             }
             .graphicsLayer {
                 clip = false

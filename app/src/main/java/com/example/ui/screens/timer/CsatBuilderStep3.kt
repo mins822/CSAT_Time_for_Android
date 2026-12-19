@@ -2,7 +2,6 @@ package com.example.ui.screens.timer
 
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -46,7 +45,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.SolidColor
@@ -64,6 +62,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import com.example.ui.components.ClothLiftSurface
 import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
 import com.example.utils.tr
@@ -239,11 +238,6 @@ fun CsatBuilderStep3Content(
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(12.dp))
                                 .background(if (isWarn) palette.warnBg else palette.modalNestedBoxFill)
-                                .border(
-                                    width = 1.dp,
-                                    color = if (isWarn) palette.warnBorder else palette.divider,
-                                    shape = RoundedCornerShape(12.dp)
-                                )
                                 .padding(horizontal = 12.dp, vertical = 8.dp),
                             verticalAlignment = Alignment.CenterVertically,
                             horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -257,12 +251,18 @@ fun CsatBuilderStep3Content(
                                 modifier = Modifier.weight(1f)
                             )
                             if (diag.actionLabel != null && diag.addIds.isNotEmpty()) {
-                                val fixInk = if (isWarn) palette.warnInk else palette.tollInk2
+                                val fixInk = if (isWarn) palette.warnInk else palette.controlInk
                                 Box(
                                     modifier = Modifier
                                         .height(28.dp)
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .border(1.dp, fixInk, RoundedCornerShape(999.dp))
+                                        .csatClothLift(
+                                            palette = palette,
+                                            tier = CsatGlassTier.MODAL_CONTROL,
+                                            cornerRadius = 999.dp,
+                                            clothId = "csat_step3_diag_fix",
+                                            surfaceOverride = if (isWarn) palette.warnBg else palette.controlTop,
+                                            liftOverride = 0.38f
+                                        )
                                         .clickable {
                                             onMutateDraft { cur ->
                                                 cur.copy(selectedIds = (cur.selectedIds + diag.addIds).distinct())
@@ -481,23 +481,15 @@ private fun Step3BatchIntervalBar(
     onApplyTest10s: () -> Unit,
     onApplyReplace: () -> Unit
 ) {
-    val barBg = if (palette.isDark) {
-        Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.055f), Color.White.copy(alpha = 0.02f))
-        )
-    } else {
-        Brush.linearGradient(
-            listOf(Color.White.copy(alpha = 0.36f), Color.White.copy(alpha = 0.14f))
-        )
-    }
-
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .clip(RoundedCornerShape(15.dp))
-            .background(palette.modalCardFill.copy(alpha = if (palette.isDark) 0.55f else 0.72f))
-            .background(barBg)
-            .border(1.dp, palette.modalCardRim, RoundedCornerShape(15.dp))
+            .csatClothLift(
+                palette = palette,
+                tier = CsatGlassTier.MODAL_CARD,
+                cornerRadius = 15.dp,
+                clothId = "csat_step3_batch_bar"
+            )
             .padding(horizontal = 12.dp, vertical = 9.dp)
     ) {
         FlowRow(
@@ -623,18 +615,7 @@ private fun Step3AlarmCard(
             modifier = Modifier
                 .size(30.dp)
                 .clip(CircleShape)
-                .background(
-                    if (palette.isDark) {
-                        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.14f), Color.White.copy(alpha = 0.045f)))
-                    } else {
-                        Brush.linearGradient(listOf(Color.White.copy(alpha = 0.56f), Color(0xFF5A5A5C).copy(alpha = 0.09f)))
-                    }
-                )
-                .border(
-                    width = 1.dp,
-                    color = if (palette.isDark) palette.modalRim else Color.White.copy(alpha = 0.82f),
-                    shape = CircleShape
-                ),
+                .background(palette.badgeInactiveBg),
             contentAlignment = Alignment.Center
         ) {
             Text(
@@ -642,7 +623,7 @@ private fun Step3AlarmCard(
                 fontFamily = CsatOutfit,
                 fontSize = 12.sp,
                 fontWeight = FontWeight.ExtraBold,
-                color = palette.tollInk2
+                color = palette.badgeInactiveFg
             )
         }
     }
@@ -668,7 +649,6 @@ private fun Step3AlarmCard(
                         modifier = Modifier
                             .clip(RoundedCornerShape(999.dp))
                             .background(palette.warnBg)
-                            .border(1.dp, palette.warnBorder, RoundedCornerShape(999.dp))
                             .padding(horizontal = 6.dp, vertical = 1.5.dp)
                     ) {
                         Text(
@@ -736,19 +716,15 @@ private fun Step3AlarmCard(
         Box(
             modifier = Modifier
                 .size(35.dp)
-                .then(
-                    if (row.isMuted) {
-                        Modifier
-                            .clip(CircleShape)
-                            .background(palette.mutedPillBg)
-                            .border(1.dp, palette.mutedPillBorder, CircleShape)
-                            .clickable(onClick = onToggleMute)
-                    } else {
-                        Modifier
-                            .csatLiquidGlass(palette, CsatGlassTier.MODAL_CONTROL, cornerRadius = 999.dp)
-                            .clickable(onClick = onToggleMute)
-                    }
+                .csatClothLift(
+                    palette = palette,
+                    tier = CsatGlassTier.MODAL_CONTROL,
+                    cornerRadius = 999.dp,
+                    clothId = "csat_step3_mute_${row.id}",
+                    surfaceOverride = if (row.isMuted) palette.mutedPillBg else palette.controlTop,
+                    liftOverride = if (row.isMuted) 0.40f else 0.44f
                 )
+                .clickable(onClick = onToggleMute)
                 .testTag("step3_mute_btn_$idx"),
             contentAlignment = Alignment.Center
         ) {
@@ -765,14 +741,14 @@ private fun Step3AlarmCard(
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 70.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(palette.alarmCardFill)
-            .background(
-                Brush.verticalGradient(
-                    listOf(Color.White.copy(alpha = if (palette.isDark) 0.045f else 0.14f), Color.Transparent)
-                )
+            .csatClothLift(
+                palette = palette,
+                tier = CsatGlassTier.MODAL_CARD,
+                cornerRadius = 18.dp,
+                clothId = "csat_step3_alarm_${row.id}",
+                surfaceOverride = palette.alarmCardFill,
+                liftOverride = 0.54f
             )
-            .border(1.dp, palette.alarmCardRim, RoundedCornerShape(18.dp))
             .padding(horizontal = 13.dp, vertical = 10.dp)
     ) {
         if (wideLayout) {
@@ -853,12 +829,7 @@ private fun Step3IntervalConnectorRow(
 
     val shape = RoundedCornerShape(topEnd = 16.dp, bottomEnd = 16.dp)
     val leftStripeColor = if (row.isTruncated) palette.warnInk else palette.intervalRowLeftStripe
-    val rowBgBrush = Brush.linearGradient(
-        listOf(
-            if (row.isTruncated) palette.warnBg else palette.intervalRowStart,
-            if (row.isTruncated) palette.warnBg.copy(alpha = 0.55f) else palette.intervalRowEnd
-        )
-    )
+    val rowBgColor = if (row.isTruncated) palette.warnBg else palette.intervalRowStart
 
     val copyBlock: @Composable (Modifier) -> Unit = { mod ->
         Column(modifier = mod, verticalArrangement = Arrangement.spacedBy(3.dp)) {
@@ -911,8 +882,14 @@ private fun Step3IntervalConnectorRow(
                     Box(
                         modifier = Modifier
                             .height(26.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .border(1.dp, palette.warnInk, RoundedCornerShape(999.dp))
+                            .csatClothLift(
+                                palette = palette,
+                                tier = CsatGlassTier.MODAL_CONTROL,
+                                cornerRadius = 999.dp,
+                                clothId = "csat_step3_add_eng",
+                                surfaceOverride = palette.warnBg,
+                                liftOverride = 0.36f
+                            )
                             .clickable(onClick = onAddEngListening)
                             .padding(horizontal = 9.dp),
                         contentAlignment = Alignment.Center
@@ -998,7 +975,6 @@ private fun Step3IntervalConnectorRow(
                         .height(33.dp)
                         .clip(RoundedCornerShape(9.dp))
                         .background(palette.inputFill)
-                        .border(1.dp, palette.inputRim, RoundedCornerShape(9.dp))
                         .onFocusChanged { fs ->
                             if (!fs.isFocused && inputText != displayVal) {
                                 commitInput()
@@ -1050,12 +1026,7 @@ private fun Step3IntervalConnectorRow(
             .padding(start = leftIndent)
             .height(IntrinsicSize.Min)
             .clip(shape)
-            .background(rowBgBrush)
-            .border(
-                width = 1.dp,
-                color = if (row.isTruncated) palette.warnBorder else palette.intervalRowBorder,
-                shape = shape
-            )
+            .background(rowBgColor)
     ) {
         // 2dp left accent stripe matching HTML border-left: 2px solid ...
         Box(
@@ -1108,7 +1079,7 @@ private fun Step3OmittedStepsBox(
             .fillMaxWidth()
             .padding(start = leftIndent)
             .clip(RoundedCornerShape(12.dp))
-            .background(Color.White.copy(alpha = 0.03f))
+            .background(palette.modalNestedBoxFill.copy(alpha = 0.55f))
     ) {
         Canvas(modifier = Modifier.matchParentSize()) {
             val r = 12.dp.toPx()
@@ -1161,9 +1132,13 @@ private fun Step3OmittedStepsBox(
                     nodes.forEach { node ->
                         Row(
                             modifier = Modifier
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(Color.White.copy(alpha = if (palette.isDark) 0.05f else 0.40f))
-                                .border(1.dp, palette.modalCardRim, RoundedCornerShape(999.dp))
+                                .csatClothLift(
+                                    palette = palette,
+                                    tier = CsatGlassTier.MODAL_CONTROL,
+                                    cornerRadius = 999.dp,
+                                    clothId = "csat_step3_omit_${node.id}",
+                                    liftOverride = 0.32f
+                                )
                                 .clickable { onAddNode(node.id) }
                                 .padding(horizontal = 9.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
@@ -1358,136 +1333,153 @@ private fun Step3CustomTimePopoverDialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false)
     ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .clickable(
-                    interactionSource = remember { MutableInteractionSource() },
-                    indication = null,
-                    onClick = onDismiss
-                ),
-            contentAlignment = Alignment.Center
+        ClothLiftSurface(
+            ambientEnabled = false,
+            isDarkTheme = palette.isDark,
+            modifier = Modifier.fillMaxSize()
         ) {
-            Column(
+            Box(
                 modifier = Modifier
-                    .width(296.dp)
-                    .widthIn(max = 320.dp)
-                    .clip(RoundedCornerShape(18.dp))
-                    .background(palette.popoverBg)
-                    .border(1.dp, palette.popoverBorder, RoundedCornerShape(18.dp))
+                    .fillMaxSize()
                     .clickable(
                         interactionSource = remember { MutableInteractionSource() },
                         indication = null,
-                        onClick = {}
-                    )
-                    .padding(14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                        onClick = onDismiss
+                    ),
+                contentAlignment = Alignment.Center
             ) {
-                // Header: #N 타종 시각 [HH:mm] + 닫기
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
+                Column(
+                    modifier = Modifier
+                        .width(296.dp)
+                        .widthIn(max = 320.dp)
+                        .csatClothLift(
+                            palette = palette,
+                            tier = CsatGlassTier.MODAL_SHELL,
+                            cornerRadius = 18.dp,
+                            clothId = "csat_step3_time_popover",
+                            surfaceOverride = palette.popoverBg
+                        )
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = {}
+                        )
+                        .padding(14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
                 ) {
+                    // Header: #N 타종 시각 [HH:mm] + 닫기
                     Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = if (isKo) "#${rowIdx + 1} 타종 시각" else "#${rowIdx + 1} Bell Time",
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.ExtraBold,
+                                letterSpacing = (-0.2).sp,
+                                color = palette.tollInk
+                            )
+                            Box(
+                                modifier = Modifier
+                                    .height(24.dp)
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(palette.controlActiveBg)
+                                    .padding(horizontal = 8.dp),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = previewHm,
+                                    fontFamily = CsatOutfit,
+                                    fontSize = 12.5.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = palette.controlActiveInk
+                                )
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .height(30.dp)
+                                .csatClothLift(
+                                    palette = palette,
+                                    tier = CsatGlassTier.MODAL_CONTROL,
+                                    cornerRadius = 999.dp,
+                                    clothId = "csat_time_pop_close",
+                                    liftOverride = 0.36f
+                                )
+                                .clickable(onClick = onDismiss)
+                                .padding(horizontal = 11.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tr("닫기", "Close"),
+                                fontSize = 12.5.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = palette.controlInk
+                            )
+                        }
+                    }
+
+                    // 오전 / 오후 2분할 세그먼트
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(palette.modalNestedBoxFill)
+                            .padding(3.dp),
+                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        listOf(tr("오전", "AM") to false, tr("오후", "PM") to true).forEach { (label, pmVal) ->
+                            val active = isPm == pmVal
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(34.dp)
+                                    .then(
+                                        if (active) {
+                                            Modifier.csatClothLift(
+                                                palette = palette,
+                                                tier = CsatGlassTier.MODAL_ACTIVE,
+                                                cornerRadius = 9.dp,
+                                                clothId = "csat_time_ampm_${if (pmVal) "pm" else "am"}",
+                                                surfaceOverride = palette.timetablePrimaryBtnBg,
+                                                liftOverride = 0.36f
+                                            )
+                                        } else {
+                                            Modifier.clip(RoundedCornerShape(9.dp))
+                                        }
+                                    )
+                                    .clickable {
+                                        isPm = pmVal
+                                        errorMsg = null
+                                    },
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Text(
+                                    text = label,
+                                    fontSize = 13.sp,
+                                    fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold,
+                                    color = if (active) palette.timetablePrimaryBtnFg else palette.tollMuted
+                                )
+                            }
+                        }
+                    }
+
+                    // 시 : 분 숫자 박스 + 스테퍼
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(14.dp))
+                            .background(palette.modalNestedBoxFill)
+                            .padding(horizontal = 8.dp, vertical = 7.dp),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text(
-                            text = if (isKo) "#${rowIdx + 1} 타종 시각" else "#${rowIdx + 1} Bell Time",
-                            fontSize = 14.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            letterSpacing = (-0.2).sp,
-                            color = palette.tollInk
-                        )
-                        Box(
-                            modifier = Modifier
-                                .height(24.dp)
-                                .clip(RoundedCornerShape(999.dp))
-                                .background(palette.controlActiveBg)
-                                .padding(horizontal = 8.dp),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = previewHm,
-                                fontFamily = CsatOutfit,
-                                fontSize = 12.5.sp,
-                                fontWeight = FontWeight.Bold,
-                                color = if (palette.isDark) palette.controlActiveInk else palette.tollInk
-                            )
-                        }
-                    }
-
-                    Box(
-                        modifier = Modifier
-                            .height(30.dp)
-                            .clip(RoundedCornerShape(999.dp))
-                            .background(palette.modalNestedBoxFill)
-                            .border(1.dp, palette.divider, RoundedCornerShape(999.dp))
-                            .clickable(onClick = onDismiss)
-                            .padding(horizontal = 11.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tr("닫기", "Close"),
-                            fontSize = 12.5.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = palette.tollInk2
-                        )
-                    }
-                }
-
-                // 오전 / 오후 2분할 세그먼트
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(
-                            if (palette.isDark) Color.White.copy(alpha = 0.06f)
-                            else Color(0xFF787880).copy(alpha = 0.10f)
-                        )
-                        .border(1.dp, palette.divider, RoundedCornerShape(12.dp))
-                        .padding(3.dp),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp)
-                ) {
-                    listOf(tr("오전", "AM") to false, tr("오후", "PM") to true).forEach { (label, pmVal) ->
-                        val active = isPm == pmVal
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(34.dp)
-                                .clip(RoundedCornerShape(9.dp))
-                                .background(if (active) palette.timetablePrimaryBtnBg else Color.Transparent)
-                                .clickable {
-                                    isPm = pmVal
-                                    errorMsg = null
-                                },
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Text(
-                                text = label,
-                                fontSize = 13.sp,
-                                fontWeight = if (active) FontWeight.ExtraBold else FontWeight.Bold,
-                                color = if (active) palette.timetablePrimaryBtnFg else palette.tollMuted
-                            )
-                        }
-                    }
-                }
-
-                // 시 : 분 숫자 박스 + 스테퍼
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(
-                            if (palette.isDark) Color.White.copy(alpha = 0.05f)
-                            else Color(0xFF787880).copy(alpha = 0.075f)
-                        )
-                        .border(1.dp, palette.divider, RoundedCornerShape(14.dp))
-                        .padding(horizontal = 8.dp, vertical = 7.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
-                ) {
                     // 시 박스
                     TimeDigitStepperBox(
                         label = tr("시", "Hour"),
@@ -1549,12 +1541,13 @@ private fun Step3CustomTimePopoverDialog(
                                     modifier = Modifier
                                         .weight(1f)
                                         .height(34.dp)
-                                        .clip(RoundedCornerShape(9.dp))
-                                        .background(
-                                            if (palette.isDark) Color.White.copy(alpha = 0.08f)
-                                            else Color(0xFF787880).copy(alpha = 0.08f)
+                                        .csatClothLift(
+                                            palette = palette,
+                                            tier = CsatGlassTier.MODAL_CONTROL,
+                                            cornerRadius = 9.dp,
+                                            clothId = "csat_time_nudge_$delta",
+                                            liftOverride = 0.36f
                                         )
-                                        .border(1.dp, palette.divider, RoundedCornerShape(9.dp))
                                         .clickable { nudgeMinutes(delta) },
                                     contentAlignment = Alignment.Center
                                 ) {
@@ -1563,7 +1556,7 @@ private fun Step3CustomTimePopoverDialog(
                                         fontFamily = CsatOutfit,
                                         fontSize = 12.5.sp,
                                         fontWeight = FontWeight.Bold,
-                                        color = palette.tollInk
+                                        color = palette.controlInk
                                     )
                                 }
                             }
@@ -1599,8 +1592,13 @@ private fun Step3CustomTimePopoverDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .border(1.dp, palette.divider, RoundedCornerShape(10.dp))
+                            .csatClothLift(
+                                palette = palette,
+                                tier = CsatGlassTier.MODAL_CONTROL,
+                                cornerRadius = 10.dp,
+                                clothId = "csat_time_reset",
+                                liftOverride = 0.38f
+                            )
                             .clickable {
                                 val origMin = floor(row.node.defaultTimeSec / 60.0).toInt()
                                 setFromMinutesOfDay(origMin)
@@ -1612,7 +1610,7 @@ private fun Step3CustomTimePopoverDialog(
                             text = if (isKo) "정시 (${row.node.timeStr})" else "Default (${row.node.timeStr})",
                             fontSize = 12.5.sp,
                             fontWeight = FontWeight.Bold,
-                            color = palette.tollInk2,
+                            color = palette.controlInk,
                             maxLines = 1
                         )
                     }
@@ -1621,8 +1619,14 @@ private fun Step3CustomTimePopoverDialog(
                         modifier = Modifier
                             .weight(1f)
                             .height(38.dp)
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(palette.timetablePrimaryBtnBg)
+                            .csatClothLift(
+                                palette = palette,
+                                tier = CsatGlassTier.MODAL_ACTIVE,
+                                cornerRadius = 10.dp,
+                                clothId = "csat_time_apply",
+                                surfaceOverride = palette.timetablePrimaryBtnBg,
+                                liftOverride = 0.50f
+                            )
                             .clickable {
                                 val parsed = computeCurrent24()
                                 if (parsed == null) {
@@ -1647,6 +1651,7 @@ private fun Step3CustomTimePopoverDialog(
                 }
             }
         }
+    }
     }
 }
 
@@ -1680,9 +1685,13 @@ private fun TimeDigitStepperBox(
                 modifier = Modifier
                     .width(28.dp)
                     .height(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.controlTop)
-                    .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
+                    .csatClothLift(
+                        palette = palette,
+                        tier = CsatGlassTier.MODAL_CONTROL,
+                        cornerRadius = 8.dp,
+                        clothId = "csat_time_step_${label}_dec",
+                        liftOverride = 0.32f
+                    )
                     .clickable(onClick = onDecrement),
                 contentAlignment = Alignment.Center
             ) {
@@ -1690,7 +1699,7 @@ private fun TimeDigitStepperBox(
                     text = "−",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color = palette.tollInk
+                    color = palette.controlInk
                 )
             }
 
@@ -1711,14 +1720,7 @@ private fun TimeDigitStepperBox(
                     .weight(1f)
                     .height(36.dp)
                     .clip(RoundedCornerShape(9.dp))
-                    .background(
-                        when {
-                            palette.isDark -> Color.White.copy(alpha = 0.09f)
-                            palette.isSepia -> Color(0xFFFFFAF0).copy(alpha = 0.92f)
-                            else -> Color.White
-                        }
-                    )
-                    .border(1.dp, palette.divider, RoundedCornerShape(9.dp)),
+                    .background(palette.inputFill),
                 decorationBox = { inner ->
                     Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                         inner()
@@ -1730,9 +1732,13 @@ private fun TimeDigitStepperBox(
                 modifier = Modifier
                     .width(28.dp)
                     .height(36.dp)
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(if (palette.isDark) Color.White.copy(alpha = 0.08f) else palette.controlTop)
-                    .border(1.dp, palette.divider, RoundedCornerShape(8.dp))
+                    .csatClothLift(
+                        palette = palette,
+                        tier = CsatGlassTier.MODAL_CONTROL,
+                        cornerRadius = 8.dp,
+                        clothId = "csat_time_step_${label}_inc",
+                        liftOverride = 0.32f
+                    )
                     .clickable(onClick = onIncrement),
                 contentAlignment = Alignment.Center
             ) {
@@ -1740,7 +1746,7 @@ private fun TimeDigitStepperBox(
                     text = "+",
                     fontSize = 16.sp,
                     fontWeight = FontWeight.Bold,
-                    color = palette.tollInk
+                    color = palette.controlInk
                 )
             }
         }
@@ -1799,11 +1805,7 @@ private fun Step3MiniNumberField(
             .width(widthDp)
             .height(heightDp)
             .clip(RoundedCornerShape(8.dp))
-            .background(
-                if (palette.isDark) Color.White.copy(alpha = 0.06f)
-                else Color.White.copy(alpha = 0.50f)
-            )
-            .border(1.dp, palette.modalCardRim, RoundedCornerShape(8.dp)),
+            .background(palette.inputFill),
         decorationBox = { inner ->
             Box(
                 modifier = Modifier

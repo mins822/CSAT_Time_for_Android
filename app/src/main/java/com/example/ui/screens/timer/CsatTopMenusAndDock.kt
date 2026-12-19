@@ -1,8 +1,6 @@
 package com.example.ui.screens.timer
 
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.LinearOutSlowInEasing
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.expandVertically
@@ -27,10 +25,12 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.wrapContentWidth
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -41,16 +41,19 @@ import androidx.compose.material.icons.filled.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.testTag
@@ -60,15 +63,59 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import com.example.ui.theme.ClothMotion
+import com.example.ui.theme.ClothTier
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.max
 import kotlin.math.roundToInt
+
+private enum class MenuClothPhase {
+    CLOSED,
+    RISING,
+    OPEN,
+    DROPPING
+}
+
+private fun menuClothCosineRise(elapsedMs: Float, startMs: Float, durMs: Float): Float {
+    if (elapsedMs <= startMs) return 0f
+    if (elapsedMs >= startMs + durMs) return 1f
+    val p = ((elapsedMs - startMs) / durMs).coerceIn(0f, 1f)
+    return (0.5 - 0.5 * cos(PI * p)).toFloat()
+}
+
+private fun menuClothCosineDrop(elapsedMs: Float, startMs: Float, durMs: Float): Float {
+    if (elapsedMs <= startMs) return 1f
+    if (elapsedMs >= startMs + durMs) return 0f
+    val p = ((elapsedMs - startMs) / durMs).coerceIn(0f, 1f)
+    return (0.5 + 0.5 * cos(PI * p)).toFloat()
+}
+
+private fun menuStageRamp(elapsedMs: Float, startMs: Float, durMs: Float): Float {
+    if (elapsedMs <= startMs) return 0f
+    if (elapsedMs >= startMs + durMs) return 1f
+    val p = ((elapsedMs - startMs) / durMs).coerceIn(0f, 1f)
+    return p * p * (3f - 2f * p)
+}
+
+/**
+ * 멤브레인 들림 높이(0 -> 1)에 맞추어 카드 매트 서피스가 평면에서 자연스럽게 응집·소멸되도록 보간합니다.
+ * 들림 초기(0..0.03)에는 완전히 평탄·투명 상태를 유지하고, 천 림이 올라오는 구간(0.03..0.57)에 부드럽게 실체화됩니다.
+ */
+private fun clothSurfaceMaterialize(liftProgress: Float): Float {
+    val t = ((liftProgress - 0.03f) / 0.54f).coerceIn(0f, 1f)
+    return t * t * (3f - 2f * t)
+}
 
 /**
  * 타종/스톱워치 좌측 상단 빠른 화면 설정 & 핵심 바로가기 오버레이:
- * - 일반 앱 설정(음량·듣기·데이터·권한 등)과 명확히 구분되는 '빠른 화면 설정 (화면 전용)' 역할을 상단 배지 및 섹션 헤더로 명시
- * - 상단 원형 버튼(☰/✕) 탭 시 핵심 바로가기(예약, 영역 · 타종 선택 구성)와 빠른 화면 설정(전체화면, 타종 테마, 화면 켜짐 유지, 블러 애니메이션, 시계 바늘 조작 안내)을 즉시 표시
+ * - Start 버튼 시계 등장/취소 하강과 동일한 2단계 ClothLift 멤브레인 연출 적용:
+ *   1) 열림(RISING): 천 멤브레인이 코사인 S-커브(0.5 - 0.5*cos(pi*p))로 평면에서 먼저 솟아오른 뒤,
+ *      들림 정점 부근부터 내부 텍스트·아이콘·옵션이 stageRamp(smoothstep)로 순차 등장합니다.
+ *   2) 닫힘(DROPPING): 내부 콘텐츠가 역순으로 먼저 사라진 뒤, 천 멤브레인이 코사인 곡선으로 평면에 완전히 스며듭니다.
  */
 @Composable
 fun CsatTopLeftMenuOverlay(
@@ -87,13 +134,140 @@ fun CsatTopLeftMenuOverlay(
 ) {
     val isKo = isKoreanLocale()
     val drawerCardW = metrics.drawerCardWidthDp
-    val maxDrawerH = (metrics.maxHeightDp - 130.dp).coerceIn(280.dp, 640.dp)
+    val maxDrawerH = (metrics.maxHeightDp - 88.dp).coerceIn(300.dp, 820.dp)
+
+    var phase by remember {
+        mutableStateOf(if (state.isMenuOpen) MenuClothPhase.OPEN else MenuClothPhase.CLOSED)
+    }
+    val initialProgress = if (state.isMenuOpen) 1f else 0f
+    var liftFullscreen by remember { mutableFloatStateOf(initialProgress) }
+    var liftBuilder by remember { mutableFloatStateOf(initialProgress) }
+    var liftReservation by remember { mutableFloatStateOf(initialProgress) }
+    var liftTheme by remember { mutableFloatStateOf(initialProgress) }
+    var liftOptions by remember { mutableFloatStateOf(initialProgress) }
+
+    var kStage1 by remember { mutableFloatStateOf(initialProgress) }
+    var kStage2 by remember { mutableFloatStateOf(initialProgress) }
+    var kStage3 by remember { mutableFloatStateOf(initialProgress) }
+
+    // 120Hz 네이티브 프레임 페이싱 기반 ClothLift 등강(RISE) / 역순 하강(DROP) 엔진
+    LaunchedEffect(state.isMenuOpen) {
+        if (state.isMenuOpen) {
+            if (phase == MenuClothPhase.OPEN) return@LaunchedEffect
+            phase = MenuClothPhase.RISING
+            val startFs = liftFullscreen
+            val startBld = liftBuilder
+            val startRes = liftReservation
+            val startThm = liftTheme
+            val startOpt = liftOptions
+            val startK1 = kStage1
+            val startK2 = kStage2
+            val startK3 = kStage3
+
+            val cardRiseDur = ClothMotion.CARD_RISE_MS // 680ms
+            val totalRiseMs = 850f
+            var firstFrameNs = 0L
+
+            while (true) {
+                var finished = false
+                withFrameNanos { frameNs ->
+                    if (firstFrameNs == 0L) firstFrameNs = frameNs
+                    val dtMs = ((frameNs - firstFrameNs) / 1_000_000.0).toFloat()
+
+                    // 1단계: 천 멤브레인 들림 (좌상단 ☰ 버튼에서 바깥·아래로 미세한 파동으로 솟아오름)
+                    liftFullscreen = startFs + (1f - startFs) * menuClothCosineRise(dtMs, 0f, 520f)
+                    liftBuilder = startBld + (1f - startBld) * menuClothCosineRise(dtMs, 28f, 580f)
+                    liftReservation = startRes + (1f - startRes) * menuClothCosineRise(dtMs, 56f, 610f)
+                    liftTheme = startThm + (1f - startThm) * menuClothCosineRise(dtMs, 84f, 640f)
+                    liftOptions = startOpt + (1f - startOpt) * menuClothCosineRise(dtMs, 112f, cardRiseDur)
+
+                    // 2단계: 시계 눈금·바늘·숫자(stageRamp)와 동일하게 천 들림 정점 부근부터 내부 콘텐츠 순차 등장
+                    kStage1 = startK1 + (1f - startK1) * menuStageRamp(dtMs, 420f, 230f)
+                    kStage2 = startK2 + (1f - startK2) * menuStageRamp(dtMs, 515f, 230f)
+                    kStage3 = startK3 + (1f - startK3) * menuStageRamp(dtMs, 610f, 240f)
+
+                    if (dtMs >= totalRiseMs) {
+                        liftFullscreen = 1f
+                        liftBuilder = 1f
+                        liftReservation = 1f
+                        liftTheme = 1f
+                        liftOptions = 1f
+                        kStage1 = 1f
+                        kStage2 = 1f
+                        kStage3 = 1f
+                        phase = MenuClothPhase.OPEN
+                        finished = true
+                    }
+                }
+                if (finished) break
+            }
+        } else {
+            if (phase == MenuClothPhase.CLOSED) return@LaunchedEffect
+            phase = MenuClothPhase.DROPPING
+            val startFs = liftFullscreen
+            val startBld = liftBuilder
+            val startRes = liftReservation
+            val startThm = liftTheme
+            val startOpt = liftOptions
+            val startK1 = kStage1
+            val startK2 = kStage2
+            val startK3 = kStage3
+
+            // 중간 취소 시 이미 콘텐츠가 보이지 않으면 대기 없이 즉시 멤브레인 하강 시작
+            val maxStartK = max(startK1, max(startK2, startK3))
+            val dropLeadMs = if (maxStartK > 0.05f) 140f else 0f
+            val cardDropDur = ClothMotion.CARD_DROP_MS // 500ms
+            val totalDropMs = dropLeadMs + cardDropDur
+            var firstFrameNs = 0L
+
+            while (true) {
+                var finished = false
+                withFrameNanos { frameNs ->
+                    if (firstFrameNs == 0L) firstFrameNs = frameNs
+                    val dtMs = ((frameNs - firstFrameNs) / 1_000_000.0).toFloat()
+
+                    // 1단계(역순): 하단 옵션 카드 -> 테마 -> 상단 바로가기/전체화면 아이콘 순으로 먼저 퇴장
+                    kStage3 = startK3 * (1f - menuStageRamp(dtMs, 0f, 160f))
+                    kStage2 = startK2 * (1f - menuStageRamp(dtMs, 45f, 160f))
+                    kStage1 = startK1 * (1f - menuStageRamp(dtMs, 90f, 160f))
+
+                    // 2단계(역순): 천 멤브레인이 코사인 곡선(0.5 + 0.5*cos(pi*p))으로 평면에 완전히 가라앉음
+                    liftOptions = startOpt * menuClothCosineDrop(dtMs, dropLeadMs, cardDropDur)
+                    liftTheme = startThm * menuClothCosineDrop(dtMs, dropLeadMs + 24f, 470f)
+                    liftReservation = startRes * menuClothCosineDrop(dtMs, dropLeadMs + 48f, 450f)
+                    liftBuilder = startBld * menuClothCosineDrop(dtMs, dropLeadMs + 72f, 428f)
+                    liftFullscreen = startFs * menuClothCosineDrop(dtMs, dropLeadMs + 90f, 400f)
+
+                    if (dtMs >= totalDropMs) {
+                        liftFullscreen = 0f
+                        liftBuilder = 0f
+                        liftReservation = 0f
+                        liftTheme = 0f
+                        liftOptions = 0f
+                        kStage1 = 0f
+                        kStage2 = 0f
+                        kStage3 = 0f
+                        phase = MenuClothPhase.CLOSED
+                        finished = true
+                    }
+                }
+                if (finished) break
+            }
+        }
+    }
+
+    val isMenuMounted = phase != MenuClothPhase.CLOSED
+    val isTransitioning = phase == MenuClothPhase.RISING || phase == MenuClothPhase.DROPPING
+    val interactiveEnabled = state.isMenuOpen
+    val pillTargetLift = 0.78f
+    val drawerCardTargetLift = ClothTier.LIFT_CARD
+    val fullscreenTargetLift = if (state.isFullscreen) 0.56f else pillTargetLift
 
     Column(
         modifier = modifier,
         horizontalAlignment = Alignment.Start
     ) {
-        // 1. 상단 원형 버튼 행: ☰/✕ + 메뉴 오픈 시 전체화면(⤢) 버튼
+        // 1. 상단 원형 버튼 행: ☰/✕ + 메뉴 오픈 시 ClothLift로 솟아오르는 전체화면(⤢) 버튼
         Row(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.spacedBy(9.dp)
@@ -112,49 +286,48 @@ fun CsatTopLeftMenuOverlay(
                 )
             }
 
-            AnimatedVisibility(
-                visible = state.isMenuOpen,
-                enter = fadeIn() + scaleIn(initialScale = 0.84f),
-                exit = fadeOut() + scaleOut(targetScale = 0.84f)
-            ) {
+            if (isMenuMounted) {
                 CsatGlassCircleButton(
                     palette = palette,
                     sizeDp = metrics.fullscreenBtnDp,
                     tier = if (state.isFullscreen) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
+                    enabled = interactiveEnabled,
                     onClick = onToggleFullscreen,
+                    clothId = "csat_menu_fullscreen_cloth",
+                    liftOverride = fullscreenTargetLift * liftFullscreen,
+                    surfaceAlpha = clothSurfaceMaterialize(liftFullscreen),
+                    directLift = true,
+                    isLiftAnimating = isTransitioning,
                     modifier = Modifier.testTag("csat_fullscreen_btn")
                 ) {
-                    CsatFullscreenArrowsIcon(
-                        isFullscreen = state.isFullscreen,
-                        color = if (state.isFullscreen) palette.controlActiveInk else palette.btnInk,
-                        sizeDp = if (metrics.isWide) 15.dp else 14.dp
-                    )
+                    Box(modifier = Modifier.graphicsLayer { alpha = kStage1 }) {
+                        CsatFullscreenArrowsIcon(
+                            isFullscreen = state.isFullscreen,
+                            color = if (state.isFullscreen) palette.controlActiveInk else palette.btnInk,
+                            sizeDp = if (metrics.isWide) 15.dp else 14.dp
+                        )
+                    }
                 }
             }
         }
 
-        // 2. 핵심 바로가기(예약, 영역 · 타종 선택 구성) + 화면 설정 플로팅 카드 스택
-        AnimatedVisibility(
-            visible = state.isMenuOpen,
-            enter = fadeIn(tween(180, easing = LinearOutSlowInEasing)) +
-                scaleIn(
-                    initialScale = 0.94f,
-                    transformOrigin = TransformOrigin(0.12f, 0f),
-                    animationSpec = tween(200, easing = LinearOutSlowInEasing)
-                ),
-            exit = fadeOut(tween(125, easing = FastOutSlowInEasing)) +
-                scaleOut(
-                    targetScale = 0.95f,
-                    transformOrigin = TransformOrigin(0.12f, 0f),
-                    animationSpec = tween(125, easing = FastOutSlowInEasing)
-                )
-        ) {
+        // 2. 핵심 바로가기(예약, 영역 · 타종 선택 구성) + 화면 설정 ClothLift 플로팅 카드 스택
+        if (isMenuMounted) {
+            // 스톱워치 모드에서는 '타종 선택' 버튼이 없으므로 예약 알약이 첫 번째 들림·등장 슬롯을 자연스럽게 이어받음
+            val reservationLift = if (state.isStopwatchMode) liftBuilder else liftReservation
+            val reservationContentK = if (state.isStopwatchMode) kStage1 else kStage2
+            // ClothLift 최대 그림자 도달 범위(MAX_REF_DP=120dp 기준 하단·우측 ~72dp, 좌측 에이프런 ~32dp)를
+            // verticalScroll 클리핑 영역 내부에 충분히 확보하고, unbounded 폭으로 카드 폭 축소를 방지합니다.
+            val apronMarginStart = 32.dp
+
             Column(
                 modifier = Modifier
-                    .padding(top = 10.dp)
+                    .offset(x = -apronMarginStart)
+                    .padding(top = 2.dp)
+                    .wrapContentWidth(align = Alignment.Start, unbounded = true)
                     .heightIn(max = maxDrawerH)
                     .verticalScroll(rememberScrollState())
-                    .padding(bottom = 14.dp, end = 6.dp),
+                    .padding(start = apronMarginStart, top = 14.dp, bottom = 76.dp, end = 76.dp),
                 verticalArrangement = Arrangement.spacedBy(9.dp),
                 horizontalAlignment = Alignment.Start
             ) {
@@ -164,7 +337,9 @@ fun CsatTopLeftMenuOverlay(
                     fontSize = 10.5.sp,
                     fontWeight = FontWeight.Bold,
                     color = palette.tollMuted,
-                    modifier = Modifier.padding(start = 8.dp)
+                    modifier = Modifier
+                        .padding(start = 8.dp)
+                        .graphicsLayer { alpha = kStage1 }
                 )
 
                 // 타종 선택 바로가기 알약 버튼 (타종 모드에서 표시)
@@ -174,14 +349,20 @@ fun CsatTopLeftMenuOverlay(
                         palette = palette,
                         tier = CsatGlassTier.STAGE_PILL,
                         cornerRadius = 999.dp,
+                        clothId = "csat_menu_builder_cloth",
+                        liftOverride = pillTargetLift * liftBuilder,
+                        surfaceAlpha = clothSurfaceMaterialize(liftBuilder),
+                        directLift = true,
+                        isLiftAnimating = isTransitioning,
                         modifier = Modifier
                             .width(drawerCardW)
-                            .clickable(onClick = onOpenBuilder)
+                            .clickable(enabled = interactiveEnabled, onClick = onOpenBuilder)
                             .testTag("csat_menu_builder_btn")
                     ) {
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .graphicsLayer { alpha = kStage1 }
                                 .padding(horizontal = 16.dp, vertical = 11.dp),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
@@ -222,14 +403,20 @@ fun CsatTopLeftMenuOverlay(
                     palette = palette,
                     tier = CsatGlassTier.STAGE_PILL,
                     cornerRadius = 999.dp,
+                    clothId = "csat_menu_reservation_cloth",
+                    liftOverride = pillTargetLift * reservationLift,
+                    surfaceAlpha = clothSurfaceMaterialize(reservationLift),
+                    directLift = true,
+                    isLiftAnimating = isTransitioning,
                     modifier = Modifier
                         .width(drawerCardW)
-                        .clickable(onClick = onOpenReservation)
+                        .clickable(enabled = interactiveEnabled, onClick = onOpenReservation)
                         .testTag("csat_menu_reservation_btn")
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .graphicsLayer { alpha = reservationContentK }
                             .padding(horizontal = 16.dp, vertical = 11.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
@@ -265,11 +452,17 @@ fun CsatTopLeftMenuOverlay(
                     palette = palette,
                     tier = CsatGlassTier.STAGE_PILL,
                     cornerRadius = 999.dp,
+                    clothId = "csat_menu_theme_cloth",
+                    liftOverride = pillTargetLift * liftTheme,
+                    surfaceAlpha = clothSurfaceMaterialize(liftTheme),
+                    directLift = true,
+                    isLiftAnimating = isTransitioning,
                     modifier = Modifier.width(drawerCardW)
                 ) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .graphicsLayer { alpha = kStage2 }
                             .padding(4.dp),
                         horizontalArrangement = Arrangement.spacedBy(3.dp)
                     ) {
@@ -285,7 +478,7 @@ fun CsatTopLeftMenuOverlay(
                                     .weight(1f)
                                     .clip(RoundedCornerShape(999.dp))
                                     .background(if (selected) palette.controlActiveBg else Color.Transparent)
-                                    .clickable { onSelectTheme(pref) }
+                                    .clickable(enabled = interactiveEnabled) { onSelectTheme(pref) }
                                     .padding(vertical = 8.dp)
                                     .testTag("csat_theme_${pref.key}"),
                                 contentAlignment = Alignment.Center
@@ -306,11 +499,17 @@ fun CsatTopLeftMenuOverlay(
                     palette = palette,
                     tier = CsatGlassTier.DRAWER_CARD,
                     cornerRadius = 20.dp,
+                    clothId = "csat_menu_options_cloth",
+                    liftOverride = drawerCardTargetLift * liftOptions,
+                    surfaceAlpha = clothSurfaceMaterialize(liftOptions),
+                    directLift = true,
+                    isLiftAnimating = isTransitioning,
                     modifier = Modifier.width(drawerCardW)
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
+                            .graphicsLayer { alpha = kStage3 }
                             .padding(horizontal = 14.dp, vertical = 12.dp),
                         verticalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
@@ -323,21 +522,21 @@ fun CsatTopLeftMenuOverlay(
                             title = tr("화면 켜짐 유지", "Keep Screen On"),
                             subtitle = tr("타종 및 대기 중 기기 화면 자동 꺼짐 방지", "Prevent screen sleep while bell timer is active or waiting"),
                             checked = state.keepScreenOn,
-                            onCheckedChange = onToggleKeepScreenOn,
+                            onCheckedChange = { if (interactiveEnabled) onToggleKeepScreenOn(it) },
                             palette = palette
                         )
                         DrawerCheckOptionRow(
                             title = tr("본령 종료 전 블러 애니메이션", "Pre-End Blur Animation (Main)"),
                             subtitle = tr("종료 10분~1분 전 +10%, 1분~10초 전 +40%, 10초~0초 +90% 연속 강화 후 타종 시 완화", "Gradually increases glow +10% (10m–1m), +40% (1m–10s), +90% (10s–0s) before bell"),
                             checked = state.mainBellBlurAnim,
-                            onCheckedChange = onToggleMainBlur,
+                            onCheckedChange = { if (interactiveEnabled) onToggleMainBlur(it) },
                             palette = palette
                         )
                         DrawerCheckOptionRow(
                             title = tr("준비령 종료 전 블러 애니메이션", "Pre-Start Blur Animation (Prep)"),
                             subtitle = tr("본령 시작 1분~10초 전 +10%, 10초~0초 +40% 연속 강화 후 타종 시 완화", "Gradually increases glow +10% (1m–10s) and +40% (10s–0s) before main bell"),
                             checked = state.prepBellBlurAnim,
-                            onCheckedChange = onTogglePrepBlur,
+                            onCheckedChange = { if (interactiveEnabled) onTogglePrepBlur(it) },
                             palette = palette
                         )
                     }
@@ -963,15 +1162,9 @@ fun CsatBottomLeftPlaybackButton(
             palette = palette,
             sizeDp = metrics.playbackBtnDp,
             tier = if (isBtnHighlighted) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
+            clothId = "csat_playback_settings_btn",
             onClick = onToggleOpen,
             modifier = Modifier
-                .then(
-                    if (isNoisePlaying && !state.isPlaybackSettingsOpen) {
-                        Modifier.border(1.dp, palette.btnRimActive, RoundedCornerShape(999.dp))
-                    } else {
-                        Modifier
-                    }
-                )
                 .testTag("csat_playback_settings_btn")
         ) {
             CsatSlidersIcon(

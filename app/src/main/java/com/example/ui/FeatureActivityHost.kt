@@ -116,9 +116,11 @@ fun FeatureActivityHost(
         }
     }
 
+    val glassBackdropHost = com.example.ui.components.rememberGlassBackdropHost()
     CompositionLocalProvider(
         LocalVulkanCapabilities provides vulkanCapabilities,
-        LocalVulkanFramePacing provides framePacingController
+        LocalVulkanFramePacing provides framePacingController,
+        com.example.ui.components.LocalGlassBackdrop provides glassBackdropHost
     ) {
         MyApplicationTheme(
             themeMode = themeMode,

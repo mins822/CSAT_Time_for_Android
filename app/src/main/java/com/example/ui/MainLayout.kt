@@ -604,7 +604,11 @@ fun MainLayout(
             specs
         }
 
-        CompositionLocalProvider(LocalClothScrollTracker provides clothScrollTracker) {
+        val glassBackdropHost = rememberGlassBackdropHost()
+        CompositionLocalProvider(
+            LocalClothScrollTracker provides clothScrollTracker,
+            LocalGlassBackdrop provides glassBackdropHost
+        ) {
         ClothLiftSurface(
             ambientEnabled = ambientEnabled,
             isDarkTheme = isDarkTheme,
@@ -747,79 +751,6 @@ fun MainLayout(
                             onOpenPlayStoreListing = onOpenPlayStoreListing
                         )
 
-                        // 🔍 Top Floating Search Bar (Wide Screen: 좌측 위치·높이·내부 요소 고정, 타종 탭 전환 시 우측 끝만 수축하여 우측 상단 버튼 가림 방지)
-                        val shouldShowTabletSearchBar = !isSearchActive &&
-                            !isCsatModalOpen &&
-                            !(isTimerTab && (isTimerFullscreen || isTimerModalOpen))
-                        val tabletSearchAlpha by animateFloatAsState(
-                            targetValue = if (shouldShowTabletSearchBar) 1f else 0f,
-                            animationSpec = tween(durationMillis = 200),
-                            label = "tabletSearchVisibilityAlpha"
-                        )
-
-                        if (shouldShowTabletSearchBar || tabletSearchAlpha > 0.005f) {
-                            val baseClothConfig = LocalClothLiftConfig.current
-                            val searchBarClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
-                                (baseClothConfig ?: ClothLiftSurfaceConfig(
-                                    ambientEnabled = ambientEnabled,
-                                    isDarkTheme = effectiveChromeIsDark
-                                )).copy(isDarkTheme = effectiveChromeIsDark)
-                            }
-                            CompositionLocalProvider(LocalClothLiftConfig provides searchBarClothConfig) {
-                                // Offscreen 레이어를 검색 바 본체(width=searchBarWidth, 가로 여백 0dp)가 아닌
-                                // 충분한 상·하·좌·우 그림자 여백을 포함한 상단 전체 너비 래퍼에 적용하여
-                                // 햄버거 바 펼침/닫힘 페이드 중 우측·하단 ClothLift 그림자가 잘리는 현상을 방지
-                                Box(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .align(Alignment.TopStart)
-                                        .graphicsLayer {
-                                            clip = false
-                                            alpha = tabletSearchAlpha
-                                            compositingStrategy = if (tabletSearchAlpha < 0.995f) {
-                                                CompositingStrategy.Offscreen
-                                            } else {
-                                                CompositingStrategy.Auto
-                                            }
-                                        }
-                                        .statusBarsPadding()
-                                        .padding(start = sidebarSlotWidth, bottom = 48.dp)
-                                ) {
-                                    AppTopSearchBar(
-                                        isWideScreen = true,
-                                        searchBarWidth = animatedTabletSearchWidth,
-                                        gestureSearchEnabled = gestureSearchEnabled,
-                                        searchPullPx = searchPullPx,
-                                        searchPullThresholdPx = searchPullThresholdPx,
-                                        searchPullMaxPx = searchPullMaxPx,
-                                        onDragStart = { if (shouldShowTabletSearchBar) isPullingSearch = true },
-                                        onDragDelta = { delta ->
-                                            if (shouldShowTabletSearchBar && (delta > 0f || searchPullPx > 0f)) {
-                                                searchPullPx = (searchPullPx + delta).coerceIn(0f, currentSearchPullMaxPx)
-                                            }
-                                        },
-                                        onDragEnd = { _ ->
-                                            if (shouldShowTabletSearchBar && searchPullPx >= currentSearchPullThresholdPx) {
-                                                isSearchActive = true
-                                            }
-                                            searchPullPx = 0f
-                                            isPullingSearch = false
-                                        },
-                                        onDragCancel = {
-                                            searchPullPx = 0f
-                                            isPullingSearch = false
-                                        },
-                                        onOpenSearch = { if (shouldShowTabletSearchBar) isSearchActive = true },
-                                        horizontalOuterPadding = 0.dp,
-                                        forceDarkTheme = if (isTimerTab) effectiveChromeIsDark else null,
-                                        isWidthAnimating = isTabletWidthAnimating,
-                                        modifier = Modifier
-                                            .padding(start = animatedStartFromSidebar)
-                                            .align(Alignment.TopStart)
-                                    )
-                                }
-                            }
-                        }
                     }
 
                     // Layer 2: Full Screen SearchOverlay (검색 바 크기·위치 및 현재 창 라이트/다크 모드 연동)
@@ -1019,70 +950,7 @@ fun MainLayout(
                                     label = "mobileSearchVisibility"
                                 )
 
-                                if (shouldShowMobileSearchBar || mobileSearchVisibility > 0.005f) {
-                                    val baseClothConfig = LocalClothLiftConfig.current
-                                    val mobileSearchClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
-                                        (baseClothConfig ?: ClothLiftSurfaceConfig(
-                                            ambientEnabled = ambientEnabled,
-                                            isDarkTheme = effectiveChromeIsDark
-                                        )).copy(isDarkTheme = effectiveChromeIsDark)
-                                    }
-                                    CompositionLocalProvider(LocalClothLiftConfig provides mobileSearchClothConfig) {
-                                        // 모바일 상단 검색 바도 전체 너비 + 하단 그림자 여백 래퍼에 Offscreen 레이어를 적용해
-                                        // 햄버거 바 펼침/닫힘 애니메이션 중 좌·우·하단 그림자 잘림 방지
-                                        Box(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .align(Alignment.TopCenter)
-                                                .graphicsLayer {
-                                                    clip = false
-                                                    alpha = mobileSearchVisibility
-                                                    translationY = -(1f - mobileSearchVisibility) * 18.dp.toPx()
-                                                    val s = 0.94f + 0.06f * mobileSearchVisibility
-                                                    scaleX = s
-                                                    scaleY = s
-                                                    transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.35f)
-                                                    compositingStrategy = if (mobileSearchVisibility < 0.995f) {
-                                                        CompositingStrategy.Offscreen
-                                                    } else {
-                                                        CompositingStrategy.Auto
-                                                    }
-                                                }
-                                                .padding(bottom = 48.dp)
-                                        ) {
-                                            AppTopSearchBar(
-                                                isWideScreen = false,
-                                                searchBarWidth = animatedMobileSearchWidth,
-                                                gestureSearchEnabled = gestureSearchEnabled,
-                                                searchPullPx = searchPullPx,
-                                                searchPullThresholdPx = searchPullThresholdPx,
-                                                searchPullMaxPx = searchPullMaxPx,
-                                                onDragStart = { if (shouldShowMobileSearchBar) isPullingSearch = true },
-                                                onDragDelta = { delta ->
-                                                    if (shouldShowMobileSearchBar && (delta > 0f || searchPullPx > 0f)) {
-                                                        searchPullPx = (searchPullPx + delta).coerceIn(0f, currentSearchPullMaxPx)
-                                                    }
-                                                },
-                                                onDragEnd = { _ ->
-                                                    if (shouldShowMobileSearchBar && searchPullPx >= currentSearchPullThresholdPx) {
-                                                        isSearchActive = true
-                                                    }
-                                                    searchPullPx = 0f
-                                                    isPullingSearch = false
-                                                },
-                                                onDragCancel = {
-                                                    searchPullPx = 0f
-                                                    isPullingSearch = false
-                                                },
-                                                onOpenSearch = { if (shouldShowMobileSearchBar) isSearchActive = true },
-                                                horizontalOuterPadding = 0.dp,
-                                                forceDarkTheme = if (isTimerTab) effectiveChromeIsDark else null,
-                                                isWidthAnimating = isMobileWidthAnimating,
-                                                modifier = Modifier.align(Alignment.TopCenter)
-                                            )
-                                        }
-                                    }
-                                }
+
 
                                 // 예약(0) · 설정/하위 탭 · 전체 서비스 하위 화면 · 그룹/사운드 보관함 좌측 상단 통합 나가기 버튼 (Mobile: 검색 바 좌측 정렬)
                                 val mobileFloatingExitVisible = hasMobileFloatingExitButton &&
@@ -1340,6 +1208,109 @@ fun MainLayout(
                             )
                         }
                     }
+
+                    // 🔍 Top Floating Search Bar (Wide Screen Overlay: rendered ABOVE blurred backdrop)
+                    val normalTabletSearchWidth = (availableContentWidth - 32.dp).coerceIn(240.dp, 520.dp)
+                    val fixedStartFromSidebar = (availableContentWidth - 16.dp - normalTabletSearchWidth).coerceAtLeast(16.dp)
+                    val timerRightClearance = if (availableContentWidth >= 720.dp) 76.dp else 66.dp
+                    val timerTabletSearchWidth = (availableContentWidth - fixedStartFromSidebar - timerRightClearance)
+                        .coerceAtLeast(148.dp)
+                        .coerceAtMost(normalTabletSearchWidth)
+                    val selectionTabletSearchWidth = (availableContentWidth * 0.32f).coerceIn(148.dp, 216.dp)
+
+                    val targetTabletSearchWidth = when {
+                        isSelectionMode -> selectionTabletSearchWidth
+                        isTimerTab || isReservationTab -> timerTabletSearchWidth
+                        else -> normalTabletSearchWidth
+                    }
+                    val targetStartFromSidebar = if (!isTimerTab && isSelectionMode) {
+                        (availableContentWidth - 16.dp - selectionTabletSearchWidth).coerceAtLeast(16.dp)
+                    } else {
+                        fixedStartFromSidebar
+                    }
+
+                    val overlayTabletSearchWidth by animateDpAsState(
+                        targetValue = targetTabletSearchWidth,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f),
+                        label = "tabletSearchWidthMorphOverlay"
+                    )
+                    val overlayStartFromSidebar by animateDpAsState(
+                        targetValue = targetStartFromSidebar,
+                        animationSpec = spring(dampingRatio = 0.88f, stiffness = 400f),
+                        label = "tabletSearchStartAnchorOverlay"
+                    )
+                    val isOverlayTabletWidthAnimating = kotlin.math.abs(overlayTabletSearchWidth.value - targetTabletSearchWidth.value) > 0.5f
+
+                    val shouldShowTabletSearchBar = !isSearchActive &&
+                        !isCsatModalOpen &&
+                        !(isTimerTab && (isTimerFullscreen || isTimerModalOpen))
+                    val tabletSearchAlpha by animateFloatAsState(
+                        targetValue = if (shouldShowTabletSearchBar) 1f else 0f,
+                        animationSpec = tween(durationMillis = 200),
+                        label = "tabletSearchVisibilityAlphaOverlay"
+                    )
+
+                    if (shouldShowTabletSearchBar || tabletSearchAlpha > 0.005f) {
+                        val baseClothConfig = LocalClothLiftConfig.current
+                        val searchBarClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
+                            (baseClothConfig ?: ClothLiftSurfaceConfig(
+                                ambientEnabled = ambientEnabled,
+                                isDarkTheme = effectiveChromeIsDark
+                            )).copy(isDarkTheme = effectiveChromeIsDark)
+                        }
+                        CompositionLocalProvider(LocalClothLiftConfig provides searchBarClothConfig) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.TopStart)
+                                    .graphicsLayer {
+                                        clip = false
+                                        alpha = tabletSearchAlpha
+                                        compositingStrategy = if (tabletSearchAlpha < 0.995f) {
+                                            CompositingStrategy.Offscreen
+                                        } else {
+                                            CompositingStrategy.Auto
+                                        }
+                                    }
+                                    .statusBarsPadding()
+                                    .padding(start = sidebarSlotWidth, bottom = 48.dp)
+                            ) {
+                                AppTopSearchBar(
+                                    isWideScreen = true,
+                                    searchBarWidth = overlayTabletSearchWidth,
+                                    gestureSearchEnabled = gestureSearchEnabled,
+                                    searchPullPx = searchPullPx,
+                                    searchPullThresholdPx = searchPullThresholdPx,
+                                    searchPullMaxPx = searchPullMaxPx,
+                                    onDragStart = { if (shouldShowTabletSearchBar) isPullingSearch = true },
+                                    onDragDelta = { delta ->
+                                        if (shouldShowTabletSearchBar && (delta > 0f || searchPullPx > 0f)) {
+                                            searchPullPx = (searchPullPx + delta).coerceIn(0f, currentSearchPullMaxPx)
+                                        }
+                                    },
+                                    onDragEnd = { _ ->
+                                        if (shouldShowTabletSearchBar && searchPullPx >= currentSearchPullThresholdPx) {
+                                            isSearchActive = true
+                                        }
+                                        searchPullPx = 0f
+                                        isPullingSearch = false
+                                    },
+                                    onDragCancel = {
+                                        searchPullPx = 0f
+                                        isPullingSearch = false
+                                    },
+                                    onOpenSearch = { if (shouldShowTabletSearchBar) isSearchActive = true },
+                                    horizontalOuterPadding = 0.dp,
+                                    forceDarkTheme = if (isTimerTab) effectiveChromeIsDark else null,
+                                    isWidthAnimating = isOverlayTabletWidthAnimating,
+                                    backdropBlurHolder = navBackdropBlurHolder,
+                                    modifier = Modifier
+                                        .padding(start = overlayStartFromSidebar)
+                                        .align(Alignment.TopStart)
+                                )
+                            }
+                        }
+                    }
                 }
             } else {
                 // Compact Smartphone Floating Bottom Navigation Bar + Drawer Overlay
@@ -1347,6 +1318,98 @@ fun MainLayout(
                     isMobileDrawerOpen = false
                 }
                 Box(modifier = Modifier.fillMaxSize()) {
+                    // 🔍 Top Floating Search Bar (Mobile Overlay: rendered ABOVE blurred backdrop)
+                    val mobileSideClearance = if (screenWidth <= 360) 60.dp else 62.dp
+                    val baseCompactMobileSearchWidth = (screenWidth.dp - mobileSideClearance * 2)
+                        .coerceAtLeast(140.dp)
+                        .coerceAtMost(fullSearchBarWidth)
+                    val timerMobileSearchWidth = (baseCompactMobileSearchWidth * 0.95f)
+                        .coerceAtLeast(132.dp)
+                    val targetMobileSearchWidth = when {
+                        isTimerTab || hasMobileFloatingExitButton -> timerMobileSearchWidth
+                        else -> fullSearchBarWidth
+                    }
+                    val overlayMobileSearchWidth by animateDpAsState(
+                        targetValue = targetMobileSearchWidth,
+                        animationSpec = spring(dampingRatio = 0.86f, stiffness = 380f),
+                        label = "mobileSearchWidthMorphOverlay"
+                    )
+                    val isOverlayMobileWidthAnimating = kotlin.math.abs(overlayMobileSearchWidth.value - targetMobileSearchWidth.value) > 0.5f
+
+                    val shouldShowMobileSearchBar = !isSearchActive &&
+                        !isSelectionMode &&
+                        !isCsatModalOpen &&
+                        !(isTimerTab && (isTimerRunning || isTimerFullscreen || isTimerModalOpen))
+                    val mobileSearchVisibility by animateFloatAsState(
+                        targetValue = if (shouldShowMobileSearchBar) 1f else 0f,
+                        animationSpec = tween(durationMillis = 240),
+                        label = "mobileSearchVisibilityOverlay"
+                    )
+
+                    if (shouldShowMobileSearchBar || mobileSearchVisibility > 0.005f) {
+                        val baseClothConfig = LocalClothLiftConfig.current
+                        val mobileSearchClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {
+                            (baseClothConfig ?: ClothLiftSurfaceConfig(
+                                ambientEnabled = ambientEnabled,
+                                isDarkTheme = effectiveChromeIsDark
+                            )).copy(isDarkTheme = effectiveChromeIsDark)
+                        }
+                        CompositionLocalProvider(LocalClothLiftConfig provides mobileSearchClothConfig) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .align(Alignment.TopCenter)
+                                    .graphicsLayer {
+                                        clip = false
+                                        alpha = mobileSearchVisibility
+                                        translationY = -(1f - mobileSearchVisibility) * 18.dp.toPx()
+                                        val s = 0.94f + 0.06f * mobileSearchVisibility
+                                        scaleX = s
+                                        scaleY = s
+                                        transformOrigin = androidx.compose.ui.graphics.TransformOrigin(0.5f, 0.35f)
+                                        compositingStrategy = if (mobileSearchVisibility < 0.995f) {
+                                            CompositingStrategy.Offscreen
+                                        } else {
+                                            CompositingStrategy.Auto
+                                        }
+                                    }
+                                    .padding(bottom = 48.dp)
+                            ) {
+                                AppTopSearchBar(
+                                    isWideScreen = false,
+                                    searchBarWidth = overlayMobileSearchWidth,
+                                    gestureSearchEnabled = gestureSearchEnabled,
+                                    searchPullPx = searchPullPx,
+                                    searchPullThresholdPx = searchPullThresholdPx,
+                                    searchPullMaxPx = searchPullMaxPx,
+                                    onDragStart = { if (shouldShowMobileSearchBar) isPullingSearch = true },
+                                    onDragDelta = { delta ->
+                                        if (shouldShowMobileSearchBar && (delta > 0f || searchPullPx > 0f)) {
+                                            searchPullPx = (searchPullPx + delta).coerceIn(0f, currentSearchPullMaxPx)
+                                        }
+                                    },
+                                    onDragEnd = { _ ->
+                                        if (shouldShowMobileSearchBar && searchPullPx >= currentSearchPullThresholdPx) {
+                                            isSearchActive = true
+                                        }
+                                        searchPullPx = 0f
+                                        isPullingSearch = false
+                                    },
+                                    onDragCancel = {
+                                        searchPullPx = 0f
+                                        isPullingSearch = false
+                                    },
+                                    onOpenSearch = { if (shouldShowMobileSearchBar) isSearchActive = true },
+                                    horizontalOuterPadding = 0.dp,
+                                    forceDarkTheme = if (isTimerTab) effectiveChromeIsDark else null,
+                                    isWidthAnimating = isOverlayMobileWidthAnimating,
+                                    backdropBlurHolder = navBackdropBlurHolder,
+                                    modifier = Modifier.align(Alignment.TopCenter)
+                                )
+                            }
+                        }
+                    }
+
                     if (!isCsatModalOpen && !(isTimerTab && isTimerFullscreen)) {
                         val baseClothConfig = LocalClothLiftConfig.current
                         val bottomNavClothConfig = remember(baseClothConfig, effectiveChromeIsDark, ambientEnabled) {

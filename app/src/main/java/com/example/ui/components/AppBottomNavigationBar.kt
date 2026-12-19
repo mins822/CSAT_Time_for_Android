@@ -146,11 +146,12 @@ fun AppBottomNavigationBar(
         }
     }
 
-    // 완전 불투명(100% Opaque) 중립 무채색 바 표면 토큰 (현재 열린 창 디스플레이 모드 연동)
+    // 사이드바·검색바와 통일된 중립 반투명 글래스 표면 토큰 (현재 열린 창 디스플레이 모드 연동)
     val systemIsDarkCloth = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val isDarkCloth = forceDarkTheme ?: systemIsDarkCloth
-    val targetNavSurfaceBg = if (isDarkCloth) Color(0xFF121317) else Color(0xFFFFFFFF)
-    val targetActivePillBg = if (isDarkCloth) Color(0x28FFFFFF) else Color(0x14000000)
+    val hasBackdropBlur = android.os.Build.VERSION.SDK_INT >= android.os.Build.VERSION_CODES.S && backdropBlurHolder != null
+    val targetNavSurfaceBg = com.example.ui.theme.GlassTokens.surface(isDarkCloth, hasBackdropBlur)
+    val targetActivePillBg = com.example.ui.theme.GlassTokens.subTile(isDarkCloth, isSelected = true)
     val targetSelectedContentColor = if (isDarkCloth == systemIsDarkCloth) {
         MaterialTheme.colorScheme.onSurface
     } else if (isDarkCloth) {
@@ -165,16 +166,16 @@ fun AppBottomNavigationBar(
     } else {
         Color(0xFF49454F)
     }).copy(
-        alpha = if (isDarkCloth) 0.74f else 0.70f
+        alpha = if (isDarkCloth) 0.78f else 0.74f
     )
 
-    val navSurfaceBg by animateColorAsState(targetNavSurfaceBg, tween(240), label = "bottomNavSurfaceBg")
-    val activePillBg by animateColorAsState(targetActivePillBg, tween(240), label = "bottomNavActivePillBg")
-    val selectedContentColor by animateColorAsState(targetSelectedContentColor, tween(240), label = "bottomNavSelectedContent")
-    val unselectedContentColor by animateColorAsState(targetUnselectedContentColor, tween(240), label = "bottomNavUnselectedContent")
+    val navSurfaceBg by animateColorAsState(targetNavSurfaceBg, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "bottomNavSurfaceBg")
+    val activePillBg by animateColorAsState(targetActivePillBg, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "bottomNavActivePillBg")
+    val selectedContentColor by animateColorAsState(targetSelectedContentColor, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "bottomNavSelectedContent")
+    val unselectedContentColor by animateColorAsState(targetUnselectedContentColor, tween(com.example.ui.theme.ClothMotion.THEME_MS), label = "bottomNavUnselectedContent")
 
     // ClothLift 표면 높이: 컨테이너 자체는 고정 배율을 유지하고 내부 인디케이터 알약만 확대·슬라이드하여 외곽 그림자 비대칭 팽창 방지
-    val clothLift = 1.04f
+    val clothLift = com.example.ui.theme.ClothTier.LIFT_CHROME
     val pillWidth = 56.dp
     val pillHeight = 32.dp
 
@@ -212,7 +213,16 @@ fun AppBottomNavigationBar(
                     if (coords.isAttached) {
                         val rootBounds = coords.boundsInRoot()
                         pillCutoutHolder?.updatePillBounds(rootBounds, pillRadiusPx)
-                        backdropBlurHolder?.clear(owner = "bottom_nav")
+                        if (hasBackdropBlur) {
+                            backdropBlurHolder?.updateBounds(
+                                boundsInRoot = rootBounds,
+                                radiusPx = pillRadiusPx,
+                                alpha = 1f,
+                                owner = "bottom_nav"
+                            )
+                        } else {
+                            backdropBlurHolder?.clear(owner = "bottom_nav")
+                        }
                     }
                 }
                 .graphicsLayer {

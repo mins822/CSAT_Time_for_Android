@@ -55,6 +55,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.ui.components.ClothLiftSurface
+import com.example.ui.components.LocalClothLiftConfig
 import com.example.ui.screens.timer.CsatAdaptiveMetrics
 import com.example.ui.screens.timer.CsatAdaptiveTimetablePanel
 import com.example.ui.screens.timer.CsatBottomDock
@@ -278,12 +280,14 @@ fun TimerScreen(
     }
 
     // 타종·스톱워치 고유 배경(animatedStageBg)을 전체 화면에 채워 제스처 축소 시에도 외부 배경과 불일치 방지
-    BoxWithConstraints(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(animatedStageBg)
-            .testTag("csat_timer_screen")
-    ) {
+    val hasClothSurface = LocalClothLiftConfig.current != null
+    val timerRootContent: @Composable () -> Unit = {
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(animatedStageBg)
+                .testTag("csat_timer_screen")
+        ) {
         val fullscreenInsetScale by rememberViscoelasticFloatAsState(
             targetValue = if (state.isFullscreen) 0f else 1f,
             profile = ViscoelasticProfilePresets.SIDEBAR_MORPH,
@@ -331,7 +335,7 @@ fun TimerScreen(
                 state.isMenuOpen -> 8.dp
                 else -> 0.dp
             },
-            animationSpec = tween(240),
+            animationSpec = tween(if (state.isBuilderOpen || state.isInfoModalOpen) 260 else 440),
             label = "stageModalBlur"
         )
         val modalOnlyBlurRadius by animateDpAsState(
@@ -350,7 +354,7 @@ fun TimerScreen(
                 else ->
                     if (palette.isDark) Color.Black.copy(alpha = 0.34f) else Color.Black.copy(alpha = 0.16f)
             },
-            animationSpec = tween(220),
+            animationSpec = tween(420),
             label = "topLeftMenuBackdropScrim"
         )
 
@@ -774,5 +778,17 @@ fun TimerScreen(
                 .statusBarsPadding()
                 .padding(top = topControlPadDp + metrics.topCircleBtnDp + 12.dp)
         )
+        }
+    }
+    if (hasClothSurface) {
+        timerRootContent()
+    } else {
+        ClothLiftSurface(
+            ambientEnabled = false,
+            isDarkTheme = palette.isDark,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            timerRootContent()
+        }
     }
 }

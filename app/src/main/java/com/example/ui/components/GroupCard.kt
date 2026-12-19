@@ -10,6 +10,8 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.theme.ClothTier
+import com.example.ui.theme.GlassTokens
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.*
 import androidx.compose.material3.*
@@ -265,19 +267,11 @@ fun GroupCard(
     val clothLift = when {
         isDragging -> 1.22f
         isSelected -> 1.14f
-        group.isEnabled -> 1.0f
+        group.isEnabled -> ClothTier.LIFT_CARD
         else -> 0.45f
     }
-    val cardContainerColor = Color.Transparent
-
-    // 선택·드래그 시 테두리 없이 바깥 천과 자연스럽게 이어지는 무채색 그라데이션만 적용
-    val borderStroke = remember(isDragging, isSelected, group.cardDisplayMode, themeColor) {
-        if (!isDragging && !isSelected && group.cardDisplayMode == "CATEGORY_ICON") {
-            BorderStroke(1.25.dp, themeColor.copy(alpha = 0.45f))
-        } else {
-            null
-        }
-    }
+    val cardContainerColor = GlassTokens.surface(isDark, hasBackdropBlur = true)
+    val cardFallbackColor = GlassTokens.surface(isDark, hasBackdropBlur = false)
 
     // rememberUpdatedState 다중 슬롯 대신 단일 비스냅샷 홀더를 사용하여 그룹 카드 컴포지션 할당 비용 최소화
     val latest = remember { GroupCardLatest(group) }
@@ -643,14 +637,13 @@ fun GroupCard(
                     id = "group_${group.id}",
                     shape = ClothLiftShape.RoundedRect(32.dp),
                     lift = clothLift,
-                    isExpandedDrag = isDragging
+                    isExpandedDrag = isDragging,
+                    clipOutInterior = true
                 )
-                .then(
-                    if (borderStroke != null) {
-                        Modifier.border(borderStroke, GROUP_TOP_DATA_SHAPE)
-                    } else {
-                        Modifier
-                    }
+                .glassAmbientBackdrop(
+                    shape = GROUP_TOP_DATA_SHAPE,
+                    tintColor = cardContainerColor,
+                    fallbackTintColor = cardFallbackColor
                 )
                 .clip(GROUP_TOP_DATA_SHAPE)
                 .padding(12.dp),

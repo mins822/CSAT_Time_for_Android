@@ -1005,7 +1005,7 @@ private fun AllServicesHubListPane(
             top = topContentPadding,
             bottom = bottomContentPadding
         ),
-        verticalArrangement = Arrangement.spacedBy(18.dp)
+        verticalArrangement = Arrangement.spacedBy(26.dp)
     ) {
         if (!isTwoPane) {
             item(key = "all_services_mobile_header", contentType = "header") {

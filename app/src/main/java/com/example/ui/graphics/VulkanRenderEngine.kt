@@ -87,6 +87,10 @@ object VulkanRenderEngine {
     @Volatile
     private var cachedCapabilities: VulkanRenderCapabilities? = null
 
+    @Volatile
+    var currentTargetRefreshRateHz: Float = 60f
+        private set
+
     private val shaderWarmupStarted = AtomicBoolean(false)
     private val warmupExecutor = Executors.newSingleThreadExecutor { r ->
         Thread({
@@ -246,31 +250,55 @@ object VulkanRenderEngine {
     }
 
     /**
-     * 시스템 ARR(적응형 주사율, Android 15+/16/17) 정책을 존중하도록
-     * preferredDisplayModeId / preferredRefreshRate 하드 고정을 제거하고,
-     * Android 14+ 터치 주사율 부스트와 현재 디스플레이 주사율 조회만 수행합니다.
+     * 60/90/120Hz+ 고주사율 디스플레이 모드를 능동적으로 협상합니다.
+     * - 현재 해상도(physicalWidth x physicalHeight)와 동일한 지원 모드 중 최고 주사율(120Hz+)을 우선 선택합니다.
+     * - Android 14+(API 34+) 터치 주사율 부스트(`frameRateBoostOnTouchEnabled`)를 함께 활성화하여
+     *   ARR/비ARR 기기 모두에서 120fps 애니메이션과 스크롤을 안정적으로 유지합니다.
      */
     fun configureHighRefreshRateWindow(activity: Activity): Float {
         var activeRefreshHz = 60f
         runCatching {
             val window = activity.window ?: return 60f
             val display = resolveActivityDisplay(activity)
-            if (display != null) {
-                activeRefreshHz = display.refreshRate.coerceAtLeast(60f)
-            }
-
-            // ARR 기기에서 120Hz 하드 고정으로 인한 8.3ms 예산 압박 및 발열을 방지하기 위해
-            // 윈도우 주사율 강제 지정(preferredDisplayModeId / preferredRefreshRate)을 해제(0 / 0f)합니다.
             val lp = window.attributes
             var attrsChanged = false
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M && lp.preferredDisplayModeId != 0) {
-                lp.preferredDisplayModeId = 0
-                attrsChanged = true
+
+            if (display != null) {
+                activeRefreshHz = display.refreshRate.coerceAtLeast(60f)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    val currentMode = display.mode
+                    val supportedModes = display.supportedModes
+                    val bestMode = supportedModes
+                        .filter { mode ->
+                            mode.physicalWidth == currentMode.physicalWidth &&
+                                mode.physicalHeight == currentMode.physicalHeight
+                        }
+                        .maxByOrNull { it.refreshRate }
+                        ?: supportedModes.maxByOrNull { it.refreshRate }
+
+                    if (bestMode != null && bestMode.refreshRate > 61f) {
+                        activeRefreshHz = bestMode.refreshRate.coerceAtLeast(activeRefreshHz)
+                        if (lp.preferredDisplayModeId != bestMode.modeId) {
+                            lp.preferredDisplayModeId = bestMode.modeId
+                            attrsChanged = true
+                        }
+                        if (kotlin.math.abs(lp.preferredRefreshRate - bestMode.refreshRate) > 0.5f) {
+                            lp.preferredRefreshRate = bestMode.refreshRate
+                            attrsChanged = true
+                        }
+                    } else {
+                        if (lp.preferredDisplayModeId != 0) {
+                            lp.preferredDisplayModeId = 0
+                            attrsChanged = true
+                        }
+                        if (lp.preferredRefreshRate != 0f) {
+                            lp.preferredRefreshRate = 0f
+                            attrsChanged = true
+                        }
+                    }
+                }
             }
-            if (lp.preferredRefreshRate != 0f) {
-                lp.preferredRefreshRate = 0f
-                attrsChanged = true
-            }
+
             if (attrsChanged) {
                 window.attributes = lp
             }
@@ -279,7 +307,9 @@ object VulkanRenderEngine {
                 window.frameRateBoostOnTouchEnabled = true
             }
         }
-        return activeRefreshHz
+        val resolvedHz = activeRefreshHz.coerceIn(60f, 240f)
+        currentTargetRefreshRateHz = resolvedHz
+        return resolvedHz
     }
 
     internal fun resolveActivityDisplay(activity: Activity): Display? {
@@ -314,7 +344,8 @@ class VulkanFramePacingController(
         val liveHz = runCatching {
             VulkanRenderEngine.resolveActivityDisplay(activity)?.refreshRate
         }.getOrNull() ?: targetRefreshHz
-        val safeHz = liveHz.coerceIn(60f, 240f)
+        val safeHz = maxOf(liveHz, targetRefreshHz, VulkanRenderEngine.currentTargetRefreshRateHz)
+            .coerceIn(60f, 240f)
         targetDurationNanos = (1_000_000_000.0 / safeHz).toLong().coerceAtLeast(4_000_000L)
         isStarted = true
 

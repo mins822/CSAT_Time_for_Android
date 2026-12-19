@@ -809,7 +809,7 @@ private fun SearchOverlayContent(
                 }
         ) {
             if (isSearchActive) {
-                val barSurfaceBg = if (isDarkCloth) Color(0xD8111216) else Color(0xF2FFFFFF)
+                val barSurfaceBg = com.example.ui.theme.GlassTokens.surface(isDarkCloth, hasBackdropBlur = false)
                 val primaryContentColor = if (forceDarkTheme != null) {
                     if (isDarkCloth) Color(0xFFF2F0EC) else Color(0xFF1A1A1A)
                 } else {

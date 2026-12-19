@@ -493,6 +493,20 @@ data class LearningMaterialItem(
     val hasSeriesProgress: Boolean
         get() = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
 
+    /**
+     * 교재에서 시즌 옵션이 켜져 있고 N제이거나 시즌 단위가 '문제'인 경우,
+     * 각 시즌 블록의 '+1 문제' 버튼이 문제 진도를 직접 관리하므로
+     * 카드 하단의 중복 일반 '+1 문제' 버튼 및 일반 문제 요약을 비활성화합니다.
+     */
+    val isProblemTrackingHandledBySeasons: Boolean
+        get() = materialType == MaterialType.BOOK &&
+            hasSeriesProgress &&
+            seriesConfig != null && (
+                MaterialKindPreset.N_JE in presetKinds ||
+                    seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                    seriesConfig.resolvedUnitSuffix(isKo = true, materialType = materialType) == "문제"
+                )
+
     val seriesDisplayName: String
         get() = if (hasSeriesProgress) title.trim() else ""
 
@@ -507,7 +521,10 @@ data class LearningMaterialItem(
     val availableQuickActionTargets: List<QuickProgressTarget>
         get() = buildList {
             if (hasMainCountProgress) add(QuickProgressTarget.MAIN)
-            if (materialType == MaterialType.BOOK && (hasProblemProgress || supportsProblemCount)) {
+            if (materialType == MaterialType.BOOK &&
+                (hasProblemProgress || supportsProblemCount) &&
+                !isProblemTrackingHandledBySeasons
+            ) {
                 add(QuickProgressTarget.PROBLEM)
             }
             if (hasSeriesProgress) add(QuickProgressTarget.EPISODE)
@@ -530,7 +547,8 @@ data class LearningMaterialItem(
     fun resolveCardProgressVisibility(): MaterialCardProgressVisibility {
         val selected = effectiveQuickActionTargets
         val showMain = hasMainCountProgress && QuickProgressTarget.MAIN in selected
-        val showProblem = QuickProgressTarget.PROBLEM in selected &&
+        val showProblem = !isProblemTrackingHandledBySeasons &&
+            QuickProgressTarget.PROBLEM in selected &&
             (hasProblemProgress || safeProblemCompletedCount > 0)
         val showSeries = hasSeriesProgress && QuickProgressTarget.EPISODE in selected
         val headline = when {

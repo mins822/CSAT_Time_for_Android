@@ -104,20 +104,14 @@ fun CsatTopRightTimetableToggle(
     CsatGlassCircleButton(
         palette = palette,
         sizeDp = metrics.topCircleBtnDp,
-        tier = CsatGlassTier.STAGE_PILL,
+        tier = if (isOpen) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.STAGE_PILL,
+        clothId = "csat_timetable_toggle_btn",
         onClick = onToggle,
         modifier = modifier
-            .then(
-                if (isOpen) {
-                    Modifier.border(1.2.dp, palette.btnRimActive, CircleShape)
-                } else {
-                    Modifier
-                }
-            )
             .testTag("csat_timetable_toggle_btn")
     ) {
         CsatTimetableListIcon(
-            color = palette.btnInk,
+            color = if (isOpen) palette.controlActiveInk else palette.btnInk,
             sizeDp = if (metrics.isWide) 18.dp else 17.dp
         )
     }

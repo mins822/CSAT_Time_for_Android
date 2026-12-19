@@ -4,7 +4,6 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -44,10 +43,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -60,6 +56,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.example.ui.components.ClothLiftSurface
+import com.example.ui.components.LocalClothLiftConfig
+import com.example.ui.theme.ClothTier
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
@@ -158,36 +157,39 @@ fun CsatBuilderModal(
         }
     }
 
-    Box(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(palette.modalBackdrop)
-            .clickable(
-                interactionSource = remember { MutableInteractionSource() },
-                indication = null,
-                onClick = onClose
-            )
-            .padding(
-                horizontal = if (compactBuilder) 8.dp else 20.dp,
-                vertical = if (compactBuilder) 8.dp else 15.dp
-            ),
-        contentAlignment = Alignment.Center
-    ) {
-        CsatGlassSurface(
-            palette = palette,
-            tier = CsatGlassTier.MODAL_SHELL,
-            cornerRadius = 28.dp,
+    val hasClothSurface = LocalClothLiftConfig.current != null
+    val modalContent: @Composable () -> Unit = {
+        Box(
             modifier = Modifier
-                .widthIn(max = 960.dp)
-                .heightIn(max = 780.dp)
-                .fillMaxWidth(0.95f)
-                .fillMaxHeight(0.88f)
+                .fillMaxSize()
+                .background(palette.modalBackdrop)
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
-                    indication = null
-                ) {}
-                .testTag("csat_builder_modal")
+                    indication = null,
+                    onClick = onClose
+                )
+                .padding(
+                    horizontal = if (compactBuilder) 8.dp else 20.dp,
+                    vertical = if (compactBuilder) 8.dp else 15.dp
+                ),
+            contentAlignment = Alignment.Center
         ) {
+            CsatGlassSurface(
+                palette = palette,
+                tier = CsatGlassTier.MODAL_SHELL,
+                cornerRadius = 28.dp,
+                clothId = "csat_builder_modal_shell",
+                modifier = Modifier
+                    .widthIn(max = 960.dp)
+                    .heightIn(max = 780.dp)
+                    .fillMaxWidth(0.95f)
+                    .fillMaxHeight(0.88f)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) {}
+                    .testTag("csat_builder_modal")
+            ) {
             Box(modifier = Modifier.fillMaxSize()) {
                 Column(modifier = Modifier.fillMaxSize()) {
                     // 1. 헤더 (.dialog-header): 18sp 제목 + 13sp 설명 + 38dp 원형 Undo/Redo/Close 버튼
@@ -236,9 +238,10 @@ fun CsatBuilderModal(
                                 sizeDp = 38.dp,
                                 tier = CsatGlassTier.MODAL_CONTROL,
                                 enabled = state.canUndoDraft,
+                                clothId = "csat_builder_undo",
                                 onClick = onUndo,
                                 modifier = Modifier
-                                    .graphicsLayer { alpha = if (state.canUndoDraft) 1f else 0.36f }
+                                    .graphicsLayer { alpha = if (state.canUndoDraft) 1f else 0.36f; clip = false }
                                     .testTag("csat_builder_undo_btn")
                             ) {
                                 CsatUndoRedoIcon(isRedo = false, color = palette.controlInk, sizeDp = 15.dp)
@@ -249,9 +252,10 @@ fun CsatBuilderModal(
                                 sizeDp = 38.dp,
                                 tier = CsatGlassTier.MODAL_CONTROL,
                                 enabled = state.canRedoDraft,
+                                clothId = "csat_builder_redo",
                                 onClick = onRedo,
                                 modifier = Modifier
-                                    .graphicsLayer { alpha = if (state.canRedoDraft) 1f else 0.36f }
+                                    .graphicsLayer { alpha = if (state.canRedoDraft) 1f else 0.36f; clip = false }
                                     .testTag("csat_builder_redo_btn")
                             ) {
                                 CsatUndoRedoIcon(isRedo = true, color = palette.controlInk, sizeDp = 15.dp)
@@ -261,6 +265,7 @@ fun CsatBuilderModal(
                                 palette = palette,
                                 sizeDp = 38.dp,
                                 tier = CsatGlassTier.MODAL_CONTROL,
+                                clothId = "csat_builder_close",
                                 onClick = onClose,
                                 modifier = Modifier.testTag("csat_builder_close_btn")
                             ) {
@@ -297,31 +302,14 @@ fun CsatBuilderModal(
                             val tabModifier = Modifier
                                 .weight(1f)
                                 .fillMaxHeight()
-                                .drawBehind {
-                                    val rPx = tabCorner.toPx()
-                                    drawRoundRect(
-                                        color = tabBg,
-                                        cornerRadius = CornerRadius(rPx, rPx)
-                                    )
-                                    // HTML inset specular top edge + subtle bottom lip
-                                    drawRoundRect(
-                                        brush = Brush.verticalGradient(
-                                            0.0f to Color.White.copy(alpha = if (palette.isDark && !active) 0.22f else 0.42f),
-                                            0.22f to Color.Transparent,
-                                            0.86f to Color.Transparent,
-                                            1.0f to Color.Black.copy(alpha = if (palette.isDark) 0.14f else 0.06f)
-                                        ),
-                                        cornerRadius = CornerRadius(rPx, rPx)
-                                    )
-                                    drawRoundRect(
-                                        color = Color.White.copy(alpha = if (palette.isDark && !active) 0.14f else 0.36f),
-                                        topLeft = Offset(0.5f, 0.5f),
-                                        size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
-                                        cornerRadius = CornerRadius(rPx, rPx),
-                                        style = Stroke(width = 1.dp.toPx())
-                                    )
-                                }
-                                .clip(RoundedCornerShape(tabCorner))
+                                .csatClothLift(
+                                    palette = palette,
+                                    tier = if (active) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
+                                    cornerRadius = tabCorner,
+                                    clothId = "csat_builder_step_$stepNum",
+                                    surfaceOverride = tabBg,
+                                    liftOverride = if (active) 0.56f else 0.34f
+                                )
                                 .clickable { onSetStep(stepNum) }
                                 .padding(
                                     horizontal = if (metrics.useHorizontalStepper) 13.dp else 9.dp,
@@ -590,24 +578,12 @@ fun CsatBuilderModal(
                         .align(Alignment.BottomCenter)
                         .fillMaxWidth()
                         .heightIn(min = 72.dp)
+                        .background(palette.modalBgBottom)
                         .drawBehind {
-                            drawRect(
-                                brush = Brush.verticalGradient(
-                                    0.0f to palette.modalBgBottom.copy(alpha = 0.72f),
-                                    0.35f to palette.modalBgBottom.copy(alpha = 0.88f),
-                                    1.0f to palette.modalBgBottom.copy(alpha = 0.94f)
-                                )
-                            )
                             drawLine(
                                 color = palette.dividerSoft,
                                 start = Offset(0f, 0f),
                                 end = Offset(size.width, 0f),
-                                strokeWidth = 1.dp.toPx()
-                            )
-                            drawLine(
-                                color = Color.White.copy(alpha = if (palette.isDark) 0.12f else 0.42f),
-                                start = Offset(0f, 1.dp.toPx()),
-                                end = Offset(size.width, 1.dp.toPx()),
                                 strokeWidth = 1.dp.toPx()
                             )
                         }
@@ -676,6 +652,7 @@ fun CsatBuilderModal(
                             palette = palette,
                             tier = CsatGlassTier.MODAL_SHELL,
                             cornerRadius = 24.dp,
+                            clothId = "csat_running_confirm_shell",
                             modifier = Modifier
                                 .widthIn(max = 390.dp)
                                 .fillMaxWidth()
@@ -700,7 +677,12 @@ fun CsatBuilderModal(
                                     Box(
                                         modifier = Modifier
                                             .size(30.dp)
-                                            .csatLiquidGlass(palette, CsatGlassTier.MODAL_CONTROL, cornerRadius = 999.dp),
+                                            .csatClothLift(
+                                                palette = palette,
+                                                tier = CsatGlassTier.MODAL_CONTROL,
+                                                cornerRadius = 999.dp,
+                                                clothId = "csat_running_confirm_icon"
+                                            ),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Canvas(modifier = Modifier.size(15.dp)) {
@@ -775,6 +757,18 @@ fun CsatBuilderModal(
             }
         }
     }
+    }
+    if (hasClothSurface) {
+        modalContent()
+    } else {
+        ClothLiftSurface(
+            ambientEnabled = false,
+            isDarkTheme = palette.isDark,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            modalContent()
+        }
+    }
 }
 
 @Composable
@@ -824,7 +818,12 @@ private fun FooterControlPillButton(
     Box(
         modifier = modifier
             .height(heightDp)
-            .csatLiquidGlass(palette, CsatGlassTier.MODAL_CONTROL, cornerRadius = 999.dp)
+            .csatClothLift(
+                palette = palette,
+                tier = CsatGlassTier.MODAL_CONTROL,
+                cornerRadius = 999.dp,
+                clothId = "csat_footer_btn_$label"
+            )
             .clickable(onClick = onClick)
             .padding(horizontal = horizontalPadDp),
         contentAlignment = Alignment.Center
@@ -863,58 +862,22 @@ private fun BuilderPillCtaButton(
         else -> 20.dp
     }
     val textColor = if (isSave) palette.ctaSaveInk else palette.controlInk
-    val fillBrush = if (isSave) {
-        Brush.verticalGradient(
-            listOf(
-                palette.ctaSaveBg.copy(alpha = (palette.ctaSaveBg.alpha * 1.03f).coerceAtMost(0.95f)),
-                palette.ctaSaveBg
-            )
-        )
-    } else {
-        Brush.verticalGradient(listOf(palette.controlTop, palette.controlBottom))
-    }
 
     Box(
         modifier = modifier
             .height(h)
-            .graphicsLayer { alpha = if (enabled) 1f else 0.42f }
-            .drawBehind {
-                val r = size.height * 0.5f
-                // Soft CTA bottom elevation highlight
-                drawRoundRect(
-                    color = palette.controlShadow,
-                    topLeft = Offset(1.dp.toPx(), 2.5.dp.toPx()),
-                    size = Size((size.width - 2.dp.toPx()).coerceAtLeast(0f), size.height),
-                    cornerRadius = CornerRadius(r, r)
-                )
-                drawRoundRect(
-                    brush = fillBrush,
-                    cornerRadius = CornerRadius(r, r)
-                )
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = 0.36f),
-                        0.28f to Color.Transparent,
-                        0.85f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = 0.06f)
-                    ),
-                    cornerRadius = CornerRadius(r, r)
-                )
-                drawRoundRect(
-                    brush = Brush.linearGradient(
-                        listOf(
-                            Color.White.copy(alpha = 0.42f),
-                            Color.Black.copy(alpha = 0.08f),
-                            Color.White.copy(alpha = 0.34f)
-                        )
-                    ),
-                    topLeft = Offset(0.5f, 0.5f),
-                    size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = 1.25.dp.toPx())
-                )
+            .graphicsLayer {
+                alpha = if (enabled) 1f else 0.42f
+                clip = false
             }
-            .clip(CircleShape)
+            .csatClothLift(
+                palette = palette,
+                tier = if (isSave) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
+                cornerRadius = 999.dp,
+                clothId = "csat_builder_cta_${if (isSave) "save" else "ctrl"}_$label",
+                surfaceOverride = if (isSave) palette.ctaSaveBg else palette.controlTop,
+                liftOverride = if (isSave) 0.62f else 0.44f
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(horizontal = padH),
         contentAlignment = Alignment.Center
@@ -1036,11 +999,12 @@ private fun BuilderStep1View(
             )
         }
 
-        // 카드 1: 빠른 선택 (.quick-line — MODAL_QUICKLINE 투명도 & 정확한 HTML 라벨)
+        // 카드 1: 빠른 선택 (.quick-line — ClothLift 표면)
         CsatGlassSurface(
             palette = palette,
             tier = CsatGlassTier.MODAL_QUICKLINE,
             cornerRadius = cardRadius,
+            clothId = "csat_step1_quick",
             modifier = Modifier.fillMaxWidth()
         ) {
             FlowRow(
@@ -1089,6 +1053,7 @@ private fun BuilderStep1View(
             palette = palette,
             tier = CsatGlassTier.MODAL_QUICKLINE,
             cornerRadius = cardRadius,
+            clothId = "csat_step1_combo",
             modifier = Modifier.fillMaxWidth()
         ) {
             FlowRow(
@@ -1112,6 +1077,7 @@ private fun BuilderStep1View(
                     palette = palette,
                     tier = CsatGlassTier.MODAL_NESTED,
                     cornerRadius = if (compactBuilder) 16.dp else 22.dp,
+                    clothId = "csat_step1_combo_well",
                     modifier = Modifier.weight(1f, fill = false)
                 ) {
                     FlowRow(
@@ -1194,6 +1160,7 @@ private fun BuilderStep1View(
             palette = palette,
             tier = CsatGlassTier.MODAL_QUICKLINE,
             cornerRadius = cardRadius,
+            clothId = "csat_step1_bookmarks",
             modifier = Modifier.fillMaxWidth()
         ) {
             Column(
@@ -1370,7 +1337,12 @@ private fun BuilderStep1View(
                             Row(
                                 modifier = Modifier
                                     .heightIn(min = 30.dp)
-                                    .csatLiquidGlass(palette, CsatGlassTier.MODAL_CONTROL, cornerRadius = 999.dp),
+                                    .csatClothLift(
+                                        palette = palette,
+                                        tier = CsatGlassTier.MODAL_CONTROL,
+                                        cornerRadius = 999.dp,
+                                        clothId = "csat_step1_bm_${bm.id}"
+                                    ),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Row(
@@ -1673,8 +1645,8 @@ private fun BuilderStep2View(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.divider, RoundedCornerShape(18.dp))
-                        .background(palette.quickLineFill, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.modalNestedBoxFill)
                         .padding(horizontal = 14.dp, vertical = 28.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1711,6 +1683,7 @@ private fun BuilderStep2View(
                 palette = palette,
                 tier = CsatGlassTier.MODAL_CARD,
                 cornerRadius = 15.dp,
+                clothId = "csat_step2_tools",
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Column(
@@ -1723,7 +1696,12 @@ private fun BuilderStep2View(
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(35.dp)
-                            .csatLiquidGlass(palette, CsatGlassTier.MODAL_INPUT, cornerRadius = 999.dp)
+                            .csatClothLift(
+                                palette = palette,
+                                tier = CsatGlassTier.MODAL_INPUT,
+                                cornerRadius = 999.dp,
+                                clothId = "csat_step2_search"
+                            )
                             .padding(start = 11.dp, end = 12.dp),
                         contentAlignment = Alignment.CenterStart
                     ) {
@@ -1819,8 +1797,8 @@ private fun BuilderStep2View(
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .border(1.dp, palette.divider, RoundedCornerShape(18.dp))
-                        .background(palette.quickLineFill, RoundedCornerShape(18.dp))
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(palette.modalNestedBoxFill)
                         .padding(horizontal = 14.dp, vertical = 28.dp),
                     contentAlignment = Alignment.Center
                 ) {
@@ -1912,29 +1890,14 @@ private fun BuilderStep2AreaCard(
     val cardRadius = 17.dp
     Column(
         modifier = modifier
-            .drawBehind {
-                val r = cardRadius.toPx()
-                drawRoundRect(
-                    color = palette.areaCardFill,
-                    cornerRadius = CornerRadius(r, r)
-                )
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to Color.White.copy(alpha = if (palette.isDark) 0.08f else 0.34f),
-                        0.28f to Color.Transparent,
-                        1.0f to Color.Black.copy(alpha = if (palette.isDark) 0.08f else 0.02f)
-                    ),
-                    cornerRadius = CornerRadius(r, r)
-                )
-                drawRoundRect(
-                    color = palette.areaCardRim,
-                    topLeft = Offset(0.5f, 0.5f),
-                    size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius(r, r),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-            }
-            .clip(RoundedCornerShape(cardRadius))
+            .csatClothLift(
+                palette = palette,
+                tier = CsatGlassTier.MODAL_CARD,
+                cornerRadius = cardRadius,
+                clothId = "csat_step2_area_${group.id}",
+                surfaceOverride = palette.areaCardFill,
+                liftOverride = 0.54f
+            )
             .padding(start = 10.dp, end = 10.dp, top = 10.dp, bottom = 9.dp)
     ) {
         // .area-head
@@ -2058,24 +2021,16 @@ private fun BuilderStep2AreaCard(
                                 scaleX = rowScale
                                 scaleY = rowScale
                                 alpha = rowAlpha
+                                clip = false
                             }
-                            .drawBehind {
-                                val r = size.height * 0.5f
-                                drawRoundRect(
-                                    color = rowBg,
-                                    cornerRadius = CornerRadius(r, r)
-                                )
-                                drawRoundRect(
-                                    brush = Brush.verticalGradient(
-                                        0.0f to Color.White.copy(alpha = if (palette.isDark) 0.14f else 0.42f),
-                                        0.26f to Color.Transparent,
-                                        0.86f to Color.Transparent,
-                                        1.0f to Color.Black.copy(alpha = if (palette.isDark) 0.14f else 0.06f)
-                                    ),
-                                    cornerRadius = CornerRadius(r, r)
-                                )
-                            }
-                            .clip(CircleShape)
+                            .csatClothLift(
+                                palette = palette,
+                                tier = if (isChecked) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_NESTED,
+                                cornerRadius = 999.dp,
+                                clothId = "csat_step2_stage_${node.id}",
+                                surfaceOverride = rowBg,
+                                liftOverride = if (isChecked) ClothTier.LIFT_ROW_SELECTED else ClothTier.LIFT_ROW
+                            )
                             .clickable {
                                 onMutateDraft { cur ->
                                     val next = if (isChecked) {
@@ -2260,7 +2215,9 @@ fun CsatReservationBuilderContent(
         )
     }
 
-    Box(modifier = Modifier.fillMaxSize()) {
+    val hasClothSurface = LocalClothLiftConfig.current != null
+    val reservationContent: @Composable () -> Unit = {
+        Box(modifier = Modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             // 1. 상단 헤더: 좌측 제목 + Undo/Redo, 우측 [타종 | 사운드] 세그먼트 버튼 및 켜짐/꺼짐 토글
             Row(
@@ -2369,21 +2326,14 @@ fun CsatReservationBuilderContent(
                     val tabModifier = Modifier
                         .weight(1f)
                         .fillMaxHeight()
-                        .drawBehind {
-                            val rPx = tabCorner.toPx()
-                            drawRoundRect(
-                                color = tabBg,
-                                cornerRadius = CornerRadius(rPx, rPx)
-                            )
-                            drawRoundRect(
-                                color = palette.divider,
-                                topLeft = Offset(0.5f, 0.5f),
-                                size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
-                                cornerRadius = CornerRadius(rPx, rPx),
-                                style = Stroke(width = 1.dp.toPx())
-                            )
-                        }
-                        .clip(RoundedCornerShape(tabCorner))
+                        .csatClothLift(
+                            palette = palette,
+                            tier = if (active) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
+                            cornerRadius = tabCorner,
+                            clothId = "csat_res_step_$stepNum",
+                            surfaceOverride = tabBg,
+                            liftOverride = if (active) 0.56f else 0.34f
+                        )
                         .clickable { builderStep = stepNum }
                         .padding(
                             horizontal = if (metrics.useHorizontalStepper) 11.dp else 8.dp,
@@ -2650,12 +2600,13 @@ fun CsatReservationBuilderContent(
                                 val chipFg = if (isStartTarget) palette.ctaSaveInk else palette.tollInk
                                 Box(
                                     modifier = Modifier
-                                        .clip(RoundedCornerShape(999.dp))
-                                        .background(chipBg)
-                                        .border(
-                                            width = 1.dp,
-                                            color = if (isStartTarget) palette.ctaSaveBg else palette.divider,
-                                            shape = RoundedCornerShape(999.dp)
+                                        .csatClothLift(
+                                            palette = palette,
+                                            tier = if (isStartTarget) CsatGlassTier.MODAL_ACTIVE else CsatGlassTier.MODAL_CONTROL,
+                                            cornerRadius = 999.dp,
+                                            clothId = "csat_res_start_${row.node.id}",
+                                            surfaceOverride = chipBg,
+                                            liftOverride = if (isStartTarget) 0.50f else 0.28f
                                         )
                                         .clickable { onSelectStartNodeId(row.node.id) }
                                         .padding(horizontal = 11.dp, vertical = 5.dp)
@@ -2777,6 +2728,18 @@ fun CsatReservationBuilderContent(
                     }
                 }
             }
+        }
+    }
+    }
+    if (hasClothSurface) {
+        reservationContent()
+    } else {
+        ClothLiftSurface(
+            ambientEnabled = false,
+            isDarkTheme = palette.isDark,
+            modifier = Modifier.fillMaxSize()
+        ) {
+            reservationContent()
         }
     }
 }

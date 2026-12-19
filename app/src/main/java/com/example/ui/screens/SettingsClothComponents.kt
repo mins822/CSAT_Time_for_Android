@@ -25,6 +25,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import com.example.ui.components.glassAmbientBackdrop
+import com.example.ui.theme.ClothTier
+import com.example.ui.theme.GlassTokens
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
@@ -117,7 +120,7 @@ internal fun SettingsClothCard(
     modifier: Modifier = Modifier,
     shape: Shape = CircleShape,
     clothShape: ClothLiftShape = shape.toClothLiftShape(40.dp),
-    lift: Float = 0.98f,
+    lift: Float = ClothTier.LIFT_CARD,
     isSelected: Boolean = false,
     containerColor: Color? = null,
     border: BorderStroke? = null,
@@ -129,11 +132,9 @@ internal fun SettingsClothCard(
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val effectiveLift = if (isSelected) (lift + 0.12f).coerceAtMost(1.14f) else lift
-    val resolvedContainerColor = containerColor ?: if (isDark) {
-        if (isSelected) Color(0xE82E2E2E) else Color(0xD8242424)
-    } else {
-        if (isSelected) Color(0xFFFFFFFF) else Color(0xF5FFFFFF)
-    }
+    val resolvedContainerColor = containerColor ?: GlassTokens.surface(isDark, hasBackdropBlur = true)
+    val fallbackContainerColor = containerColor ?: GlassTokens.surface(isDark, hasBackdropBlur = false)
+    val resolvedBorder = border
 
     val isInteractive = onClick != null || onLongClick != null
     val interactionSource = if (isInteractive) remember { MutableInteractionSource() } else null
@@ -175,9 +176,13 @@ internal fun SettingsClothCard(
         Box(
             modifier = Modifier
                 .matchParentSize()
+                .glassAmbientBackdrop(
+                    shape = shape,
+                    tintColor = resolvedContainerColor,
+                    fallbackTintColor = fallbackContainerColor
+                )
                 .clip(shape)
-                .background(resolvedContainerColor)
-                .then(if (border != null) Modifier.border(border, shape) else Modifier)
+                .then(if (resolvedBorder != null) Modifier.border(resolvedBorder, shape) else Modifier)
                 .then(
                     if (isInteractive && interactionSource != null) {
                         Modifier.indication(interactionSource, ViscoelasticRippleIndication)
@@ -204,7 +209,7 @@ internal fun SettingsClothSubTile(
     modifier: Modifier = Modifier,
     shape: Shape = CircleShape,
     clothShape: ClothLiftShape = shape.toClothLiftShape(26.dp),
-    lift: Float = 0.58f,
+    lift: Float = ClothTier.LIFT_ROW,
     isSelected: Boolean = false,
     containerColor: Color? = null,
     border: BorderStroke? = null,
@@ -214,12 +219,8 @@ internal fun SettingsClothSubTile(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val effectiveLift = if (isSelected) (lift + 0.10f).coerceAtMost(0.74f) else lift
-    val resolvedContainerColor = containerColor ?: if (isDark) {
-        if (isSelected) Color(0xF01E1E1E) else Color(0xE2161616)
-    } else {
-        if (isSelected) Color(0xFFFFFFFF) else Color(0xF2F5F5F5)
-    }
+    val effectiveLift = if (isSelected) (lift + ClothTier.LIFT_ROW_SELECTED).coerceAtMost(0.74f) else lift
+    val resolvedContainerColor = containerColor ?: GlassTokens.subTile(isDark, isSelected)
     val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
 
     Box(

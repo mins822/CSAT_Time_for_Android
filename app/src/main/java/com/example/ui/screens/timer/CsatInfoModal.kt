@@ -1,7 +1,6 @@
 package com.example.ui.screens.timer
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
@@ -30,7 +29,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -119,13 +117,13 @@ fun CsatInfoModal(
                 .widthIn(max = 740.dp)
                 .fillMaxWidth()
                 .heightIn(max = maxCardHeight)
-                .clip(RoundedCornerShape(26.dp))
-                .background(
-                    Brush.linearGradient(
-                        colors = listOf(palette.infoModalBgTop, palette.infoModalBgBottom)
-                    )
+                .csatClothLift(
+                    palette = palette,
+                    tier = CsatGlassTier.MODAL_SHELL,
+                    cornerRadius = 26.dp,
+                    clothId = "csat_info_modal_shell",
+                    surfaceOverride = palette.infoModalBgTop
                 )
-                .border(1.dp, palette.infoModalBorder, RoundedCornerShape(26.dp))
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
@@ -472,11 +470,6 @@ private fun InfoJumpPillButton(
             .defaultMinSize(minHeight = 26.dp)
             .clip(RoundedCornerShape(999.dp))
             .background(if (isActive) palette.controlActiveBg else palette.infoModalSurface)
-            .border(
-                1.dp,
-                if (isActive) palette.controlActiveRim else palette.glassRim,
-                RoundedCornerShape(999.dp)
-            )
             .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {

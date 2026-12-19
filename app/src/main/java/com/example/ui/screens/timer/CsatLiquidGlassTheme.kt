@@ -1,7 +1,5 @@
 package com.example.ui.screens.timer
 
-import android.graphics.Paint as NativePaint
-import android.graphics.RectF
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
@@ -36,20 +34,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
-import androidx.compose.ui.graphics.nativeCanvas
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.text.TextStyle
@@ -61,6 +56,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.example.R
+import com.example.ui.components.ClothLiftShape
+import com.example.ui.components.clothLiftElement
+import com.example.ui.theme.ClothTier
 
 val CsatMontserrat = FontFamily(
     Font(R.font.montserrat, FontWeight.Normal),
@@ -317,117 +315,113 @@ object CsatPalettes {
         secondHand = Color(0xFF616161),
         hourStops = listOf(Color(0xFFB3308F), Color(0xFFD9568A), Color(0xFFF6AC5E)),
         hourInnerShadow = Color(0x993A0828),
-        // Floating glass directly over #ecebe9 (--glass-fill: rgba(246,246,248,.16), --glass-rim: rgba(255,255,255,.28))
-        glassFill = Color(0x29F6F6F8),
-        glassRim = Color(0x47FFFFFF),
-        btnRim = Color(0x38FFFFFF),       // --btn-rim: rgba(255,255,255,.22)
-        btnRimActive = Color(0x4DFFFFFF), // --btn-rim-active: rgba(255,255,255,.30)
-        stageGlassTop = Color(0x42F8F8FA),
-        stageGlassMid = Color(0x2EF6F6F8),
-        stageGlassBottom = Color(0x38F0F1F4),
-        stageGlassRim = Color(0x52FFFFFF),
-        stageGlassTopHighlight = Color(0x4DFFFFFF),
-        stageGlassBottomLip = Color(0x0A28303E),
-        stageShadow = Color(0x14232B3A),   // rgba(35,43,58,.08)
-        // Builder dialog: #builderModalBackdrop has background: transparent!
-        modalBackdrop = Color(0x00000000),
-        infoModalScrim = Color(0x730F0F12),
-        // .toll-dialog background (--glass-fill over blurred stage; translucent frosted porcelain)
-        modalBgTop = Color(0x88F6F6F8),
-        modalBgBottom = Color(0x7DF2F3F6),
-        modalRim = Color(0x5CEEEFF2),
+        // ClothLift stage surfaces (불투명 매트 패브릭 표면, 글래스 테두리·하이라이트 미사용)
+        glassFill = Color(0xFFFFFFFF),
+        glassRim = Color.Transparent,
+        btnRim = Color.Transparent,
+        btnRimActive = Color.Transparent,
+        stageGlassTop = Color(0xFFFFFFFF),
+        stageGlassMid = Color(0xFFFFFFFF),
+        stageGlassBottom = Color(0xFFFFFFFF),
+        stageGlassRim = Color.Transparent,
+        stageGlassTopHighlight = Color.Transparent,
+        stageGlassBottomLip = Color.Transparent,
+        stageShadow = Color(0x14232B3A),
+        // Builder dialog backdrop scrim
+        modalBackdrop = Color(0x260F1014),
+        infoModalScrim = Color(0x520F0F12),
+        // ClothLift Modal shell & inner hierarchy (Light)
+        modalBgTop = Color(0xFFF3F4F6),
+        modalBgBottom = Color(0xFFF3F4F6),
+        modalRim = Color.Transparent,
         modalShadow = Color(0x18232B3A),
-        // Step 1 .quick-line: rgba(255,255,255,.14) + border var(--glass-rim)
-        quickLineFill = Color(0x24FFFFFF),
-        quickLineRim = Color(0x47FFFFFF),
-        // .left-tools-panel / .batch-interval-bar: rgba(244,245,247,.68)
-        modalCardFill = Color(0xADF4F5F7),
-        modalCardGradientTop = Color(0x26FFFFFF),
-        modalCardGradientBottom = Color(0x14DADCDE),
-        modalNestedBoxFill = Color(0xBDF4F5F7), // .subj-auto-box: rgba(244,245,247,.74)
-        modalCardRim = Color(0x12181819),
-        // .area-card: rgba(244,245,247,.66) + border rgba(255,255,255,.48)
-        areaCardFill = Color(0xA8F4F5F7),
-        areaCardRim = Color(0x7AFFFFFF),
-        // Step 2 .stage-row: rgba(244,245,247,.72) -> .selected: rgba(228,230,235,.90)
-        stageRowFill = Color(0xB8F4F5F7),
-        stageRowSelectedFill = Color(0xE6E4E6EB),
-        // Step 3 .alarm-card: rgba(244,245,247,.72) + border rgba(255,255,255,.76)
-        alarmCardFill = Color(0xB8F4F5F7),
-        alarmCardRim = Color(0xC2FFFFFF),
-        // Step 3 .interval-row: rgba(242,243,246,.62) + left border 2px rgba(80,80,82,.34)
-        intervalRowStart = Color(0x9EEAEBEF),
-        intervalRowEnd = Color(0xA8F2F3F6),
-        intervalRowBorder = Color(0x99FFFFFF),
+        quickLineFill = Color(0xFFFFFFFF),
+        quickLineRim = Color.Transparent,
+        modalCardFill = Color(0xFFFFFFFF),
+        modalCardGradientTop = Color.Transparent,
+        modalCardGradientBottom = Color.Transparent,
+        modalNestedBoxFill = Color(0xFFEFF0F3),
+        modalCardRim = Color.Transparent,
+        areaCardFill = Color(0xFFFFFFFF),
+        areaCardRim = Color.Transparent,
+        // Step 2 .stage-row pills
+        stageRowFill = Color(0xFFF1F2F5),
+        stageRowSelectedFill = Color(0xFFE0E2E8),
+        // Step 3 .alarm-card & .interval-row
+        alarmCardFill = Color(0xFFFFFFFF),
+        alarmCardRim = Color.Transparent,
+        intervalRowStart = Color(0xFFECEEF2),
+        intervalRowEnd = Color(0xFFECEEF2),
+        intervalRowBorder = Color.Transparent,
         intervalRowLeftStripe = Color(0x57505052),
-        // .chip / .footer-btn / .icon-button / .nudge: rgba(244,245,247,.80)
-        controlTop = Color(0xCCF7F8FA),
-        controlBottom = Color(0xCCF4F5F7),
-        controlInk = Color(0xF0202124),
-        controlRim = Color(0x38FFFFFF),
-        controlShadow = Color(0x17000000),  // 0 3px 10px -2px rgba(0,0,0,.09)
-        controlActiveBg = Color(0xE3E4E6EB),
-        controlActiveInk = Color(0xF518191C),
-        controlActiveRim = Color(0x2E2D2E32),
+        // ClothLift controls & pills
+        controlTop = Color(0xFFECEEF2),
+        controlBottom = Color(0xFFECEEF2),
+        controlInk = Color(0xFF1C1D20),
+        controlRim = Color.Transparent,
+        controlShadow = Color(0x14000000),
+        controlActiveBg = Color(0xFF222327),
+        controlActiveInk = Color(0xFFFFFFFF),
+        controlActiveRim = Color.Transparent,
         // Stepper tabs
-        stepTabInactiveBg = Color(0xB8F6F7F9),
-        stepTabInactiveInk = Color(0xE6202124),
-        stepTabActiveBg = Color(0xFFE2E4E8),
-        stepTabActiveInk = Color(0xF518191C),
+        stepTabInactiveBg = Color(0xFFE8EAEE),
+        stepTabInactiveInk = Color(0xFF3A3B3F),
+        stepTabActiveBg = Color(0xFF222327),
+        stepTabActiveInk = Color(0xFFFFFFFF),
         // Save CTA
-        ctaSaveBg = Color(0xDBE8EAEE),
-        ctaSaveInk = Color(0xF51C1D20),
-        // Inputs: rgba(247,248,250,.84) + border rgba(255,255,255,.68)
-        inputFill = Color(0xD6F7F8FA),
-        inputRim = Color(0xADFFFFFF),
+        ctaSaveBg = Color(0xFF222327),
+        ctaSaveInk = Color(0xFFFFFFFF),
+        // Inputs (recessed cloth well)
+        inputFill = Color(0xFFECEEF2),
+        inputRim = Color.Transparent,
         // Badges
-        badgeActiveBg = Color(0xEB222327),
-        badgeActiveFg = Color(0xFFFFFFFF),
+        badgeActiveBg = Color(0xFFFFFFFF),
+        badgeActiveFg = Color(0xFF1C1D20),
         badgeInactiveBg = Color(0x1F3C3E44),
         badgeInactiveFg = Color(0xE0242529),
-        // Step 1 checkboxes (.subj-check-label input)
-        subjChkUncheckedBg = Color(0xDBE8EAEE),
-        subjChkUncheckedBorder = Color(0x7ABEC2CA),
-        subjChkCheckedBg = Color(0xE03A3C41),
-        subjChkCheckedFg = Color(0xF5FFFFFF),
-        // Step 2 checkboxes (.stage-row / .area-check input)
-        checkboxUncheckedBg = Color(0x73FFFFFF),
+        // Step 1 checkboxes
+        subjChkUncheckedBg = Color(0xFFE4E6EB),
+        subjChkUncheckedBorder = Color(0x668C9099),
+        subjChkCheckedBg = Color(0xFF242529),
+        subjChkCheckedFg = Color(0xFFFFFFFF),
+        // Step 2 checkboxes
+        checkboxUncheckedBg = Color(0xFFFFFFFF),
         checkboxUncheckedBorder = Color(0x57444448),
-        checkboxCheckedBg = Color(0xDE363639),
-        checkboxCheckFg = Color(0xFAFFFFFF),
+        checkboxCheckedBg = Color(0xFF242529),
+        checkboxCheckFg = Color(0xFFFFFFFF),
         // Sliders
-        sliderTrackFill = Color(0xC71C1C1E),
+        sliderTrackFill = Color(0xFF242529),
         sliderTrackRest = Color(0x291C1C1E),
-        sliderThumbTop = Color(0xFAFFFFFF),
-        sliderThumbBottom = Color(0xEBF2F3F7),
-        sliderThumbRim = Color(0xF5FFFFFF),
+        sliderThumbTop = Color(0xFFFFFFFF),
+        sliderThumbBottom = Color(0xFFF3F4F6),
+        sliderThumbRim = Color.Transparent,
         // Timetable
-        rtItemFillStart = Color(0x4DFFFFFF),
-        rtItemFillEnd = Color(0x17FFFFFF),
-        rtCurrentStart = Color(0x3874767E),
-        rtCurrentMid = Color(0x24A4A6AE),
-        rtCurrentEnd = Color(0x61FFFFFF),
-        rtCurrentIndexTop = Color(0xFF3A3C42),
-        rtCurrentIndexBottom = Color(0xFF1F2024),
+        rtItemFillStart = Color(0xFFFFFFFF),
+        rtItemFillEnd = Color(0xFFFFFFFF),
+        rtCurrentStart = Color(0xFFECEEF2),
+        rtCurrentMid = Color(0xFFECEEF2),
+        rtCurrentEnd = Color(0xFFECEEF2),
+        rtCurrentIndexTop = Color(0xFF242529),
+        rtCurrentIndexBottom = Color(0xFF242529),
         rtCurrentIndexFg = Color(0xFFFFFFFF),
-        rtIndexBg = Color(0x78FFFFFF),
+        rtIndexBg = Color(0xFFECEEF2),
         rtIndexFg = Color(0xFF444446),
         timetablePrimaryBtnBg = Color(0xFF242425),
         timetablePrimaryBtnFg = Color(0xFFFFFFFF),
         // Info modal & Popover
-        infoModalBgTop = Color(0xE0FFFFFF),
-        infoModalBgBottom = Color(0xD1F4F4F6),
-        infoModalBorder = Color(0x52FFFFFF),
-        infoModalSurface = Color(0x0C000000),
-        popoverBg = Color(0xFFFFFFFF),
-        popoverBorder = Color(0x241C1C1E),
+        infoModalBgTop = Color(0xFFF5F6F8),
+        infoModalBgBottom = Color(0xFFF5F6F8),
+        infoModalBorder = Color.Transparent,
+        infoModalSurface = Color(0x0E000000),
+        popoverBg = Color(0xFFF6F7F9),
+        popoverBorder = Color.Transparent,
         // Semantic
         warnInk = Color(0xFF9A5B13),
-        warnBg = Color(0x29D6B27E),
-        warnBorder = Color(0x479A5B13),
+        warnBg = Color(0x24D6B27E),
+        warnBorder = Color.Transparent,
         dangerInk = Color(0xFFCF3434),
         mutedPillBg = Color(0x24D66E6E),
-        mutedPillBorder = Color(0x61D66E6E),
+        mutedPillBorder = Color.Transparent,
         mutedPillInk = Color(0xFFB53B3B)
     )
 
@@ -440,117 +434,117 @@ object CsatPalettes {
         tollInk = Color(0xFFF1F1F1),
         tollInk2 = Color(0xFFD2D2D2),
         tollMuted = Color(0xFF9F9F9F),
-        divider = Color(0x1CFFFFFF),      // rgba(255,255,255,.11)
-        dividerSoft = Color(0x13FFFFFF),  // rgba(255,255,255,.075)
+        divider = Color(0x1CFFFFFF),
+        dividerSoft = Color(0x13FFFFFF),
         tickMajor = Color(0xFFD6D6D6),
         tickMinor = Color(0xFF636363),
         minuteHand = Color(0xFFF1F1F1),
         secondHand = Color(0xFF616161),
         hourStops = listOf(Color(0xFF3A4BA8), Color(0xFF583D96), Color(0xFF1F856B)),
         hourInnerShadow = Color(0xA6091026),
-        // Floating glass over #121212 (--glass-fill: rgba(28,28,30,.52), --glass-rim: rgba(255,255,255,.075))
-        glassFill = Color(0x851C1C1E),
-        glassRim = Color(0x13FFFFFF),
-        btnRim = Color(0x0FFFFFFF),
-        btnRimActive = Color(0x17FFFFFF),
-        stageGlassTop = Color(0x96232326),
-        stageGlassMid = Color(0x851C1C1E),
-        stageGlassBottom = Color(0x8E161618),
-        stageGlassRim = Color(0x1AFFFFFF),
-        stageGlassTopHighlight = Color(0x1AFFFFFF),
-        stageGlassBottomLip = Color(0x28000000),
-        stageShadow = Color(0x3D000000),   // rgba(0,0,0,.24)
-        modalBackdrop = Color(0x00000000),
-        infoModalScrim = Color(0x730F0F12),
-        modalBgTop = Color(0xC81C1C1E),
-        modalBgBottom = Color(0xBD161618),
-        modalRim = Color(0x1AFFFFFF),
+        // ClothLift stage surfaces (Dark matte cloth)
+        glassFill = Color(0xFF1E1F23),
+        glassRim = Color.Transparent,
+        btnRim = Color.Transparent,
+        btnRimActive = Color.Transparent,
+        stageGlassTop = Color(0xFF1E1F23),
+        stageGlassMid = Color(0xFF1E1F23),
+        stageGlassBottom = Color(0xFF1E1F23),
+        stageGlassRim = Color.Transparent,
+        stageGlassTopHighlight = Color.Transparent,
+        stageGlassBottomLip = Color.Transparent,
+        stageShadow = Color(0x3D000000),
+        modalBackdrop = Color(0x52000000),
+        infoModalScrim = Color(0x66000000),
+        // ClothLift Modal shell & inner hierarchy (Dark)
+        modalBgTop = Color(0xFF16171A),
+        modalBgBottom = Color(0xFF16171A),
+        modalRim = Color.Transparent,
         modalShadow = Color(0x66000000),
-        // Dark Step 1 .quick-line: rgba(28,28,32,.24) + border var(--glass-rim)
-        quickLineFill = Color(0x451C1C20),
-        quickLineRim = Color(0x1AFFFFFF),
-        modalCardFill = Color(0x3D2E2F34),
-        modalCardGradientTop = Color(0x14FFFFFF),
-        modalCardGradientBottom = Color(0x05FFFFFF),
-        modalNestedBoxFill = Color(0x0AFFFFFF), // .subj-auto-box dark: rgba(255,255,255,.04)
-        modalCardRim = Color(0x0FFFFFFF),
-        areaCardFill = Color(0x2E2E2F34),
-        areaCardRim = Color(0x12FFFFFF),
-        // Dark Step 2 .stage-row: rgba(255,255,255,.06) -> selected: rgba(255,255,255,.14)
-        stageRowFill = Color(0x0FFFFFFF),
-        stageRowSelectedFill = Color(0x26FFFFFF),
+        quickLineFill = Color(0xFF222328),
+        quickLineRim = Color.Transparent,
+        modalCardFill = Color(0xFF222328),
+        modalCardGradientTop = Color.Transparent,
+        modalCardGradientBottom = Color.Transparent,
+        modalNestedBoxFill = Color(0xFF1B1C20),
+        modalCardRim = Color.Transparent,
+        areaCardFill = Color(0xFF222328),
+        areaCardRim = Color.Transparent,
+        // Dark Step 2 .stage-row
+        stageRowFill = Color(0xFF1C1D22),
+        stageRowSelectedFill = Color(0xFF32343B),
         // Dark Step 3 .alarm-card & .interval-row
-        alarmCardFill = Color(0x17FFFFFF),
-        alarmCardRim = Color(0x12FFFFFF),
-        intervalRowStart = Color(0x12FFFFFF),
-        intervalRowEnd = Color(0x06FFFFFF),
-        intervalRowBorder = Color(0x12FFFFFF),
+        alarmCardFill = Color(0xFF222328),
+        alarmCardRim = Color.Transparent,
+        intervalRowStart = Color(0xFF1C1D22),
+        intervalRowEnd = Color(0xFF1C1D22),
+        intervalRowBorder = Color.Transparent,
         intervalRowLeftStripe = Color(0x52FFFFFF),
-        // CRITICAL HTML PARITY: Inside .toll-dialog in DARK mode, pills & buttons use bright silver porcelain (#eaecef @ .80) with dark ink (#1c1d21)!
-        controlTop = Color(0xCCF2F4F7),
-        controlBottom = Color(0xCCEAECEF),
-        controlInk = Color(0xFF1C1D21),
-        controlRim = Color(0x1AFFFFFF),
+        // Dark ClothLift neutral controls (matte charcoal pill + crisp light ink; active inverts to bright cloth)
+        controlTop = Color(0xFF2E3036),
+        controlBottom = Color(0xFF2E3036),
+        controlInk = Color(0xFFF1F2F5),
+        controlRim = Color.Transparent,
         controlShadow = Color(0x4D000000),
-        controlActiveBg = Color(0xE6DEE0E5),
+        controlActiveBg = Color(0xFFE6E8EC),
         controlActiveInk = Color(0xFF141518),
-        controlActiveRim = Color(0x3DFFFFFF),
-        // Dark stepper tabs: inactive is dark glass, active is bright #E0E2E7 pill!
-        stepTabInactiveBg = Color(0x22FFFFFF),
-        stepTabInactiveInk = Color(0xE6EBEDF2),
-        stepTabActiveBg = Color(0xFFE0E2E7),
-        stepTabActiveInk = Color(0xFF16171A),
-        ctaSaveBg = Color(0xD9E2E4E8),
-        ctaSaveInk = Color(0xFF16171A),
-        // Dark inputs: rgba(42,43,46,.84), border rgba(255,255,255,.22), text #f1f1f1
-        inputFill = Color(0xD62A2B2E),
-        inputRim = Color(0x38FFFFFF),
+        controlActiveRim = Color.Transparent,
+        // Dark stepper tabs
+        stepTabInactiveBg = Color(0xFF232429),
+        stepTabInactiveInk = Color(0xFFC8CACF),
+        stepTabActiveBg = Color(0xFFE6E8EC),
+        stepTabActiveInk = Color(0xFF141518),
+        ctaSaveBg = Color(0xFFE6E8EC),
+        ctaSaveInk = Color(0xFF141518),
+        // Dark inputs (recessed cloth well)
+        inputFill = Color(0xFF191A1E),
+        inputRim = Color.Transparent,
         // Dark badges
-        badgeActiveBg = Color(0xFF1B1C20),
+        badgeActiveBg = Color(0xFF18191D),
         badgeActiveFg = Color(0xFFF6F7F9),
-        badgeInactiveBg = Color(0x24FFFFFF),
-        badgeInactiveFg = Color(0xFFF2F3F6),
-        // Dark Step 1 checkboxes (.subj-check-label input): bright unchecked -> dark charcoal checked
-        subjChkUncheckedBg = Color(0xD9E2E4E8),
-        subjChkUncheckedBorder = Color(0x80FFFFFF),
-        subjChkCheckedBg = Color(0xE042444A),
-        subjChkCheckedFg = Color(0xF5FFFFFF),
-        // Dark Step 2 checkboxes: dark glass unchecked -> bright white checked with #1c1c1c check!
-        checkboxUncheckedBg = Color(0x18FFFFFF),
+        badgeInactiveBg = Color(0xFF34363D),
+        badgeInactiveFg = Color(0xFFE4E6EB),
+        // Dark Step 1 checkboxes
+        subjChkUncheckedBg = Color(0xFF2E3036),
+        subjChkUncheckedBorder = Color(0x66FFFFFF),
+        subjChkCheckedBg = Color(0xFFE6E8EC),
+        subjChkCheckedFg = Color(0xFF141518),
+        // Dark Step 2 checkboxes
+        checkboxUncheckedBg = Color(0xFF2A2C32),
         checkboxUncheckedBorder = Color(0x47FFFFFF),
-        checkboxCheckedBg = Color(0xEBEDEDED),
-        checkboxCheckFg = Color(0xFF1C1C1C),
+        checkboxCheckedBg = Color(0xFFEAECEF),
+        checkboxCheckFg = Color(0xFF16171A),
         // Sliders
-        sliderTrackFill = Color(0xE0FFFFFF),
+        sliderTrackFill = Color(0xFFEAECEF),
         sliderTrackRest = Color(0x2EFFFFFF),
-        sliderThumbTop = Color(0xFAFFFFFF),
-        sliderThumbBottom = Color(0xEBF2F3F7),
-        sliderThumbRim = Color(0xF5FFFFFF),
+        sliderThumbTop = Color(0xFFF5F6F8),
+        sliderThumbBottom = Color(0xFFE6E8EC),
+        sliderThumbRim = Color.Transparent,
         // Timetable
-        rtItemFillStart = Color(0x13FFFFFF),
-        rtItemFillEnd = Color(0x06FFFFFF),
-        rtCurrentStart = Color(0x3D9CA0AC),
-        rtCurrentMid = Color(0x26686C76),
-        rtCurrentEnd = Color(0x14FFFFFF),
-        rtCurrentIndexTop = Color(0xFFFFFFFF),
-        rtCurrentIndexBottom = Color(0xFFD8DBE2),
+        rtItemFillStart = Color(0xFF222328),
+        rtItemFillEnd = Color(0xFF222328),
+        rtCurrentStart = Color(0xFF32343B),
+        rtCurrentMid = Color(0xFF32343B),
+        rtCurrentEnd = Color(0xFF32343B),
+        rtCurrentIndexTop = Color(0xFFEAECEF),
+        rtCurrentIndexBottom = Color(0xFFEAECEF),
         rtCurrentIndexFg = Color(0xFF151619),
-        rtIndexBg = Color(0xB82E2E2E),
+        rtIndexBg = Color(0xFF2E3036),
         rtIndexFg = Color(0xFFD2D2D2),
         timetablePrimaryBtnBg = Color(0xFFF0F0F0),
         timetablePrimaryBtnFg = Color(0xFF171717),
-        infoModalBgTop = Color(0xF01A1A1C),
-        infoModalBgBottom = Color(0xEB161618),
-        infoModalBorder = Color(0x14FFFFFF),
-        infoModalSurface = Color(0x13FFFFFF),
-        popoverBg = Color(0xFF1F1F22),
-        popoverBorder = Color(0x2EFFFFFF),
+        infoModalBgTop = Color(0xFF18191D),
+        infoModalBgBottom = Color(0xFF18191D),
+        infoModalBorder = Color.Transparent,
+        infoModalSurface = Color(0x14FFFFFF),
+        popoverBg = Color(0xFF1E1F24),
+        popoverBorder = Color.Transparent,
         warnInk = Color(0xFFD6B27E),
-        warnBg = Color(0x1AD6B27E),
-        warnBorder = Color(0x47D6B27E),
+        warnBg = Color(0x24D6B27E),
+        warnBorder = Color.Transparent,
         dangerInk = Color(0xFFFF8B8B),
-        mutedPillBg = Color(0x24D66E6E),
-        mutedPillBorder = Color(0x61D66E6E),
+        mutedPillBg = Color(0x29D66E6E),
+        mutedPillBorder = Color.Transparent,
         mutedPillInk = Color(0xFFEB9B9B)
     )
 
@@ -571,97 +565,97 @@ object CsatPalettes {
         secondHand = Color(0xFF616161),
         hourStops = listOf(Color(0xFFB3308F), Color(0xFFD9568A), Color(0xFFF6AC5E)),
         hourInnerShadow = Color(0x993A0828),
-        glassFill = Color(0x47F6EEE0),     // rgba(246,238,224,.28)
-        glassRim = Color(0xA3FFF8EB),      // rgba(255,248,235,.64)
-        btnRim = Color(0xA3FFF8EB),
-        btnRimActive = Color(0xA8FFF8EB),
-        stageGlassTop = Color(0x6EF7F1E5),
-        stageGlassMid = Color(0x52F6EEE0),
-        stageGlassBottom = Color(0x61ECE2CE),
-        stageGlassRim = Color(0xA8FFF8EB),
-        stageGlassTopHighlight = Color(0x80FFFDF7),
-        stageGlassBottomLip = Color(0x1436291E),
+        glassFill = Color(0xFFF5EDE0),
+        glassRim = Color.Transparent,
+        btnRim = Color.Transparent,
+        btnRimActive = Color.Transparent,
+        stageGlassTop = Color(0xFFF5EDE0),
+        stageGlassMid = Color(0xFFF5EDE0),
+        stageGlassBottom = Color(0xFFF5EDE0),
+        stageGlassRim = Color.Transparent,
+        stageGlassTopHighlight = Color.Transparent,
+        stageGlassBottomLip = Color.Transparent,
         stageShadow = Color(0x1736291E),
-        modalBackdrop = Color(0x00000000),
-        infoModalScrim = Color(0x730F0F12),
-        modalBgTop = Color(0x9EF6EEE0),
-        modalBgBottom = Color(0x94EDE2CE),
-        modalRim = Color(0xADFFF8EB),
+        modalBackdrop = Color(0x262C2117),
+        infoModalScrim = Color(0x521C140C),
+        modalBgTop = Color(0xFFEDE4D4),
+        modalBgBottom = Color(0xFFEDE4D4),
+        modalRim = Color.Transparent,
         modalShadow = Color(0x1F36291E),
-        quickLineFill = Color(0x29FFF8EB),
-        quickLineRim = Color(0xA3FFF8EB),
-        modalCardFill = Color(0xB3F4EFE6),
-        modalCardGradientTop = Color(0x29FFFFFF),
-        modalCardGradientBottom = Color(0x14D6D4CF),
-        modalNestedBoxFill = Color(0xBDF2EBE0),
-        modalCardRim = Color(0xADFFFAF2),
-        areaCardFill = Color(0xADF2ECE1),
-        areaCardRim = Color(0x99FFF8EB),
-        stageRowFill = Color(0xBDF3F2F0),
-        stageRowSelectedFill = Color(0xE6E8E5E0),
-        alarmCardFill = Color(0xBDF3F1EC),
-        alarmCardRim = Color(0xCCFFFAF2),
-        intervalRowStart = Color(0x9EECE8E0),
-        intervalRowEnd = Color(0xA8F3EFE7),
-        intervalRowBorder = Color(0xADFFFAF2),
+        quickLineFill = Color(0xFFF8F1E4),
+        quickLineRim = Color.Transparent,
+        modalCardFill = Color(0xFFF8F1E4),
+        modalCardGradientTop = Color.Transparent,
+        modalCardGradientBottom = Color.Transparent,
+        modalNestedBoxFill = Color(0xFFE9DFCD),
+        modalCardRim = Color.Transparent,
+        areaCardFill = Color(0xFFF8F1E4),
+        areaCardRim = Color.Transparent,
+        stageRowFill = Color(0xFFECE2D0),
+        stageRowSelectedFill = Color(0xFFDDD1BC),
+        alarmCardFill = Color(0xFFF8F1E4),
+        alarmCardRim = Color.Transparent,
+        intervalRowStart = Color(0xFFE9DFCE),
+        intervalRowEnd = Color(0xFFE9DFCE),
+        intervalRowBorder = Color.Transparent,
         intervalRowLeftStripe = Color(0x5736291E),
-        controlTop = Color(0xD9F7F6F3),
-        controlBottom = Color(0xCCF3F2EF),
-        controlInk = Color(0xFF26221E),
-        controlRim = Color(0x9EFFFFFF),
+        controlTop = Color(0xFFE6DAC6),
+        controlBottom = Color(0xFFE6DAC6),
+        controlInk = Color(0xFF2C2117),
+        controlRim = Color.Transparent,
         controlShadow = Color(0x172A1F15),
-        controlActiveBg = Color(0xE3E2E1DE),
-        controlActiveInk = Color(0xF21E1D1C),
-        controlActiveRim = Color(0xB8FFFFFF),
-        stepTabInactiveBg = Color(0xBDF6F5F3),
-        stepTabInactiveInk = Color(0xFF26221E),
-        stepTabActiveBg = Color(0xFFE2E1DE),
-        stepTabActiveInk = Color(0xF21E1D1C),
-        ctaSaveBg = Color(0xDEE8E7E5),
-        ctaSaveInk = Color(0xF21E1D1C),
-        inputFill = Color(0xE0F8F5EE),
-        inputRim = Color(0xADFFFFFF),
-        badgeActiveBg = Color(0xEB222327),
-        badgeActiveFg = Color(0xFFFFFFFF),
-        badgeInactiveBg = Color(0x1F3C3E44),
-        badgeInactiveFg = Color(0xFF26221E),
-        subjChkUncheckedBg = Color(0xDEE8E7E5),
-        subjChkUncheckedBorder = Color(0x75B6B2AA),
-        subjChkCheckedBg = Color(0xE03E3C3A),
-        subjChkCheckedFg = Color(0xF5FFFDF9),
-        checkboxUncheckedBg = Color(0x73FFFFFF),
+        controlActiveBg = Color(0xFF36291E),
+        controlActiveInk = Color(0xFFFFFBF4),
+        controlActiveRim = Color.Transparent,
+        stepTabInactiveBg = Color(0xFFE5D9C5),
+        stepTabInactiveInk = Color(0xFF4E3D2E),
+        stepTabActiveBg = Color(0xFF36291E),
+        stepTabActiveInk = Color(0xFFFFFBF4),
+        ctaSaveBg = Color(0xFF36291E),
+        ctaSaveInk = Color(0xFFFFFBF4),
+        inputFill = Color(0xFFE9DFCD),
+        inputRim = Color.Transparent,
+        badgeActiveBg = Color(0xFFFFFBF4),
+        badgeActiveFg = Color(0xFF2C2117),
+        badgeInactiveBg = Color(0x2236291E),
+        badgeInactiveFg = Color(0xFF36291E),
+        subjChkUncheckedBg = Color(0xFFE2D6C1),
+        subjChkUncheckedBorder = Color(0x66786452),
+        subjChkCheckedBg = Color(0xFF36291E),
+        subjChkCheckedFg = Color(0xFFFFFDF9),
+        checkboxUncheckedBg = Color(0xFFFAF4E8),
         checkboxUncheckedBorder = Color(0x5736291E),
-        checkboxCheckedBg = Color(0xDE36291E),
+        checkboxCheckedBg = Color(0xFF36291E),
         checkboxCheckFg = Color(0xFFFFFDF9),
-        sliderTrackFill = Color(0xC736291E),
+        sliderTrackFill = Color(0xFF36291E),
         sliderTrackRest = Color(0x2936291E),
-        sliderThumbTop = Color(0xFAFFFFFF),
-        sliderThumbBottom = Color(0xEBFAF5EC),
-        sliderThumbRim = Color(0xF5FFFFFF),
-        rtItemFillStart = Color(0x52FFFAF0),
-        rtItemFillEnd = Color(0x1FF6EEE0),
-        rtCurrentStart = Color(0x38786452),
-        rtCurrentMid = Color(0x24A6927E),
-        rtCurrentEnd = Color(0x61FFFBF2),
-        rtCurrentIndexTop = Color(0xFF4E3D2E),
-        rtCurrentIndexBottom = Color(0xFF2C2117),
+        sliderThumbTop = Color(0xFFFFFBF4),
+        sliderThumbBottom = Color(0xFFF5EDE0),
+        sliderThumbRim = Color.Transparent,
+        rtItemFillStart = Color(0xFFF8F1E4),
+        rtItemFillEnd = Color(0xFFF8F1E4),
+        rtCurrentStart = Color(0xFFE4D8C3),
+        rtCurrentMid = Color(0xFFE4D8C3),
+        rtCurrentEnd = Color(0xFFE4D8C3),
+        rtCurrentIndexTop = Color(0xFF36291E),
+        rtCurrentIndexBottom = Color(0xFF36291E),
         rtCurrentIndexFg = Color(0xFFFFFBF4),
-        rtIndexBg = Color(0x88FFFAF0),
+        rtIndexBg = Color(0xFFE6DAC6),
         rtIndexFg = Color(0xFF4E3D2E),
         timetablePrimaryBtnBg = Color(0xFF36291E),
         timetablePrimaryBtnFg = Color(0xFFFFFBF4),
-        infoModalBgTop = Color(0xF2F8F0E1),
-        infoModalBgBottom = Color(0xE6EEE4D0),
-        infoModalBorder = Color(0xCCFFF8EB),
-        infoModalSurface = Color(0x0F36291E),
-        popoverBg = Color(0xFFF7EFE0),
-        popoverBorder = Color(0x3836291E),
+        infoModalBgTop = Color(0xFFF2E9D9),
+        infoModalBgBottom = Color(0xFFF2E9D9),
+        infoModalBorder = Color.Transparent,
+        infoModalSurface = Color(0x1236291E),
+        popoverBg = Color(0xFFF4ECDE),
+        popoverBorder = Color.Transparent,
         warnInk = Color(0xFF9A5B13),
-        warnBg = Color(0x29D6B27E),
-        warnBorder = Color(0x479A5B13),
+        warnBg = Color(0x26D6B27E),
+        warnBorder = Color.Transparent,
         dangerInk = Color(0xFFCF3434),
         mutedPillBg = Color(0x24D66E6E),
-        mutedPillBorder = Color(0x61D66E6E),
+        mutedPillBorder = Color.Transparent,
         mutedPillInk = Color(0xFFA83333)
     )
 
@@ -675,53 +669,44 @@ object CsatPalettes {
     }
 
     /**
-     * 예약 설정 및 타종 설정 화면 전용 무채색(검은계열, 흰색계열, 회색 계열) 팔레트 생성.
-     * 앱 설정의 라이트/다크 모드를 따르되 유채색(파란색 등)을 전혀 사용하지 않고 순수 무채색 계조만 사용합니다.
+     * 예약 설정 및 타종 설정 화면 전용 무채색(검은계열, 흰색계열, 회색 계열) ClothLift 팔레트 생성.
+     * 앱 설정의 라이트/다크 모드를 따르되 유채색 및 글래스 테두리를 전혀 사용하지 않고 순수 매트 무채색 계조만 사용합니다.
      */
     fun fromAppSettingsColorScheme(colorScheme: androidx.compose.material3.ColorScheme): CsatVisualPalette {
         val lum = (0.2126f * colorScheme.surface.red) + (0.7152f * colorScheme.surface.green) + (0.0722f * colorScheme.surface.blue)
         val isDark = lum < 0.5f
         return if (isDark) {
             Dark.copy(
-                stageBg = Color(0xFF222222),
+                stageBg = Color(0xFF1A1A1C),
                 tollInk = Color(0xFFF2F2F2),
                 tollInk2 = Color(0xFFD4D4D4),
                 tollMuted = Color(0xFF9E9E9E),
-                divider = Color(0x24FFFFFF),
-                dividerSoft = Color(0x16FFFFFF),
-                modalBgTop = Color(0xF5222222),
-                modalBgBottom = Color(0xFA1C1C1C),
-                modalRim = Color(0x22FFFFFF),
-                quickLineFill = Color(0x662C2C2C),
-                quickLineRim = Color(0x1FFFFFFF),
-                modalCardFill = Color(0x802E2E2E),
-                modalNestedBoxFill = Color(0x99242424),
-                modalCardRim = Color(0x1FFFFFFF),
-                areaCardFill = Color(0x802C2C2C),
-                areaCardRim = Color(0x22FFFFFF),
-                stageRowFill = Color(0x99242424),
-                stageRowSelectedFill = Color(0xFF3E3E3E),
-                alarmCardFill = Color(0x8C2C2C2C),
-                alarmCardRim = Color(0x24FFFFFF),
-                intervalRowStart = Color(0x80242424),
-                intervalRowEnd = Color(0x8C2A2A2A),
-                intervalRowBorder = Color(0x22FFFFFF),
+                divider = Color(0x22FFFFFF),
+                dividerSoft = Color(0x14FFFFFF),
+                modalBgTop = Color(0xFF1A1A1C),
+                modalBgBottom = Color(0xFF1A1A1C),
+                quickLineFill = Color(0xFF252528),
+                modalCardFill = Color(0xFF252528),
+                modalNestedBoxFill = Color(0xFF1E1E21),
+                areaCardFill = Color(0xFF252528),
+                stageRowFill = Color(0xFF1F1F22),
+                stageRowSelectedFill = Color(0xFF38383C),
+                alarmCardFill = Color(0xFF252528),
+                intervalRowStart = Color(0xFF1F1F22),
+                intervalRowEnd = Color(0xFF1F1F22),
                 intervalRowLeftStripe = Color(0x80CCCCCC),
-                controlTop = Color(0xFF383838),
-                controlBottom = Color(0xFF303030),
+                controlTop = Color(0xFF333336),
+                controlBottom = Color(0xFF333336),
                 controlInk = Color(0xFFF0F0F0),
-                controlRim = Color(0x26FFFFFF),
                 controlActiveBg = Color(0xFFE4E4E4),
                 controlActiveInk = Color(0xFF141414),
-                controlActiveRim = Color(0x59FFFFFF),
-                stepTabInactiveBg = Color(0xFF2A2A2A),
+                stepTabInactiveBg = Color(0xFF28282B),
                 stepTabInactiveInk = Color(0xFFBDBDBD),
                 stepTabActiveBg = Color(0xFFE6E6E6),
                 stepTabActiveInk = Color(0xFF141414),
                 ctaSaveBg = Color(0xFFEAEAEA),
                 ctaSaveInk = Color(0xFF141414),
-                inputFill = Color(0xFF262626),
-                inputRim = Color(0x33FFFFFF),
+                inputFill = Color(0xFF1C1C1F),
                 badgeActiveBg = Color(0xFF181818),
                 badgeActiveFg = Color(0xFFF5F5F5),
                 badgeInactiveBg = Color(0xFF3A3A3A),
@@ -736,57 +721,45 @@ object CsatPalettes {
                 checkboxCheckFg = Color(0xFF141414),
                 sliderTrackFill = Color(0xFFE6E6E6),
                 sliderTrackRest = Color(0x38FFFFFF),
-                popoverBg = Color(0xFF222222),
-                popoverBorder = Color(0x33FFFFFF),
+                popoverBg = Color(0xFF202023),
                 warnInk = Color(0xFFD6D6D6),
                 warnBg = Color(0x26FFFFFF),
-                warnBorder = Color(0x47FFFFFF),
                 dangerInk = Color(0xFFD0D0D0),
                 mutedPillBg = Color(0x29FFFFFF),
-                mutedPillBorder = Color(0x52FFFFFF),
                 mutedPillInk = Color(0xFFDADADA)
             )
         } else {
             Light.copy(
-                stageBg = Color(0xFFF2F2F2),
+                stageBg = Color(0xFFF2F2F4),
                 tollInk = Color(0xFF171717),
                 tollInk2 = Color(0xFF3D3D3D),
                 tollMuted = Color(0xFF707070),
                 divider = Color(0x1F000000),
                 dividerSoft = Color(0x14000000),
-                modalBgTop = Color(0xF7F5F5F5),
-                modalBgBottom = Color(0xFAEBEBEB),
-                modalRim = Color(0x22000000),
-                quickLineFill = Color(0xB3FFFFFF),
-                quickLineRim = Color(0x1F000000),
-                modalCardFill = Color(0xCCFFFFFF),
-                modalNestedBoxFill = Color(0xE6F2F2F2),
-                modalCardRim = Color(0x1A000000),
-                areaCardFill = Color(0xCCFFFFFF),
-                areaCardRim = Color(0x22000000),
-                stageRowFill = Color(0xE6F4F4F4),
-                stageRowSelectedFill = Color(0xFFD8D8D8),
-                alarmCardFill = Color(0xD9FFFFFF),
-                alarmCardRim = Color(0x24000000),
-                intervalRowStart = Color(0xCCE8E8E8),
-                intervalRowEnd = Color(0xD9F0F0F0),
-                intervalRowBorder = Color(0x22000000),
+                modalBgTop = Color(0xFFF2F2F4),
+                modalBgBottom = Color(0xFFF2F2F4),
+                quickLineFill = Color(0xFFFFFFFF),
+                modalCardFill = Color(0xFFFFFFFF),
+                modalNestedBoxFill = Color(0xFFEFEFF2),
+                areaCardFill = Color(0xFFFFFFFF),
+                stageRowFill = Color(0xFFF1F1F4),
+                stageRowSelectedFill = Color(0xFFDFDFE4),
+                alarmCardFill = Color(0xFFFFFFFF),
+                intervalRowStart = Color(0xFFECECEF),
+                intervalRowEnd = Color(0xFFECECEF),
                 intervalRowLeftStripe = Color(0x66333333),
-                controlTop = Color(0xFFFFFFFF),
-                controlBottom = Color(0xFFF2F2F2),
+                controlTop = Color(0xFFECECEF),
+                controlBottom = Color(0xFFECECEF),
                 controlInk = Color(0xFF1C1C1C),
-                controlRim = Color(0x24000000),
-                controlActiveBg = Color(0xFF242424),
+                controlActiveBg = Color(0xFF222222),
                 controlActiveInk = Color(0xFFFFFFFF),
-                controlActiveRim = Color(0xFF171717),
-                stepTabInactiveBg = Color(0xFFE4E4E4),
+                stepTabInactiveBg = Color(0xFFE6E6E9),
                 stepTabInactiveInk = Color(0xFF4A4A4A),
                 stepTabActiveBg = Color(0xFF222222),
                 stepTabActiveInk = Color(0xFFFFFFFF),
                 ctaSaveBg = Color(0xFF1F1F1F),
                 ctaSaveInk = Color(0xFFFFFFFF),
-                inputFill = Color(0xFFFFFFFF),
-                inputRim = Color(0x29000000),
+                inputFill = Color(0xFFECECEF),
                 badgeActiveBg = Color(0xFFFFFFFF),
                 badgeActiveFg = Color(0xFF171717),
                 badgeInactiveBg = Color(0x26000000),
@@ -801,14 +774,11 @@ object CsatPalettes {
                 checkboxCheckFg = Color(0xFFFFFFFF),
                 sliderTrackFill = Color(0xFF222222),
                 sliderTrackRest = Color(0x29000000),
-                popoverBg = Color(0xFFFFFFFF),
-                popoverBorder = Color(0x29000000),
+                popoverBg = Color(0xFFF7F7F9),
                 warnInk = Color(0xFF444444),
                 warnBg = Color(0x1F000000),
-                warnBorder = Color(0x38000000),
                 dangerInk = Color(0xFF3A3A3A),
                 mutedPillBg = Color(0x1F000000),
-                mutedPillBorder = Color(0x47000000),
                 mutedPillInk = Color(0xFF333333)
             )
         }
@@ -828,178 +798,120 @@ enum class CsatGlassTier {
 }
 
 /**
- * HTML CSS box-shadow(negative spread + soft bottom offset) + 다층 inset specular highlight + 1px rim을
- * 네이티브 그림자 번짐 없이 정밀하게 구현하는 Liquid Glass 모디파이어.
+ * ClothLift 엔진 기반 타종 UI 서피스 모디파이어 (기존 Liquid Glass 전면 폐기):
+ * - 스페큘러 하이라이트, 반투명 글래스 그라데이션, 1dp 실선 림, NativePaint 드롭 섀도우를 모두 제거하고
+ *   순수 ClothLift 멤브레인 에이프런(`clothLiftElement`)과 불투명 매트 패브릭 서피스만으로 입체 계층을 구성합니다.
+ */
+fun Modifier.csatClothLift(
+    palette: CsatVisualPalette,
+    tier: CsatGlassTier,
+    cornerRadius: Dp = 999.dp,
+    clothId: String = "csat_${tier.name}_${cornerRadius.value.toInt()}",
+    surfaceOverride: Color? = null,
+    liftOverride: Float? = null,
+    surfaceAlpha: Float = 1f,
+    directLift: Boolean = false,
+    isLiftAnimating: Boolean = false
+): Modifier {
+    val defaultLift: Float
+    val defaultSurface: Color
+
+    when (tier) {
+        CsatGlassTier.STAGE_PILL -> {
+            defaultLift = 0.78f
+            defaultSurface = palette.stageGlassTop
+        }
+        CsatGlassTier.DRAWER_CARD -> {
+            defaultLift = ClothTier.LIFT_CARD
+            defaultSurface = palette.stageGlassTop
+        }
+        CsatGlassTier.MODAL_SHELL -> {
+            defaultLift = ClothTier.LIFT_CHROME
+            defaultSurface = palette.modalBgTop
+        }
+        CsatGlassTier.MODAL_QUICKLINE -> {
+            defaultLift = 0.56f
+            defaultSurface = palette.quickLineFill
+        }
+        CsatGlassTier.MODAL_CARD -> {
+            defaultLift = 0.54f
+            defaultSurface = palette.modalCardFill
+        }
+        CsatGlassTier.MODAL_NESTED -> {
+            defaultLift = ClothTier.LIFT_ROW
+            defaultSurface = palette.modalNestedBoxFill
+        }
+        CsatGlassTier.MODAL_CONTROL -> {
+            defaultLift = 0.44f
+            defaultSurface = palette.controlTop
+        }
+        CsatGlassTier.MODAL_ACTIVE -> {
+            defaultLift = 0.56f
+            defaultSurface = palette.controlActiveBg
+        }
+        CsatGlassTier.MODAL_INPUT -> {
+            defaultLift = ClothTier.LIFT_ROW
+            defaultSurface = palette.inputFill
+        }
+    }
+
+    val effectiveLift = (liftOverride ?: defaultLift).coerceAtLeast(0f)
+    val clampedAlpha = surfaceAlpha.coerceIn(0f, 1f)
+    val surfaceColor = surfaceOverride ?: defaultSurface
+    val resolvedSurface = if (clampedAlpha < 0.999f) {
+        surfaceColor.copy(alpha = surfaceColor.alpha * clampedAlpha)
+    } else {
+        surfaceColor
+    }
+    val clipShape = RoundedCornerShape(cornerRadius)
+    val clothShape = if (cornerRadius >= 500.dp) {
+        ClothLiftShape.Pill
+    } else {
+        ClothLiftShape.RoundedRect(cornerRadius)
+    }
+    val shouldMountClothNode = directLift || effectiveLift > 0.001f
+
+    val withCloth = if (shouldMountClothNode) {
+        this
+            .graphicsLayer {
+                clip = false
+                compositingStrategy = CompositingStrategy.Auto
+            }
+            .clothLiftElement(
+                id = clothId,
+                shape = clothShape,
+                lift = effectiveLift,
+                darkThemeOverride = palette.isDark,
+                clipOutInterior = clampedAlpha >= 0.99f,
+                isSizeAnimating = isLiftAnimating,
+                directLift = directLift
+            )
+            .clip(clipShape)
+    } else {
+        this.clip(clipShape)
+    }
+
+    return if (clampedAlpha > 0.001f) {
+        withCloth.background(resolvedSurface)
+    } else {
+        withCloth
+    }
+}
+
+/**
+ * 기존 호출부 호환용 래퍼 — 내부 구현은 글래스를 완전히 폐기하고 [csatClothLift]로 100% 위임합니다.
  */
 fun Modifier.csatLiquidGlass(
     palette: CsatVisualPalette,
     tier: CsatGlassTier,
-    cornerRadius: Dp = 999.dp
-): Modifier {
-    val shadowBlurDp: Dp
-    val shadowDyDp: Dp
-    val shadowSpreadInsetDp: Dp
-    val shadowColor: Color
-    val fillBrush: Brush
-    val rimColor: Color
-    val topSpecColor: Color
-    val bottomLipColor: Color
-
-    when (tier) {
-        CsatGlassTier.STAGE_PILL -> {
-            shadowBlurDp = 8.dp
-            shadowDyDp = 3.5.dp
-            shadowSpreadInsetDp = 1.5.dp
-            shadowColor = palette.stageShadow
-            fillBrush = Brush.verticalGradient(
-                listOf(palette.stageGlassTop, palette.stageGlassMid, palette.stageGlassBottom)
-            )
-            rimColor = palette.btnRim
-            topSpecColor = palette.stageGlassTopHighlight
-            bottomLipColor = palette.stageGlassBottomLip
-        }
-
-        CsatGlassTier.DRAWER_CARD -> {
-            shadowBlurDp = 9.dp
-            shadowDyDp = 4.dp
-            shadowSpreadInsetDp = 1.5.dp
-            shadowColor = palette.stageShadow
-            fillBrush = Brush.verticalGradient(
-                listOf(palette.stageGlassTop, palette.stageGlassMid, palette.stageGlassBottom)
-            )
-            rimColor = palette.stageGlassRim
-            topSpecColor = palette.stageGlassTopHighlight
-            bottomLipColor = palette.stageGlassBottomLip
-        }
-
-        CsatGlassTier.MODAL_SHELL -> {
-            shadowBlurDp = 12.dp
-            shadowDyDp = 5.dp
-            shadowSpreadInsetDp = 2.dp
-            shadowColor = palette.modalShadow
-            fillBrush = Brush.verticalGradient(listOf(palette.modalBgTop, palette.modalBgBottom))
-            rimColor = palette.modalRim
-            topSpecColor = palette.stageGlassTopHighlight
-            bottomLipColor = palette.stageGlassBottomLip
-        }
-
-        CsatGlassTier.MODAL_QUICKLINE -> {
-            shadowBlurDp = 7.dp
-            shadowDyDp = 3.dp
-            shadowSpreadInsetDp = 1.5.dp
-            shadowColor = palette.stageShadow
-            fillBrush = SolidColor(palette.quickLineFill)
-            rimColor = palette.quickLineRim
-            topSpecColor = palette.stageGlassTopHighlight.copy(alpha = 0.65f)
-            bottomLipColor = palette.stageGlassBottomLip
-        }
-
-        CsatGlassTier.MODAL_CARD -> {
-            shadowBlurDp = 5.5.dp
-            shadowDyDp = 2.5.dp
-            shadowSpreadInsetDp = 2.dp
-            shadowColor = palette.stageShadow
-            fillBrush = SolidColor(palette.modalCardFill)
-            rimColor = palette.modalCardRim
-            topSpecColor = palette.stageGlassTopHighlight.copy(alpha = 0.55f)
-            bottomLipColor = palette.stageGlassBottomLip
-        }
-
-        CsatGlassTier.MODAL_NESTED -> {
-            shadowBlurDp = 0.dp
-            shadowDyDp = 0.dp
-            shadowSpreadInsetDp = 0.dp
-            shadowColor = Color.Transparent
-            fillBrush = SolidColor(palette.modalNestedBoxFill)
-            rimColor = palette.dividerSoft
-            topSpecColor = Color.White.copy(alpha = if (palette.isDark) 0.10f else 0.45f)
-            bottomLipColor = Color.Transparent
-        }
-
-        CsatGlassTier.MODAL_CONTROL -> {
-            shadowBlurDp = 4.5.dp
-            shadowDyDp = 2.dp
-            shadowSpreadInsetDp = 2.dp
-            shadowColor = palette.controlShadow
-            fillBrush = Brush.verticalGradient(listOf(palette.controlTop, palette.controlBottom))
-            rimColor = palette.controlRim
-            topSpecColor = Color.White.copy(alpha = 0.24f)
-            bottomLipColor = Color.Black.copy(alpha = 0.04f)
-        }
-
-        CsatGlassTier.MODAL_ACTIVE -> {
-            shadowBlurDp = 4.5.dp
-            shadowDyDp = 2.dp
-            shadowSpreadInsetDp = 2.dp
-            shadowColor = palette.controlShadow
-            fillBrush = SolidColor(palette.controlActiveBg)
-            rimColor = palette.controlActiveRim
-            topSpecColor = Color.White.copy(alpha = 0.28f)
-            bottomLipColor = Color.Black.copy(alpha = 0.06f)
-        }
-
-        CsatGlassTier.MODAL_INPUT -> {
-            shadowBlurDp = 3.5.dp
-            shadowDyDp = 1.5.dp
-            shadowSpreadInsetDp = 1.5.dp
-            shadowColor = palette.controlShadow.copy(alpha = palette.controlShadow.alpha * 0.65f)
-            fillBrush = SolidColor(palette.inputFill)
-            rimColor = palette.inputRim
-            topSpecColor = Color.White.copy(alpha = if (palette.isDark) 0.14f else 0.52f)
-            bottomLipColor = Color.Black.copy(alpha = 0.04f)
-        }
-    }
-
-    return this
-        .drawBehind {
-            val radiusPx = if (cornerRadius >= 500.dp) size.minDimension * 0.5f else cornerRadius.toPx().coerceAtMost(size.minDimension * 0.5f)
-            val blurPx = shadowBlurDp.toPx()
-            val dyPx = shadowDyDp.toPx()
-            val insetPx = shadowSpreadInsetDp.toPx().coerceAtMost(size.minDimension * 0.25f)
-            if (blurPx > 0.5f && shadowColor.alpha > 0.005f && size.width > insetPx * 2f && size.height > insetPx * 2f) {
-                drawIntoCanvas { canvas ->
-                    val paint = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
-                        color = android.graphics.Color.TRANSPARENT
-                        setShadowLayer(blurPx, 0f, dyPx, shadowColor.toArgb())
-                    }
-                    canvas.nativeCanvas.drawRoundRect(
-                        RectF(insetPx, insetPx, size.width - insetPx, size.height - insetPx),
-                        (radiusPx - insetPx).coerceAtLeast(0f),
-                        (radiusPx - insetPx).coerceAtLeast(0f),
-                        paint
-                    )
-                }
-            }
-            // Base glass fill
-            drawRoundRect(
-                brush = fillBrush,
-                cornerRadius = CornerRadius(radiusPx, radiusPx)
-            )
-            // Subtle top specular highlight + bottom lip
-            if (topSpecColor.alpha > 0.01f) {
-                drawRoundRect(
-                    brush = Brush.verticalGradient(
-                        0.0f to topSpecColor,
-                        0.18f to Color.Transparent,
-                        0.88f to Color.Transparent,
-                        1.0f to bottomLipColor
-                    ),
-                    cornerRadius = CornerRadius(radiusPx, radiusPx)
-                )
-            }
-            // Crisp 1dp glass border rim
-            if (rimColor.alpha > 0.01f) {
-                drawRoundRect(
-                    color = rimColor,
-                    topLeft = Offset(0.5f, 0.5f),
-                    size = Size((size.width - 1f).coerceAtLeast(0f), (size.height - 1f).coerceAtLeast(0f)),
-                    cornerRadius = CornerRadius(radiusPx, radiusPx),
-                    style = Stroke(width = 1.dp.toPx())
-                )
-            }
-        }
-        .clip(RoundedCornerShape(cornerRadius))
-}
+    cornerRadius: Dp = 999.dp,
+    clothId: String = "csat_${tier.name}_${cornerRadius.value.toInt()}"
+): Modifier = csatClothLift(
+    palette = palette,
+    tier = tier,
+    cornerRadius = cornerRadius,
+    clothId = clothId
+)
 
 @Composable
 fun CsatGlassSurface(
@@ -1007,10 +919,24 @@ fun CsatGlassSurface(
     tier: CsatGlassTier,
     cornerRadius: Dp = 20.dp,
     modifier: Modifier = Modifier,
+    clothId: String = "csat_surface_${tier.name}_${cornerRadius.value.toInt()}",
+    liftOverride: Float? = null,
+    surfaceAlpha: Float = 1f,
+    directLift: Boolean = false,
+    isLiftAnimating: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
-        modifier = modifier.csatLiquidGlass(palette, tier, cornerRadius),
+        modifier = modifier.csatClothLift(
+            palette = palette,
+            tier = tier,
+            cornerRadius = cornerRadius,
+            clothId = clothId,
+            liftOverride = liftOverride,
+            surfaceAlpha = surfaceAlpha,
+            directLift = directLift,
+            isLiftAnimating = isLiftAnimating
+        ),
         content = content
     )
 }
@@ -1023,12 +949,26 @@ fun CsatGlassCircleButton(
     sizeDp: Dp = 44.dp,
     tier: CsatGlassTier = CsatGlassTier.STAGE_PILL,
     enabled: Boolean = true,
+    clothId: String = "csat_circle_${tier.name}_${sizeDp.value.toInt()}",
+    liftOverride: Float? = null,
+    surfaceAlpha: Float = 1f,
+    directLift: Boolean = false,
+    isLiftAnimating: Boolean = false,
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
         modifier = modifier
             .size(sizeDp)
-            .csatLiquidGlass(palette, tier, cornerRadius = 999.dp)
+            .csatClothLift(
+                palette = palette,
+                tier = tier,
+                cornerRadius = 999.dp,
+                clothId = clothId,
+                liftOverride = liftOverride,
+                surfaceAlpha = surfaceAlpha,
+                directLift = directLift,
+                isLiftAnimating = isLiftAnimating
+            )
             .clickable(enabled = enabled, onClick = onClick),
         contentAlignment = Alignment.Center,
         content = content
@@ -1043,11 +983,17 @@ fun CsatGlassPillButton(
     tier: CsatGlassTier = CsatGlassTier.STAGE_PILL,
     enabled: Boolean = true,
     contentPadding: PaddingValues = PaddingValues(horizontal = 15.dp, vertical = 9.dp),
+    clothId: String = "csat_pill_${tier.name}",
     content: @Composable BoxScope.() -> Unit
 ) {
     Box(
         modifier = modifier
-            .csatLiquidGlass(palette, tier, cornerRadius = 999.dp)
+            .csatClothLift(
+                palette = palette,
+                tier = tier,
+                cornerRadius = 999.dp,
+                clothId = clothId
+            )
             .clickable(enabled = enabled, onClick = onClick)
             .padding(contentPadding),
         contentAlignment = Alignment.Center,
@@ -1056,9 +1002,8 @@ fun CsatGlassPillButton(
 }
 
 /**
- * HTML .vol-slider-wrap 커스텀 글래스 슬라이더 1:1 구현:
- * - 트랙 높이: 6dp, 채워진 구간 dark/charcoal 또는 white
- * - 썸: 22dp × 14dp 흰색 알약 (border 1dp #fff + 미세 드롭 섀도우)
+ * ClothLift 스타일 매트 알약 슬라이더:
+ * - 글래스 림·네이티브 드롭 섀도우를 제거하고 매트 패브릭 트랙 + 22dp × 14dp 입체 캡슐 썸으로 구성합니다.
  */
 @Composable
 fun CsatGlassSlider(
@@ -1134,48 +1079,27 @@ fun CsatGlassSlider(
 
             val tl = Offset(thumbCx - thumbW * 0.5f, cy - thumbH * 0.5f)
             val tr = thumbH * 0.5f
-            drawIntoCanvas { canvas ->
-                val p = NativePaint(NativePaint.ANTI_ALIAS_FLAG).apply {
-                    color = android.graphics.Color.TRANSPARENT
-                    setShadowLayer(
-                        3.5.dp.toPx(),
-                        0f,
-                        1.5.dp.toPx(),
-                        Color.Black.copy(alpha = if (palette.isDark) 0.42f else 0.20f).toArgb()
-                    )
-                }
-                canvas.nativeCanvas.drawRoundRect(
-                    RectF(tl.x + 1f, tl.y + 1f, tl.x + thumbW - 1f, tl.y + thumbH - 1f),
-                    tr,
-                    tr,
-                    p
-                )
-            }
+            // 미세 패브릭 접촉 음영 (글래스 림·블러 그림자 미사용)
             drawRoundRect(
-                brush = Brush.verticalGradient(
-                    colors = listOf(palette.sliderThumbTop, palette.sliderThumbBottom),
-                    startY = tl.y,
-                    endY = tl.y + thumbH
-                ),
-                topLeft = tl,
+                color = Color.Black.copy(alpha = if (palette.isDark) 0.28f else 0.12f),
+                topLeft = Offset(tl.x, tl.y + 1.dp.toPx()),
                 size = Size(thumbW, thumbH),
                 cornerRadius = CornerRadius(tr, tr)
             )
             drawRoundRect(
-                color = palette.sliderThumbRim,
+                color = palette.sliderThumbTop,
                 topLeft = tl,
                 size = Size(thumbW, thumbH),
-                cornerRadius = CornerRadius(tr, tr),
-                style = Stroke(width = 1.dp.toPx())
+                cornerRadius = CornerRadius(tr, tr)
             )
         }
     }
 }
 
 /**
- * HTML 커스텀 글래스 체크박스:
- * - isStep1Variant = true: .subj-check-label input (17dp, 5.5dp radius, 다크모드에서도 흰 체크)
- * - isStep1Variant = false: .stage-row / .area-check input (18~19dp, 6dp radius, 다크모드 시 밝은 박스 + 검정 체크)
+ * ClothLift 매트 체크박스:
+ * - isStep1Variant = true: 1단계 과목 선택 체크박스 (17dp, 5.5dp radius)
+ * - isStep1Variant = false: 2단계 영역/단계 선택 체크박스 (18~19dp, 6dp radius)
  */
 @Composable
 fun CsatGlassCheckbox(
@@ -1203,12 +1127,16 @@ fun CsatGlassCheckbox(
             .size(sizeDp)
             .clip(RoundedCornerShape(cornerDp))
             .background(bgColor)
-            .border(
-                width = 1.dp,
-                color = if (checked || indeterminate) {
-                    if (isStep1Variant) Color.White.copy(alpha = 0.34f) else Color.Transparent
-                } else uncheckedRim,
-                shape = RoundedCornerShape(cornerDp)
+            .then(
+                if (checked || indeterminate) {
+                    Modifier
+                } else {
+                    Modifier.border(
+                        width = 1.dp,
+                        color = uncheckedRim,
+                        shape = RoundedCornerShape(cornerDp)
+                    )
+                }
             )
             .clickable(
                 interactionSource = remember { MutableInteractionSource() },

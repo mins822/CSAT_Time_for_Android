@@ -2,16 +2,17 @@ package com.example.ui.components
 
 import android.os.Build
 import android.os.SystemClock
+import androidx.compose.runtime.Immutable
 import androidx.compose.runtime.Stable
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.RoundRect
 import androidx.compose.ui.graphics.BlurEffect
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.ClipOp
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.GraphicsContext
@@ -19,6 +20,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.graphics.drawscope.ContentDrawScope
 import androidx.compose.ui.graphics.drawscope.clipPath
+import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.layer.GraphicsLayer
 import androidx.compose.ui.graphics.layer.drawLayer
@@ -41,27 +43,52 @@ import kotlin.math.ceil
 import kotlin.math.min
 
 /**
- * 플로팅 네비게이션 바(하단 바 / 태블릿 좌측 레일) 뒤의 배경 및 콘텐츠 영역을 실시간으로 번짐(Frosted Blur)
- * 처리하기 위해 캡슐/알약 영역의 루트 좌표, 가시성, 투명도, 소유자 및 프레임 동기화 신호를 추적하는 홀더.
+ * 개별 플로팅 컴포넌트(사이드바 레일, 상단 검색바, 하단 네비게이션 바 등)의 블러 영역 기술자
+ */
+@Immutable
+data class BlurRegion(
+    val id: String,
+    val rootLeft: Float,
+    val rootTop: Float,
+    val rootRight: Float,
+    val rootBottom: Float,
+    val cornerRadiusPx: Float,
+    val alpha: Float = 1f
+) {
+    val width: Float get() = (rootRight - rootLeft).coerceAtLeast(0f)
+    val height: Float get() = (rootBottom - rootTop).coerceAtLeast(0f)
+    val isValid: Boolean get() = width > 1f && height > 1f && alpha > 0.005f
+}
+
+/**
+ * 플로팅 컴포넌트(사이드바 레일, 검색바, 하단 바) 뒤의 배경 및 콘텐츠 영역을 실시간으로 번짐(Frosted Blur)
+ * 처리하기 위해 여러 영역의 루트 좌표, 투명도 및 프레임 동기화 신호를 추적하는 다중 영역 홀더.
  */
 @Stable
 class NavBackdropBlurHolder {
-    var rootLeft: Float = 0f
-        private set
-    var rootTop: Float = 0f
-        private set
-    var rootRight: Float = 0f
-        private set
-    var rootBottom: Float = 0f
-        private set
-    var cornerRadiusPx: Float = 0f
-        private set
-    var alpha: Float = 1f
-        private set
-    var isVisible: Boolean = false
-        private set
+    private val regionsMap = mutableMapOf<String, BlurRegion>()
 
-    private var activeOwner: String? = null
+    // 단일 영역 호환성을 위한 대표 프로퍼티
+    val rootLeft: Float get() = primaryRegion?.rootLeft ?: 0f
+    val rootTop: Float get() = primaryRegion?.rootTop ?: 0f
+    val rootRight: Float get() = primaryRegion?.rootRight ?: 0f
+    val rootBottom: Float get() = primaryRegion?.rootBottom ?: 0f
+    val cornerRadiusPx: Float get() = primaryRegion?.cornerRadiusPx ?: 0f
+    val alpha: Float get() = primaryRegion?.alpha ?: 0f
+    val isVisible: Boolean get() = regionsMap.values.any { it.isValid }
+
+    val width: Float get() = (rootRight - rootLeft).coerceAtLeast(0f)
+    val height: Float get() = (rootBottom - rootTop).coerceAtLeast(0f)
+
+    private val primaryRegion: BlurRegion?
+        get() = regionsMap.values.firstOrNull { it.isValid }
+
+    internal val activeRegions: List<BlurRegion>
+        get() = regionsMap.values.filter { it.isValid }
+
+    internal val hasActiveRegions: Boolean
+        get() = regionsMap.values.any { it.isValid }
+
     @Volatile
     private var syncUntilUptimeMs: Long = 0L
 
@@ -69,60 +96,52 @@ class NavBackdropBlurHolder {
     internal val contentVersion = mutableIntStateOf(0)
     private val syncWakeSignal = mutableIntStateOf(0)
 
-    val width: Float
-        get() = (rootRight - rootLeft).coerceAtLeast(0f)
-
-    val height: Float
-        get() = (rootBottom - rootTop).coerceAtLeast(0f)
-
     fun updateBounds(
         boundsInRoot: Rect,
         radiusPx: Float,
-        alpha: Float = this.alpha,
+        alpha: Float = 1f,
         owner: String? = null
     ) {
+        val regionId = owner ?: "default"
         val clampedAlpha = alpha.coerceIn(0f, 1f)
-        val valid = boundsInRoot.width > 1f && boundsInRoot.height > 1f && clampedAlpha > 0.005f
-        val ownerChanged = owner != null && activeOwner != owner
-        val changed = ownerChanged ||
-            (isVisible != valid) ||
-            abs(rootLeft - boundsInRoot.left) > 0.25f ||
-            abs(rootTop - boundsInRoot.top) > 0.25f ||
-            abs(rootRight - boundsInRoot.right) > 0.25f ||
-            abs(rootBottom - boundsInRoot.bottom) > 0.25f ||
-            abs(cornerRadiusPx - radiusPx) > 0.25f ||
-            abs(this.alpha - clampedAlpha) > 0.01f
+        val prev = regionsMap[regionId]
+        val changed = prev == null ||
+            abs(prev.rootLeft - boundsInRoot.left) > 0.25f ||
+            abs(prev.rootTop - boundsInRoot.top) > 0.25f ||
+            abs(prev.rootRight - boundsInRoot.right) > 0.25f ||
+            abs(prev.rootBottom - boundsInRoot.bottom) > 0.25f ||
+            abs(prev.cornerRadiusPx - radiusPx) > 0.25f ||
+            abs(prev.alpha - clampedAlpha) > 0.01f
 
         if (changed) {
-            if (owner != null) {
-                activeOwner = owner
-            }
-            rootLeft = boundsInRoot.left
-            rootTop = boundsInRoot.top
-            rootRight = boundsInRoot.right
-            rootBottom = boundsInRoot.bottom
-            cornerRadiusPx = radiusPx
-            this.alpha = clampedAlpha
-            isVisible = valid
+            val newRegion = BlurRegion(
+                id = regionId,
+                rootLeft = boundsInRoot.left,
+                rootTop = boundsInRoot.top,
+                rootRight = boundsInRoot.right,
+                rootBottom = boundsInRoot.bottom,
+                cornerRadiusPx = radiusPx,
+                alpha = clampedAlpha
+            )
+            regionsMap[regionId] = newRegion
             geometryVersion.intValue++
-            if (valid) pulseSync()
+            if (newRegion.isValid) pulseSync()
         }
     }
 
     fun updateAlpha(alpha: Float, owner: String? = null) {
-        if (owner != null && activeOwner != null && activeOwner != owner) return
+        val regionId = owner ?: "default"
+        val prev = regionsMap[regionId] ?: return
         val clampedAlpha = alpha.coerceIn(0f, 1f)
-        val valid = width > 1f && height > 1f && clampedAlpha > 0.005f
-        if (abs(this.alpha - clampedAlpha) > 0.01f || isVisible != valid) {
-            this.alpha = clampedAlpha
-            isVisible = valid
+        if (abs(prev.alpha - clampedAlpha) > 0.01f) {
+            regionsMap[regionId] = prev.copy(alpha = clampedAlpha)
             geometryVersion.intValue++
-            if (valid) pulseSync()
+            if (clampedAlpha > 0.005f) pulseSync()
         }
     }
 
     fun invalidateContent() {
-        if (isVisible && alpha > 0.005f) {
+        if (hasActiveRegions) {
             contentVersion.intValue++
             pulseSync()
         }
@@ -130,10 +149,10 @@ class NavBackdropBlurHolder {
 
     /**
      * 터치, 전환 애니메이션, 스크롤 등의 화면 변화가 지속되는 동안 매 프레임(vsync) 블러 레이어를 동기화하고
-     * 정지 상태에서는 즉시 중단하여 유휴 부하를 0%로 유지합니다.
+     * 정지 상태에서는 즉시 중단하여 유휴 부하를 0%로 유지합니다. (안정화 320ms settling)
      */
-    fun pulseSync(durationMs: Long = 480L) {
-        val target = SystemClock.uptimeMillis() + durationMs.coerceAtLeast(16L)
+    fun pulseSync(durationMs: Long = 320L) {
+        val target = SystemClock.uptimeMillis() + durationMs.coerceAtLeast(8L)
         if (target > syncUntilUptimeMs) {
             syncUntilUptimeMs = target
         }
@@ -145,14 +164,13 @@ class NavBackdropBlurHolder {
             @Suppress("UNUSED_VARIABLE")
             val geo = geometryVersion.intValue
             val wake = syncWakeSignal.intValue
-            val active = isVisible && alpha > 0.005f
+            val active = hasActiveRegions
             val continuous = continuousProvider()
             Triple(wake, active, continuous)
         }.collectLatest { (_, active, _) ->
             if (!active) return@collectLatest
             while (
-                isVisible &&
-                alpha > 0.005f &&
+                hasActiveRegions &&
                 (continuousProvider() || SystemClock.uptimeMillis() < syncUntilUptimeMs)
             ) {
                 withFrameNanos {
@@ -163,25 +181,24 @@ class NavBackdropBlurHolder {
     }
 
     fun clear(owner: String? = null) {
-        if (owner != null && activeOwner != null && activeOwner != owner) return
-        if (isVisible || alpha > 0f || activeOwner != null) {
-            activeOwner = null
-            isVisible = false
-            rootLeft = 0f
-            rootTop = 0f
-            rootRight = 0f
-            rootBottom = 0f
-            alpha = 0f
-            syncUntilUptimeMs = 0L
-            geometryVersion.intValue++
+        if (owner != null) {
+            if (regionsMap.remove(owner) != null) {
+                geometryVersion.intValue++
+            }
+        } else {
+            if (regionsMap.isNotEmpty()) {
+                regionsMap.clear()
+                syncUntilUptimeMs = 0L
+                geometryVersion.intValue++
+            }
         }
     }
 }
 
 /**
  * 배경(AmbientBackground + 스크롤 목록/시계 화면 등)을 ContentDrawScope.record로 동일 프레임에서 1회 기록한 뒤,
- * 네비게이션 바 캡슐 영역에 해당하는 조각만 GPU RenderEffect(BlurEffect)로 번짐 처리하여
- * 네비게이션 바 바로 아래 레이어에 합성하는 Zero-Composition DrawModifierNode.
+ * 각 플로팅 컴포넌트(사이드바, 검색바, 하단 바) 영역 조각을 2x 다운스케일 GPU RenderEffect(BlurEffect)로
+ * 번짐 처리하여 해당 컴포넌트 바로 아래 레이어에 합성하는 Zero-Composition DrawModifierNode.
  */
 fun Modifier.navBackdropBlurCapture(
     holder: NavBackdropBlurHolder?,
@@ -239,15 +256,10 @@ private class NavBackdropBlurNode(
 
     private var graphicsContext: GraphicsContext? = null
     private var backdropLayer: GraphicsLayer? = null
-    private var blurredLayer: GraphicsLayer? = null
+    private val regionBlurLayers = mutableMapOf<String, GraphicsLayer>()
+    private val regionPaths = mutableMapOf<String, Path>()
     private var cachedBlurPx: Float = -1f
-
-    private val pillPath = Path()
-    private var cachedLeft: Float = Float.NaN
-    private var cachedTop: Float = Float.NaN
-    private var cachedRight: Float = Float.NaN
-    private var cachedBottom: Float = Float.NaN
-    private var cachedRadius: Float = Float.NaN
+    private var cachedBlurEffect: BlurEffect? = null
 
     fun updateParams(
         newHolder: NavBackdropBlurHolder,
@@ -261,8 +273,8 @@ private class NavBackdropBlurNode(
         fallbackBgColor = newFallbackBgColor
         blurRadius = newBlurRadius
         if (changed) {
-            cachedLeft = Float.NaN
             cachedBlurPx = -1f
+            cachedBlurEffect = null
             if (isAttached) invalidateDraw()
         }
     }
@@ -271,12 +283,16 @@ private class NavBackdropBlurNode(
         val gc = graphicsContext
         if (gc != null) {
             backdropLayer?.let { gc.releaseGraphicsLayer(it) }
-            blurredLayer?.let { gc.releaseGraphicsLayer(it) }
+            for (layer in regionBlurLayers.values) {
+                gc.releaseGraphicsLayer(layer)
+            }
         }
         backdropLayer = null
-        blurredLayer = null
+        regionBlurLayers.clear()
+        regionPaths.clear()
         graphicsContext = null
         cachedBlurPx = -1f
+        cachedBlurEffect = null
         super.onDetach()
     }
 
@@ -296,30 +312,10 @@ private class NavBackdropBlurNode(
         @Suppress("UNUSED_VARIABLE")
         val contentTick = holder.contentVersion.intValue
 
+        val activeRegions = holder.activeRegions
         if (
             Build.VERSION.SDK_INT < Build.VERSION_CODES.S ||
-            !holder.isVisible ||
-            holder.alpha <= 0.005f ||
-            holder.width <= 2f ||
-            holder.height <= 2f
-        ) {
-            drawContent()
-            return
-        }
-
-        val localLeft = holder.rootLeft - containerRootX
-        val localTop = holder.rootTop - containerRootY
-        val localRight = holder.rootRight - containerRootX
-        val localBottom = holder.rootBottom - containerRootY
-        val w = localRight - localLeft
-        val h = localBottom - localTop
-        if (
-            w <= 1f ||
-            h <= 1f ||
-            localRight <= 0f ||
-            localBottom <= 0f ||
-            localLeft >= size.width ||
-            localTop >= size.height
+            activeRegions.isEmpty()
         ) {
             drawContent()
             return
@@ -327,53 +323,83 @@ private class NavBackdropBlurNode(
 
         val gc = graphicsContext ?: currentValueOf(LocalGraphicsContext).also { graphicsContext = it }
         val bLayer = backdropLayer ?: gc.createGraphicsLayer().also { backdropLayer = it }
-        val blurLayer = blurredLayer ?: gc.createGraphicsLayer().also { blurredLayer = it }
-
 
         val fullW = ceil(size.width).toInt().coerceAtLeast(1)
         val fullH = ceil(size.height).toInt().coerceAtLeast(1)
-        // 반드시 ContentDrawScope.record(size = ...)를 사용해야 drawContent()의 캔버스가 bLayer로 전환됨
+        // ContentDrawScope.record(size = ...)로 drawContent()를 bLayer로 1회 캡처
         bLayer.record(size = IntSize(fullW, fullH)) {
             this@draw.drawContent()
         }
         drawLayer(bLayer)
 
-        val blurPx = blurRadius.toPx().coerceAtLeast(1f)
-        val padPx = ceil(blurPx * 1.25f).coerceAtMost(256f)
-        val blurW = ceil(w + padPx * 2f).toInt().coerceAtLeast(2)
-        val blurH = ceil(h + padPx * 2f).toInt().coerceAtLeast(2)
+        // 네이티브 해상도 1.0x 블러 렌더링 적용 (120Hz 고해상도 선명도 극대화)
+        val scale = 1.0f
+        val invScale = 1.0f
+        val baseBlurPx = blurRadius.toPx()
+        val scaledBlurPx = (baseBlurPx * scale).coerceAtLeast(1f)
+        val padLocal = ceil(baseBlurPx * 0.75f).coerceAtMost(96f)
 
-        if (abs(cachedBlurPx - blurPx) > 0.25f) {
-            cachedBlurPx = blurPx
-            blurLayer.renderEffect = BlurEffect(blurPx, blurPx, TileMode.Clamp)
+        // 미사용 영역 레이어 정리
+        val activeIds = activeRegions.map { it.id }.toSet()
+        val removeIds = regionBlurLayers.keys.filter { it !in activeIds }
+        for (id in removeIds) {
+            regionBlurLayers.remove(id)?.let { gc.releaseGraphicsLayer(it) }
+            regionPaths.remove(id)
         }
-        blurLayer.clip = true
-        blurLayer.alpha = holder.alpha.coerceIn(0f, 1f)
 
-        val sliceOriginX = localLeft - padPx
-        val sliceOriginY = localTop - padPx
-        blurLayer.record(size = IntSize(blurW, blurH)) {
-            drawRect(color = fallbackBgColor)
-            translate(left = -sliceOriginX, top = -sliceOriginY) {
-                drawLayer(bLayer)
+        for (region in activeRegions) {
+            val localLeft = region.rootLeft - containerRootX
+            val localTop = region.rootTop - containerRootY
+            val localRight = region.rootRight - containerRootX
+            val localBottom = region.rootBottom - containerRootY
+            val w = localRight - localLeft
+            val h = localBottom - localTop
+
+            if (
+                w <= 1f || h <= 1f ||
+                localRight <= 0f || localBottom <= 0f ||
+                localLeft >= size.width || localTop >= size.height
+            ) {
+                continue
             }
-        }
 
-        val effectiveRadius = min(holder.cornerRadiusPx, min(w * 0.5f, h * 0.5f)).coerceAtLeast(0f)
-        if (
-            abs(localLeft - cachedLeft) > 0.1f ||
-            abs(localTop - cachedTop) > 0.1f ||
-            abs(localRight - cachedRight) > 0.1f ||
-            abs(localBottom - cachedBottom) > 0.1f ||
-            abs(effectiveRadius - cachedRadius) > 0.1f
-        ) {
-            cachedLeft = localLeft
-            cachedTop = localTop
-            cachedRight = localRight
-            cachedBottom = localBottom
-            cachedRadius = effectiveRadius
-            pillPath.reset()
-            pillPath.addRoundRect(
+            val blurLayer = regionBlurLayers.getOrPut(region.id) {
+                gc.createGraphicsLayer()
+            }
+
+            val sliceLeft = localLeft - padLocal
+            val sliceTop = localTop - padLocal
+            val sliceW = w + padLocal * 2f
+            val sliceH = h + padLocal * 2f
+            val bufferW = ceil(sliceW * scale).toInt().coerceAtLeast(2)
+            val bufferH = ceil(sliceH * scale).toInt().coerceAtLeast(2)
+
+            val blurEffect = if (abs(cachedBlurPx - scaledBlurPx) > 0.25f || cachedBlurEffect == null) {
+                cachedBlurPx = scaledBlurPx
+                BlurEffect(scaledBlurPx, scaledBlurPx, TileMode.Clamp).also { cachedBlurEffect = it }
+            } else {
+                cachedBlurEffect!!
+            }
+            blurLayer.renderEffect = blurEffect
+            blurLayer.clip = true
+            blurLayer.alpha = region.alpha.coerceIn(0f, 1f)
+
+            blurLayer.record(size = IntSize(bufferW, bufferH)) {
+                drawRect(color = fallbackBgColor)
+                scale(
+                    scale = scale,
+                    pivot = Offset.Zero
+                ) {
+                    translate(left = -sliceLeft, top = -sliceTop) {
+                        drawLayer(bLayer)
+                    }
+                }
+            }
+
+            val effectiveRadius = min(region.cornerRadiusPx, min(w * 0.5f, h * 0.5f)).coerceAtLeast(0f)
+            val path = regionPaths.getOrPut(region.id) { Path() }
+            path.reset()
+            path.addRoundRect(
                 RoundRect(
                     left = localLeft,
                     top = localTop,
@@ -382,11 +408,16 @@ private class NavBackdropBlurNode(
                     cornerRadius = CornerRadius(effectiveRadius, effectiveRadius)
                 )
             )
-        }
 
-        clipPath(pillPath, ClipOp.Intersect) {
-            translate(left = sliceOriginX, top = sliceOriginY) {
-                drawLayer(blurLayer)
+            clipPath(path, ClipOp.Intersect) {
+                translate(left = sliceLeft, top = sliceTop) {
+                    scale(
+                        scale = invScale,
+                        pivot = Offset.Zero
+                    ) {
+                        drawLayer(blurLayer)
+                    }
+                }
             }
         }
     }

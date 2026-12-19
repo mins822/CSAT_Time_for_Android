@@ -206,13 +206,13 @@ internal fun AllServicesSubDetailHeader(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val circleBg = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)
+    val circleBg = com.example.ui.theme.GlassTokens.subTile(isDark, isSelected = true)
 
     SettingsClothCard(
         id = "all_services_detail_header_$title",
         shape = CircleShape,
         clothShape = ClothLiftShape.Pill,
-        lift = 0.98f,
+        lift = com.example.ui.theme.ClothTier.LIFT_CARD,
         modifier = modifier.fillMaxWidth()
     ) {
         Row(
@@ -233,7 +233,7 @@ internal fun AllServicesSubDetailHeader(
                         .minimumInteractiveComponentSize()
                         .settingsClothPill(
                             id = "all_services_subdetail_back_btn",
-                            lift = 0.58f,
+                            lift = com.example.ui.theme.ClothTier.LIFT_BUTTON,
                             shape = ClothLiftShape.Circle
                         )
                         .testTag("all_services_subdetail_back_btn")
@@ -248,11 +248,6 @@ internal fun AllServicesSubDetailHeader(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
-                        .settingsClothPill(
-                            id = "all_services_banner_icon",
-                            lift = 0.52f,
-                            shape = ClothLiftShape.Circle
-                        )
                         .clip(CircleShape)
                         .background(circleBg),
                     contentAlignment = Alignment.Center
@@ -309,7 +304,7 @@ internal fun AllServicesSectionCard(
     content: @Composable () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val iconCircleBg = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)
+    val iconCircleBg = com.example.ui.theme.GlassTokens.subTile(isDark, isSelected = true)
 
     SettingsClothCard(
         id = "all_services_section_${category.name}",
@@ -318,7 +313,7 @@ internal fun AllServicesSectionCard(
             .testTag("all_services_section_${category.name}"),
         shape = cardShape,
         clothShape = ClothLiftShape.RoundedRect(40.dp),
-        lift = 0.98f,
+        lift = com.example.ui.theme.ClothTier.LIFT_CARD,
         verticalSplitStretch = true,
         verticalArrangement = Arrangement.Top
     ) {
@@ -341,11 +336,6 @@ internal fun AllServicesSectionCard(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
-                            .settingsClothPill(
-                                id = "all_services_section_icon_${category.name}",
-                                lift = 0.52f,
-                                shape = ClothLiftShape.Circle
-                            )
                             .clip(CircleShape)
                             .background(iconCircleBg),
                         contentAlignment = Alignment.Center
@@ -421,7 +411,7 @@ internal fun AllServicesChildTile(
         onClick = onClick,
         shape = RoundedCornerShape(24.dp),
         clothShape = ClothLiftShape.RoundedRect(24.dp),
-        lift = if (isSelected) 0.66f else 0.56f,
+        lift = com.example.ui.theme.ClothTier.LIFT_ROW,
         isSelected = isSelected,
         modifier = Modifier
             .fillMaxWidth()
