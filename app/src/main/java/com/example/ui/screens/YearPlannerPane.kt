@@ -1,23 +1,22 @@
 package com.example.ui.screens
 
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
-import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
@@ -68,7 +67,6 @@ import kotlinx.coroutines.launch
  * - FAB 대신 컨트롤 카드의 pill 버튼 3개(`새 일정`, `중요 일정`, `오늘`)를 제공합니다.
  * - 12개 월 카드를 모두 ClothLift로 렌더링하며 현재 월은 강한 상승, 나머지 월은 1/4 상승을 적용합니다.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun YearPlannerPane(
     contentHorizontalPadding: Dp = 0.dp,
@@ -151,7 +149,9 @@ internal fun YearPlannerPane(
                 verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -160,11 +160,14 @@ internal fun YearPlannerPane(
                         shape = CircleShape,
                         clothShape = ClothLiftShape.Pill,
                         lift = ClothTier.LIFT_ROW_RESTING,
-                        containerColor = MaterialTheme.colorScheme.surface
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.height(48.dp)
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,
-                            modifier = Modifier.padding(horizontal = 4.dp)
+                            modifier = Modifier
+                                .height(48.dp)
+                                .padding(horizontal = 4.dp)
                         ) {
                             IconButton(
                                 onClick = { viewModel.previousYear() },
@@ -180,6 +183,7 @@ internal fun YearPlannerPane(
                                 text = "$selectedYear",
                                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
                                 modifier = Modifier
                                     .padding(horizontal = 10.dp)
                                     .testTag("year_planner_year_label")
@@ -203,13 +207,18 @@ internal fun YearPlannerPane(
                             "${plannerItems.size} plans"
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
                     )
                 }
 
-                FlowRow(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
                         onClick = {
@@ -218,18 +227,22 @@ internal fun YearPlannerPane(
                             } else {
                                 PlannerDate(selectedYear, 1, 1)
                             }
-                            viewModel.clearError()
-                            editingDate = targetDate
-                            editingItem = plansByMonth[targetDate.month]?.get(targetDate.day)
+                            if (onOpenDayPlanner != null) {
+                                onOpenDayPlanner(targetDate)
+                            } else {
+                                viewModel.clearError()
+                                editingDate = targetDate
+                                editingItem = plansByMonth[targetDate.month]?.get(targetDate.day)
+                            }
                         },
                         shape = CircleShape,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .height(48.dp)
                             .testTag("year_planner_new_btn")
                     ) {
                         Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("새 일정", "New Plan"), fontWeight = FontWeight.Bold)
+                        Text(tr("새 일정", "New Plan"), fontWeight = FontWeight.Bold, maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -252,12 +265,12 @@ internal fun YearPlannerPane(
                         },
                         shape = CircleShape,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .height(48.dp)
                             .testTag("year_planner_highlight_new_btn")
                     ) {
                         Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("중요 일정", "Key Event"))
+                        Text(tr("중요 일정", "Key Event"), maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -273,12 +286,12 @@ internal fun YearPlannerPane(
                         },
                         shape = CircleShape,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
+                            .height(48.dp)
                             .testTag("year_planner_today_btn")
                     ) {
                         Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("오늘", "Today"))
+                        Text(tr("오늘", "Today"), maxLines = 1)
                     }
 
                     if (onOpenStandalone != null) {
@@ -286,7 +299,7 @@ internal fun YearPlannerPane(
                             onClick = onOpenStandalone,
                             shape = CircleShape,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .height(48.dp)
                                 .testTag("year_planner_open_standalone_btn")
                         ) {
                             Icon(
@@ -295,7 +308,7 @@ internal fun YearPlannerPane(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("독립 창", "Open Window"))
+                            Text(tr("독립 창", "Open Window"), maxLines = 1)
                         }
                     }
                 }

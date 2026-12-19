@@ -55,7 +55,7 @@ import org.json.JSONObject
         WeeklyRoutineItem::class,
         DailyPlanEntity::class
     ],
-    version = 21,
+    version = 22,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -68,6 +68,18 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dailyPlanDao(): DailyPlanDao
 
     companion object {
+        val MIGRATION_21_22 = object : Migration(21, 22) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    "ALTER TABLE `daily_plans` ADD COLUMN `planIndex` INTEGER NOT NULL DEFAULT 0"
+                )
+                database.execSQL("DROP INDEX IF EXISTS `index_daily_plans_year_month_day`")
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_daily_plans_year_month_day_planIndex` ON `daily_plans` (`year`, `month`, `day`, `planIndex`)"
+                )
+            }
+        }
+
         val MIGRATION_20_21 = object : Migration(20, 21) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
@@ -816,7 +828,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_17_18,
                     MIGRATION_18_19,
                     MIGRATION_19_20,
-                    MIGRATION_20_21
+                    MIGRATION_20_21,
+                    MIGRATION_21_22
                 )
                 // 초기 미배포·개발 구버전(v1~v5) DB만 안전하게 재성성하고 v6 이상 모든 실데이터는 마이그레이션으로 보존
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5)

@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -31,7 +32,9 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -44,9 +47,11 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -54,6 +59,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -63,6 +69,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -70,7 +77,9 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.TextUnit
 import androidx.compose.ui.unit.dp
@@ -83,12 +92,14 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
 import com.example.data.model.planner.DayPlan
 import com.example.data.model.planner.PlannerDate
+import com.example.data.model.planner.PlannerItem
 import com.example.data.model.progress.MaterialType
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.features.planner.DayPlannerViewModel
 import com.example.ui.theme.ClothTier
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
+import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** 노트 앱의 종이 페이지 색상 (라이트/다크 모드 자동 대응) */
@@ -133,16 +144,9 @@ internal val DarkPaperPalette = PaperPalette(
 
 internal val LocalPaperPalette = compositionLocalOf { LightPaperPalette }
 
-/** 과목 순서: 국어, 수학, 영어, 탐구1, 탐구2 (격자 문자 '0'..'4'와 대응) */
-private val SubjectColors = listOf(
-    Color(0xFFE57F7F),
-    Color(0xFF6E9FD6),
-    Color(0xFF7DBB8F),
-    Color(0xFFE3B05A),
-    Color(0xFFA68BD3)
-)
+/** 과목 순서: 국어, 수학, 영어, 탐구1, 탐구2, 제2외국어/한문 (격자 문자 '0'..'5'와 대응) */
+private val SubjectColors = DAY_PLANNER_SUBJECT_COLORS.map { it.first }
 
-private const val ERASER_BRUSH = -1
 private val WideBreakpoint = 560.dp
 
 /**
@@ -159,13 +163,18 @@ internal fun DayPlannerPane(
     date: PlannerDate,
     onDateChange: (PlannerDate) -> Unit,
     modifier: Modifier = Modifier,
-    contentHorizontalPadding: Dp = 0.dp
+    contentHorizontalPadding: Dp = 0.dp,
+    onAddedToYear: (() -> Unit)? = null,
+    onAddedToWeekly: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val appContainer = remember(context) { AppContainer.get(context) }
     val repository = appContainer.dailyPlanRepository
+    val plannerRepository = appContainer.plannerRepository
+    val weeklyRoutineRepository = appContainer.weeklyRoutineRepository
     val subjectRepository = appContainer.subjectRepository
     val progressRepository = appContainer.progressRepository
+    val scope = rememberCoroutineScope()
     val viewModel: DayPlannerViewModel = viewModel(
         key = "day_planner",
         factory = DayPlannerViewModel.Factory(repository)
@@ -211,16 +220,16 @@ internal fun DayPlannerPane(
         }
     }
 
-    val plan = viewModel.plan
+    val plans = viewModel.plans
     val enabled = viewModel.isLoaded
     val today by rememberCurrentPlannerDate()
-    var brush by rememberSaveable { mutableIntStateOf(0) }
     val subjectNames = listOf(
         tr("국어", "Korean"),
         tr("수학", "Math"),
         tr("영어", "English"),
         tr("탐구1", "Elective 1"),
-        tr("탐구2", "Elective 2")
+        tr("탐구2", "Elective 2"),
+        tr("제2외국어/한문", "2nd Foreign / Hanja")
     )
 
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -240,39 +249,214 @@ internal fun DayPlannerPane(
                 today = today,
                 onPrevious = { onDateChange(shiftDate(date, -1)) },
                 onNext = { onDateChange(shiftDate(date, 1)) },
-                onToday = { onDateChange(today) }
-            )
-
-            SettingsClothCard(
-                id = "day_planner_paper",
-                shape = RoundedCornerShape(28.dp),
-                clothShape = ClothLiftShape.RoundedRect(28.dp),
-                lift = ClothTier.LIFT_CARD,
-                containerColor = paperPalette.page,
-                verticalArrangement = Arrangement.Top,
+                onToday = { onDateChange(today) },
                 modifier = Modifier
                     .fillMaxWidth()
                     .widthIn(max = 920.dp)
                     .align(Alignment.CenterHorizontally)
-                    .testTag("day_planner_paper")
-            ) {
-                DayPaper(
-                    plan = plan,
-                    isWide = isWide,
-                    enabled = enabled,
-                    brush = brush,
-                    onBrushChange = { brush = it },
-                    subjectNames = subjectNames,
-                    subjectOptions = subjectOptions,
-                    materialOptions = materialOptions,
-                    viewModel = viewModel
-                )
+            )
+
+            plans.forEachIndexed { listPos, plan ->
+                key(plan.planIndex) {
+                    var brush by rememberSaveable(plan.planIndex) { mutableIntStateOf(0) }
+                    SettingsClothCard(
+                        id = "day_planner_paper_${plan.planIndex}",
+                        shape = RoundedCornerShape(28.dp),
+                        clothShape = ClothLiftShape.RoundedRect(28.dp),
+                        lift = ClothTier.LIFT_CARD,
+                        containerColor = paperPalette.page,
+                        verticalArrangement = Arrangement.Top,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .widthIn(max = 920.dp)
+                            .align(Alignment.CenterHorizontally)
+                            .testTag("day_planner_paper_${plan.planIndex}")
+                    ) {
+                        DayPaper(
+                            plan = plan,
+                            sheetNumber = listPos + 1,
+                            showSheetHeader = plans.size > 1,
+                            onRemoveSheet = { viewModel.removePlan(plan.planIndex) },
+                            isWide = isWide,
+                            enabled = enabled,
+                            brush = brush,
+                            onBrushChange = { brush = it },
+                            subjectNames = subjectNames,
+                            subjectOptions = subjectOptions,
+                            materialOptions = materialOptions,
+                            viewModel = viewModel
+                        )
+                    }
+                }
             }
+
+            // 하단 3분할 저장/등록 버튼 바 (오늘 일정 / 연간 일정 / 주간 루틴)
+            val savedTodayMsg = tr("오늘 일정에 저장되었습니다.", "Saved to today's plan.")
+            val savedYearMsg = tr("연간 일정에 추가되었습니다.", "Added to year planner.")
+            val savedWeeklyMsg = tr("주간 루틴에 추가되었습니다.", "Added to weekly routine.")
+            val emptyExportMsg = tr("추가할 과목이나 일정을 먼저 입력해 주세요.", "Enter a subject or task first.")
+            val weeklyDupMsg = tr("이미 같은 시간의 루틴이 등록되어 있습니다.", "Matching routines already exist.")
+
+            DayPlannerBottomActionsBar(
+                enabled = enabled,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .widthIn(max = 920.dp)
+                    .align(Alignment.CenterHorizontally),
+                onAddToday = {
+                    val snapshot = plans
+                    viewModel.flush()
+                    scope.launch {
+                        snapshot.forEach { runCatching { repository.save(it) } }
+                        Toast.makeText(context, savedTodayMsg, Toast.LENGTH_SHORT).show()
+                    }
+                },
+                onAddYear = {
+                    val snapshot = plans
+                    viewModel.flush()
+                    scope.launch {
+                        snapshot.forEach { runCatching { repository.save(it) } }
+                        val orderedSubjects = snapshot
+                            .flatMap { extractOrderedSubjectsForYear(it, subjectNames) }
+                            .distinct()
+                        if (orderedSubjects.isEmpty()) {
+                            Toast.makeText(context, emptyExportMsg, Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val existing = runCatching {
+                            plannerRepository.getItemForDate(date.year, date.month, date.day)
+                        }.getOrNull()
+                        val merged = mergeYearPlannerContent(existing?.content, orderedSubjects)
+                        val item = PlannerItem(
+                            id = existing?.id ?: 0L,
+                            year = date.year,
+                            month = date.month,
+                            day = date.day,
+                            content = merged,
+                            isHighlighted = existing?.isHighlighted ?: false,
+                            colorHex = existing?.colorHex ?: subjectColorHexForName(orderedSubjects.first())
+                        )
+                        runCatching { plannerRepository.saveItem(item) }
+                        Toast.makeText(context, savedYearMsg, Toast.LENGTH_SHORT).show()
+                        onAddedToYear?.invoke()
+                    }
+                },
+                onAddWeekly = {
+                    val snapshot = plans
+                    viewModel.flush()
+                    scope.launch {
+                        snapshot.forEach { runCatching { repository.save(it) } }
+                        val generated = snapshot.flatMap { buildWeeklyRoutinesFromDayPlan(it, subjectNames) }
+                        if (generated.isEmpty()) {
+                            Toast.makeText(context, emptyExportMsg, Toast.LENGTH_SHORT).show()
+                            return@launch
+                        }
+                        val existingList = runCatching {
+                            weeklyRoutineRepository.getAllRoutinesOnce()
+                        }.getOrDefault(emptyList())
+                            .filter { it.dayOfWeek == date.dayOfWeekIso }
+                        val existingKeys = existingList.mapTo(hashSetOf()) {
+                            "${it.startHour}:${it.startMinute}-${it.endHour}:${it.endMinute}:${it.content.trim()}"
+                        }
+                        var addedCount = 0
+                        generated.forEach { routine ->
+                            val key = "${routine.startHour}:${routine.startMinute}-${routine.endHour}:${routine.endMinute}:${routine.content.trim()}"
+                            if (existingKeys.add(key)) {
+                                runCatching { weeklyRoutineRepository.saveRoutine(routine) }
+                                addedCount++
+                            }
+                        }
+                        val msg = if (addedCount > 0) savedWeeklyMsg else weeklyDupMsg
+                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+                        onAddedToWeekly?.invoke()
+                    }
+                }
+            )
 
             // 소프트 키보드가 올라오면 그만큼 스크롤 가능 높이를 늘려 하단 입력칸이 가려지지 않게 합니다.
             Spacer(modifier = Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.ime))
         }
     }
+    }
+}
+
+@Composable
+private fun DayPlannerBottomActionsBar(
+    enabled: Boolean,
+    onAddToday: () -> Unit,
+    onAddYear: () -> Unit,
+    onAddWeekly: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Row(
+        modifier = modifier.testTag("day_planner_bottom_actions"),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        DayPlannerActionPill(
+            id = "day_planner_save_today_btn",
+            label = tr("오늘 일정에 추가", "Add to Today"),
+            enabled = enabled,
+            onClick = onAddToday,
+            modifier = Modifier.weight(1f).testTag("day_planner_save_today_btn")
+        )
+        DayPlannerActionPill(
+            id = "day_planner_add_year_btn",
+            label = tr("연간 일정에 추가", "Add to Year"),
+            enabled = enabled,
+            onClick = onAddYear,
+            modifier = Modifier.weight(1f).testTag("day_planner_add_year_btn")
+        )
+        DayPlannerActionPill(
+            id = "day_planner_add_weekly_btn",
+            label = tr("주간 루틴에 추가", "Add to Weekly"),
+            enabled = enabled,
+            onClick = onAddWeekly,
+            modifier = Modifier.weight(1f).testTag("day_planner_add_weekly_btn")
+        )
+    }
+}
+
+@Composable
+private fun DayPlannerActionPill(
+    id: String,
+    label: String,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    SettingsClothCard(
+        id = id,
+        shape = CircleShape,
+        clothShape = ClothLiftShape.Pill,
+        lift = ClothTier.LIFT_CARD,
+        verticalArrangement = Arrangement.Center,
+        onClick = if (enabled) onClick else null,
+        modifier = modifier.height(48.dp)
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(48.dp)
+                .padding(horizontal = 8.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            Text(
+                text = label,
+                style = MaterialTheme.typography.labelMedium.copy(
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold
+                ),
+                color = if (enabled) {
+                    MaterialTheme.colorScheme.onSurface
+                } else {
+                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                },
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center
+            )
+        }
     }
 }
 
@@ -285,7 +469,8 @@ private fun DayPlannerToolbar(
     today: PlannerDate,
     onPrevious: () -> Unit,
     onNext: () -> Unit,
-    onToday: () -> Unit
+    onToday: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val isKo = isKoreanLocale()
     val dow = PlannerDate.isoDayLabel(date.dayOfWeekIso, isKo)
@@ -303,7 +488,7 @@ private fun DayPlannerToolbar(
         clothShape = ClothLiftShape.Pill,
         lift = ClothTier.LIFT_CARD,
         verticalArrangement = Arrangement.Center,
-        modifier = Modifier.fillMaxWidth().testTag("day_planner_toolbar")
+        modifier = modifier.testTag("day_planner_toolbar")
     ) {
         Row(
             modifier = Modifier
@@ -352,6 +537,9 @@ private fun DayPlannerToolbar(
 @Composable
 private fun DayPaper(
     plan: DayPlan,
+    sheetNumber: Int,
+    showSheetHeader: Boolean,
+    onRemoveSheet: () -> Unit,
     isWide: Boolean,
     enabled: Boolean,
     brush: Int,
@@ -372,6 +560,7 @@ private fun DayPaper(
         plan.date.year, plan.date.month, plan.date.day,
         PlannerDate.isoDayLabel(plan.date.dayOfWeekIso, isKo)
     )
+    val pIdx = plan.planIndex
 
     val header: @Composable () -> Unit = {
         if (isWide) {
@@ -387,7 +576,7 @@ private fun DayPaper(
                 HeaderCell("D-DAY", Modifier.weight(1f)) {
                     PaperField(
                         value = plan.ddayText,
-                        onValueChange = viewModel::setDdayText,
+                        onValueChange = { viewModel.setDdayText(pIdx, it) },
                         placeholder = "D-000",
                         enabled = enabled,
                         modifier = Modifier.fillMaxWidth().testTag("day_planner_dday")
@@ -417,7 +606,7 @@ private fun DayPaper(
                     HeaderCell("D-DAY", Modifier.weight(1f)) {
                         PaperField(
                             value = plan.ddayText,
-                            onValueChange = viewModel::setDdayText,
+                            onValueChange = { viewModel.setDdayText(pIdx, it) },
                             placeholder = "D-000",
                             enabled = enabled,
                             modifier = Modifier.fillMaxWidth().testTag("day_planner_dday")
@@ -447,8 +636,8 @@ private fun DayPaper(
             brush = brush,
             subjectNames = subjectNames,
             onBrushChange = onBrushChange,
-            onPaint = { indices, value -> viewModel.paintCells(indices, value) },
-            onClear = viewModel::clearTimeGrid
+            onPaint = { indices, value -> viewModel.paintCells(pIdx, indices, value) },
+            onClear = { viewModel.clearTimeGrid(pIdx) }
         )
     }
 
@@ -462,7 +651,7 @@ private fun DayPaper(
                 ) {
                     PaperField(
                         value = item.text,
-                        onValueChange = { v -> viewModel.updateResolution(index) { it.copy(text = v) } },
+                        onValueChange = { v -> viewModel.updateResolution(pIdx, index) { it.copy(text = v) } },
                         placeholder = if (index == 0) tr("오늘의 다짐", "Today's resolution") else "",
                         enabled = enabled,
                         modifier = Modifier.weight(1f).testTag("day_planner_resolution_$index")
@@ -470,7 +659,7 @@ private fun DayPaper(
                     PaperCheckBox(
                         checked = item.done,
                         label = tr("다짐 ${index + 1} 완료", "Resolution ${index + 1} done"),
-                        onCheckedChange = { c -> viewModel.updateResolution(index) { it.copy(done = c) } }
+                        onCheckedChange = { c -> viewModel.updateResolution(pIdx, index) { it.copy(done = c) } }
                     )
                 }
                 PaperLine()
@@ -483,7 +672,7 @@ private fun DayPaper(
             SectionLabel("MEMO & GOAL")
             PaperField(
                 value = plan.memo,
-                onValueChange = viewModel::setMemo,
+                onValueChange = { viewModel.setMemo(pIdx, it) },
                 placeholder = tr("메모와 목표를 적어 보세요", "Write notes and goals"),
                 singleLine = false,
                 minLines = 6,
@@ -504,6 +693,35 @@ private fun DayPaper(
             .padding(pad),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
+        if (showSheetHeader) {
+            Row(
+                modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = tr("플랜 $sheetNumber", "Plan $sheetNumber"),
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = colors.ink,
+                    modifier = Modifier
+                        .clip(CircleShape)
+                        .background(colors.headerBg)
+                        .padding(horizontal = 12.dp, vertical = 5.dp)
+                )
+                IconButton(
+                    onClick = onRemoveSheet,
+                    modifier = Modifier.size(48.dp).testTag("day_planner_remove_plan_$pIdx")
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.DeleteOutline,
+                        contentDescription = tr("플랜 $sheetNumber 삭제", "Delete plan $sheetNumber"),
+                        tint = colors.ink,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+            }
+        }
         header()
         if (isWide) {
             Row(
@@ -683,8 +901,11 @@ private fun TaskTable(
     rowHeight: Dp
 ) {
     val colors = LocalPaperPalette.current
+    val focusManager = LocalFocusManager.current
     val lectureLabel = tr("강좌", "Course")
     val bookLabel = tr("교재", "Book")
+    val categoryRequesters = remember(plan.tasks.size) { List(plan.tasks.size) { FocusRequester() } }
+    val taskRequesters = remember(plan.tasks.size) { List(plan.tasks.size) { FocusRequester() } }
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_tasks")) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
@@ -730,28 +951,67 @@ private fun TaskTable(
             ) {
                 AutocompletePaperField(
                     value = item.category,
-                    onValueChange = { v -> viewModel.updateTask(index) { it.copy(category = v) } },
+                    onValueChange = { v -> viewModel.updateTask(plan.planIndex, index) { it.copy(category = v) } },
                     suggestions = categorySuggestions,
-                    popupTagPrefix = "day_planner_category_$index",
+                    popupTagPrefix = "day_planner_category_${plan.planIndex}_$index",
                     enabled = enabled,
+                    focusRequester = categoryRequesters[index],
+                    imeAction = ImeAction.Next,
+                    onMoveNext = { runCatching { taskRequesters[index].requestFocus() } },
+                    onMovePrevious = if (index > 0) {
+                        { runCatching { taskRequesters[index - 1].requestFocus() } }
+                    } else {
+                        null
+                    },
                     modifier = Modifier.weight(0.3f).padding(horizontal = 2.dp).testTag("day_planner_category_$index")
                 )
                 Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(colors.line))
                 AutocompletePaperField(
                     value = item.task,
-                    onValueChange = { v -> viewModel.updateTask(index) { it.copy(task = v) } },
+                    onValueChange = { v -> viewModel.updateTask(plan.planIndex, index) { it.copy(task = v) } },
                     suggestions = taskSuggestions,
-                    popupTagPrefix = "day_planner_task_$index",
+                    popupTagPrefix = "day_planner_task_${plan.planIndex}_$index",
                     enabled = enabled,
+                    focusRequester = taskRequesters[index],
+                    imeAction = if (index < plan.tasks.lastIndex) ImeAction.Next else ImeAction.Done,
+                    onMoveNext = {
+                        if (index < plan.tasks.lastIndex) {
+                            runCatching { categoryRequesters[index + 1].requestFocus() }
+                        } else {
+                            focusManager.clearFocus()
+                        }
+                    },
+                    onMovePrevious = { runCatching { categoryRequesters[index].requestFocus() } },
                     modifier = Modifier.weight(0.7f).padding(start = 10.dp, end = 2.dp).testTag("day_planner_task_$index")
                 )
                 PaperCheckBox(
                     checked = item.done,
                     label = tr("할 일 ${index + 1} 완료", "Task ${index + 1} done"),
-                    onCheckedChange = { c -> viewModel.updateTask(index) { it.copy(done = c) } }
+                    onCheckedChange = { c -> viewModel.updateTask(plan.planIndex, index) { it.copy(done = c) } }
                 )
             }
             PaperLine(strong = index == plan.tasks.lastIndex)
+        }
+        Spacer(modifier = Modifier.height(8.dp))
+        Box(
+            modifier = Modifier
+                .fillMaxWidth()
+                .minimumInteractiveComponentSize()
+                .height(42.dp)
+                .clip(RoundedCornerShape(12.dp))
+                .background(colors.headerBg)
+                .clickable(enabled = enabled, role = Role.Button) {
+                    viewModel.addTaskRow(plan.planIndex)
+                }
+                .testTag("day_planner_add_task_row"),
+            contentAlignment = Alignment.Center
+        ) {
+            Icon(
+                imageVector = Icons.Default.Add,
+                contentDescription = tr("일정 추가", "Add task"),
+                tint = colors.ink,
+                modifier = Modifier.size(20.dp)
+            )
         }
     }
 }
@@ -801,7 +1061,7 @@ private fun TimeTracker(
 
     fun valueFor(index: Int): Char {
         val b = brushNow
-        return if (b == ERASER_BRUSH || gridNow.getOrNull(index) == DayPlan.subjectChar(b)) {
+        return if (gridNow.getOrNull(index) == DayPlan.subjectChar(b)) {
             DayPlan.EMPTY_CELL
         } else {
             DayPlan.subjectChar(b)
@@ -810,7 +1070,7 @@ private fun TimeTracker(
 
     val colors = LocalPaperPalette.current
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_time_tracker")) {
-        // 과목 브러시 (자동 체크: 해당 과목을 한 칸이라도 칠했으면 ✓)
+        // 과목 브러시 (자동 체크: 해당 과목을 한 칸이라도 칠했으면 ✓, 같은 과목 재탭 시 지우기)
         FlowRow(
             modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
             horizontalArrangement = Arrangement.spacedBy(6.dp),
@@ -827,14 +1087,6 @@ private fun TimeTracker(
                     modifier = Modifier.testTag("day_planner_brush_$i")
                 )
             }
-            BrushChip(
-                label = tr("지우개", "Eraser"),
-                color = colors.ink,
-                selected = brush == ERASER_BRUSH,
-                used = false,
-                onClick = { onBrushChange(ERASER_BRUSH) },
-                modifier = Modifier.testTag("day_planner_brush_eraser")
-            )
         }
 
         Box(

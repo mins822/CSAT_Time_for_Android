@@ -4,6 +4,7 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -206,7 +207,46 @@ internal fun YearPlannerMonthColumn(
                             contentAlignment = Alignment.CenterStart
                         ) {
                             if (planItem != null && planItem.content.isNotBlank()) {
-                                if (planItem.isHighlighted) {
+                                val subjectChips = remember(planItem.content) {
+                                    parseYearPlannerSubjects(planItem.content)
+                                }
+                                if (subjectChips.isNotEmpty()) {
+                                    val fallbackColor = MaterialTheme.colorScheme.primary
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .horizontalScroll(rememberScrollState()),
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        if (planItem.isHighlighted) {
+                                            Icon(
+                                                imageVector = Icons.Filled.Star,
+                                                contentDescription = tr("중요", "Important"),
+                                                tint = MaterialTheme.colorScheme.primary,
+                                                modifier = Modifier.size(12.dp)
+                                            )
+                                        }
+                                        subjectChips.forEach { chip ->
+                                            val chipColor = subjectColorForName(chip, fallbackColor)
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = chipColor.copy(alpha = 0.16f)
+                                            ) {
+                                                Text(
+                                                    text = chip,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 11.sp
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1,
+                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                } else if (planItem.isHighlighted) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),

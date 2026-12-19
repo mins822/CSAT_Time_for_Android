@@ -91,11 +91,12 @@ class DayPlannerModelTest {
     }
 
     @Test
-    fun decode_padsAndTrimsBrokenInput() {
+    fun decode_padsBrokenInput_andPreservesAddedTaskRows() {
         assertEquals(DayPlan.TASK_ROWS, DayPlan.decodeTasks("not json").size)
         assertEquals(DayPlan.RESOLUTION_ROWS, DayPlan.decodeResolutions("[]").size)
-        val tooMany = DayPlan.encodeTasks(List(40) { DayTask(task = "t$it") })
-        assertEquals(DayPlan.TASK_ROWS, DayPlan.decodeTasks(tooMany).size)
+        val many = DayPlan.encodeTasks(List(40) { DayTask(task = "t$it") })
+        assertEquals(40, DayPlan.decodeTasks(many).size)
+        assertEquals('5', DayPlan.subjectChar(5))
         assertEquals(DayPlan.GRID_SIZE, DayPlan.normalizeGrid("").length)
         assertEquals(DayPlan.GRID_SIZE, DayPlan.normalizeGrid("1".repeat(500)).length)
     }
@@ -120,6 +121,25 @@ class DayPlannerModelTest {
         // 내용을 모두 비우면 행 삭제
         repository.save(DayPlan.blank(date))
         assertNull(db.dailyPlanDao().getForDate(date.year, date.month, date.day))
+    }
+
+    @Test
+    fun repository_supportsMultiplePlansPerDate() = runBlocking {
+        val first = DayPlan.blank(date, planIndex = 0).copy(memo = "오전 플랜")
+        val second = DayPlan.blank(date, planIndex = 1).copy(memo = "오후 플랜")
+        repository.save(first)
+        repository.save(second)
+
+        val loaded = repository.loadAll(date)
+        assertEquals(2, loaded.size)
+        assertEquals(listOf(0, 1), loaded.map { it.planIndex })
+        assertEquals(listOf("오전 플랜", "오후 플랜"), loaded.map { it.memo })
+
+        repository.delete(date, 0)
+        val afterDelete = repository.loadAll(date)
+        assertEquals(1, afterDelete.size)
+        assertEquals(1, afterDelete.single().planIndex)
+        assertEquals("오후 플랜", afterDelete.single().memo)
     }
 
     @Test

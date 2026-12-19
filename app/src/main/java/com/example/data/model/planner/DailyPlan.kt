@@ -7,14 +7,14 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 일일 플래너(Day Planner) 1일 1행 저장 모델.
+ * 일일 플래너(Day Planner) 날짜별 다중 플랜 저장 모델.
  *
- * - 날짜 단위 유일 인덱스(`year`,`month`,`day`)로 연간 플래너(`planner_items`)와 같은 키 체계를 사용합니다.
+ * - 날짜 + 플랜 순번(`year`,`month`,`day`,`planIndex`) 유일 인덱스로 같은 날짜에 여러 장의 일일 플랜을 보관합니다.
  * - 가변 길이 목록(할 일, 다짐)은 JSON 문자열로, 학습 시간 격자는 144자 문자열로 저장합니다.
  */
 @Entity(
     tableName = "daily_plans",
-    indices = [Index(value = ["year", "month", "day"], unique = true)]
+    indices = [Index(value = ["year", "month", "day", "planIndex"], unique = true)]
 )
 data class DailyPlanEntity(
     @PrimaryKey(autoGenerate = true)
@@ -22,6 +22,7 @@ data class DailyPlanEntity(
     val year: Int,
     val month: Int,
     val day: Int,
+    val planIndex: Int = 0,
     val ddayText: String = "",
     val playlist: String = "",
     val tasksJson: String = "[]",
@@ -50,10 +51,11 @@ data class DayResolution(
  * 화면/뷰모델이 다루는 일일 플래너 도메인 모델.
  *
  * 학습 시간 격자(`timeGrid`)는 [GRID_START_HOUR]시부터 24시간을 10분 단위 144칸으로 나눈 문자열이며,
- * 칸 하나가 [EMPTY_CELL]이면 비어 있고 `'0'..'4'`이면 해당 과목 인덱스로 칠해진 칸입니다.
+ * 칸 하나가 [EMPTY_CELL]이면 비어 있고 `'0'..'5'`이면 해당 과목 인덱스로 칠해진 칸입니다.
  */
 data class DayPlan(
     val date: PlannerDate,
+    val planIndex: Int = 0,
     val ddayText: String = "",
     val playlist: String = "",
     val tasks: List<DayTask> = List(TASK_ROWS) { DayTask() },
@@ -97,6 +99,7 @@ data class DayPlan(
             year = date.year,
             month = date.month,
             day = date.day,
+            planIndex = planIndex,
             ddayText = ddayText,
             playlist = playlist,
             tasksJson = encodeTasks(tasks),
@@ -114,11 +117,11 @@ data class DayPlan(
         const val GRID_SIZE = GRID_HOURS * GRID_COLUMNS
         const val GRID_START_HOUR = 5
         const val MINUTES_PER_CELL = 10
-        const val SUBJECT_COUNT = 5
+        const val SUBJECT_COUNT = 6
         const val EMPTY_CELL = '.'
         val EMPTY_GRID: String = EMPTY_CELL.toString().repeat(GRID_SIZE)
 
-        fun blank(date: PlannerDate): DayPlan = DayPlan(date = date)
+        fun blank(date: PlannerDate, planIndex: Int = 0): DayPlan = DayPlan(date = date, planIndex = planIndex)
 
         fun subjectChar(subjectIndex: Int): Char = ('0' + subjectIndex.coerceIn(0, SUBJECT_COUNT - 1))
 
@@ -137,6 +140,7 @@ data class DayPlan(
 
         fun fromEntity(entity: DailyPlanEntity): DayPlan = DayPlan(
             date = PlannerDate(entity.year, entity.month, entity.day),
+            planIndex = entity.planIndex,
             ddayText = entity.ddayText,
             playlist = entity.playlist,
             tasks = decodeTasks(entity.tasksJson),
@@ -170,7 +174,11 @@ data class DayPlan(
                     )
                 }
             }.getOrDefault(emptyList())
-            return padOrTrim(parsed, TASK_ROWS) { DayTask() }
+            return if (parsed.size >= TASK_ROWS) {
+                parsed
+            } else {
+                parsed + List(TASK_ROWS - parsed.size) { DayTask() }
+            }
         }
 
         fun encodeResolutions(items: List<DayResolution>): String {

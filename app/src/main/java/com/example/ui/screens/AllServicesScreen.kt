@@ -1005,7 +1005,9 @@ private fun AllServicesHubListPane(
 
     LazyColumn(
         state = listState,
-        modifier = modifier.testTag("all_services_hub_list"),
+        modifier = modifier
+            .fadingVerticalScrollEdges(listState)
+            .testTag("all_services_hub_list"),
         contentPadding = PaddingValues(
             start = startContentPadding,
             end = endContentPadding,

@@ -1,7 +1,9 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -27,10 +29,14 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -50,6 +56,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -75,6 +82,7 @@ import com.example.ui.theme.ClothTier
 import com.example.ui.theme.FadeEdgeTokens
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
+import kotlinx.coroutines.launch
 
 /**
  * 주간 루틴(Weekly Routine) 통합 패널.
@@ -107,6 +115,7 @@ internal fun WeeklyRoutinePane(
     }
     val days = remember { (1..7).toList() }
 
+    val coroutineScope = rememberCoroutineScope()
     val today by rememberCurrentPlannerDate()
     val initialDayIndex = remember { weeklyRoutineTargetIndex(today) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialDayIndex)
@@ -126,14 +135,14 @@ internal fun WeeklyRoutinePane(
 
     val configuration = LocalConfiguration.current
     val viewportHeight = remember(configuration.screenHeightDp) {
-        (configuration.screenHeightDp.dp - 98.dp - 230.dp).coerceIn(420.dp, 760.dp)
+        (configuration.screenHeightDp.dp - 98.dp - 250.dp).coerceIn(420.dp, 760.dp)
     }
 
     Column(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 컨트롤 카드 (ClothLift 적용, 외곽 테두리 없음)
+        // 1. 컨트롤 카드 (연간 화면 컨트롤 카드와 동일한 크기·요소 배치, 외곽 테두리 없음)
         SettingsClothCard(
             id = "weekly_routine_control_card",
             shape = AppDesignDimensions.MediumCardShape,
@@ -149,35 +158,112 @@ internal fun WeeklyRoutinePane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 18.dp, vertical = 14.dp),
-                verticalArrangement = Arrangement.spacedBy(10.dp)
+                verticalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 Row(
-                    modifier = Modifier.fillMaxWidth(),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Column(modifier = Modifier.weight(1f)) {
-                        Text(
-                            text = tr("주간 반복 루틴", "Weekly Routine"),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                            color = MaterialTheme.colorScheme.onSurface
-                        )
-                        Text(
-                            text = tr(
-                                "총 ${routines.size}개 블록 · 요일별 시간표를 관리합니다",
-                                "${routines.size} blocks across Mon–Sun"
-                            ),
-                            style = MaterialTheme.typography.bodySmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                    SettingsClothSubTile(
+                        id = "weekly_routine_week_pill",
+                        shape = CircleShape,
+                        clothShape = ClothLiftShape.Pill,
+                        lift = ClothTier.LIFT_ROW_RESTING,
+                        containerColor = MaterialTheme.colorScheme.surface,
+                        modifier = Modifier.height(48.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .height(48.dp)
+                                .padding(horizontal = 4.dp)
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        val prev = (listState.firstVisibleItemIndex - 1).coerceAtLeast(0)
+                                        listState.animateScrollToItem(prev)
+                                    }
+                                },
+                                modifier = Modifier.testTag("weekly_routine_prev_day_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = tr("이전 요일", "Previous day"),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = tr("월 ~ 일", "Mon – Sun"),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                maxLines = 1,
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp)
+                                    .testTag("weekly_routine_week_label")
+                            )
+                            IconButton(
+                                onClick = {
+                                    coroutineScope.launch {
+                                        val next = (listState.firstVisibleItemIndex + 1).coerceAtMost(days.lastIndex)
+                                        listState.animateScrollToItem(next)
+                                    }
+                                },
+                                modifier = Modifier.testTag("weekly_routine_next_day_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = tr("다음 요일", "Next day"),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
                     }
+
+                    Text(
+                        text = tr(
+                            "등록 루틴 ${routines.size}건",
+                            "${routines.size} routines"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1
+                    )
                 }
 
-                FlowRow(
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(48.dp)
+                        .horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
                     Button(
+                        onClick = {
+                            if (onOpenDayPlanner != null) {
+                                onOpenDayPlanner(today)
+                            } else {
+                                viewModel.clearError()
+                                editingItem = null
+                                defaultDayOfWeek = today.dayOfWeekIso
+                                showEditor = true
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("weekly_routine_add_btn")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("루틴 추가", "Add Routine"), fontWeight = FontWeight.Bold, maxLines = 1)
+                    }
+
+                    OutlinedButton(
                         onClick = {
                             viewModel.clearError()
                             editingItem = null
@@ -186,12 +272,28 @@ internal fun WeeklyRoutinePane(
                         },
                         shape = CircleShape,
                         modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("weekly_routine_add_btn")
+                            .height(48.dp)
+                            .testTag("weekly_routine_quick_add_btn")
                     ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("루틴 추가", "Add Routine"), fontWeight = FontWeight.Bold)
+                        Text(tr("직접 추가", "Quick Add"), maxLines = 1)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            coroutineScope.launch {
+                                listState.animateScrollToItem(weeklyRoutineTargetIndex(PlannerDate.today()))
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .height(48.dp)
+                            .testTag("weekly_routine_today_btn")
+                    ) {
+                        Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("오늘", "Today"), maxLines = 1)
                     }
 
                     if (onOpenStandalone != null) {
@@ -199,7 +301,7 @@ internal fun WeeklyRoutinePane(
                             onClick = onOpenStandalone,
                             shape = CircleShape,
                             modifier = Modifier
-                                .heightIn(min = 48.dp)
+                                .height(48.dp)
                                 .testTag("weekly_routine_open_standalone_btn")
                         ) {
                             Icon(
@@ -208,7 +310,7 @@ internal fun WeeklyRoutinePane(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("독립 창", "Open Window"))
+                            Text(tr("독립 창", "Open Window"), maxLines = 1)
                         }
                     }
                 }
@@ -347,6 +449,9 @@ internal fun WeeklyRoutinePane(
                                     }
                                 } else {
                                     dayItems.forEach { item ->
+                                        val accentColor = remember(item.colorHex) {
+                                            parseHexColorOrNull(item.colorHex)
+                                        } ?: MaterialTheme.colorScheme.primary
                                         Surface(
                                             shape = RoundedCornerShape(16.dp),
                                             color = MaterialTheme.colorScheme.surface,
@@ -365,24 +470,38 @@ internal fun WeeklyRoutinePane(
                                                 }
                                                 .testTag("weekly_routine_item_${item.id}")
                                         ) {
-                                            Column(
+                                            Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
+                                                    .heightIn(min = 52.dp)
                                                     .padding(horizontal = 12.dp, vertical = 10.dp),
-                                                verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                verticalAlignment = Alignment.CenterVertically,
+                                                horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
-                                                Text(
-                                                    text = formatRoutineTimeRange(item),
-                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                    color = MaterialTheme.colorScheme.primary
+                                                Box(
+                                                    modifier = Modifier
+                                                        .width(4.dp)
+                                                        .height(32.dp)
+                                                        .clip(RoundedCornerShape(999.dp))
+                                                        .background(accentColor)
                                                 )
-                                                Text(
-                                                    text = item.content,
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 2,
-                                                    overflow = TextOverflow.Ellipsis
-                                                )
+                                                Column(
+                                                    modifier = Modifier.weight(1f),
+                                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                                ) {
+                                                    Text(
+                                                        text = formatRoutineTimeRange(item),
+                                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                        color = accentColor
+                                                    )
+                                                    Text(
+                                                        text = item.content,
+                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 2,
+                                                        overflow = TextOverflow.Ellipsis
+                                                    )
+                                                }
                                             }
                                         }
                                     }

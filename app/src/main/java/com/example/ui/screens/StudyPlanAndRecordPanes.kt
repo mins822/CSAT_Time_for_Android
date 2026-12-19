@@ -254,7 +254,9 @@ internal fun StudyPlanPane(
             StudyPlanMode.DAY -> DayPlannerPane(
                 date = dayDate,
                 onDateChange = { dayEpoch = it.epochDay },
-                contentHorizontalPadding = contentHorizontalPadding
+                contentHorizontalPadding = contentHorizontalPadding,
+                onAddedToYear = { modeName = StudyPlanMode.YEAR.name },
+                onAddedToWeekly = { modeName = StudyPlanMode.WEEKLY.name }
             )
         }
     }

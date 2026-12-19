@@ -106,6 +106,23 @@ internal fun Modifier.fadingVerticalScrollEdges(
     )
 }
 
+/**
+ * `LazyColumn` 등 세로 `LazyListState` 전용 상·하 알파 마스크 페이드 래퍼.
+ * 카드 본체·텍스트·테두리·ClothLift 그림자가 함께 투명해집니다.
+ */
+@Composable
+internal fun Modifier.fadingVerticalScrollEdges(
+    listState: LazyListState,
+    fadeLength: Dp = FadeEdgeTokens.VerticalFadeDp
+): Modifier {
+    val fadePx = with(LocalDensity.current) { fadeLength.toPx() }
+    return this.fadingScrollEdges(
+        axis = FadeAxis.Vertical,
+        startFadePx = { listState.leadingScrollPx().coerceAtMost(fadePx) },
+        endFadePx = { listState.trailingRemainingPx().coerceAtMost(fadePx) }
+    )
+}
+
 private fun LazyListState.leadingScrollPx(): Float =
     if (firstVisibleItemIndex > 0) Float.MAX_VALUE else firstVisibleItemScrollOffset.toFloat()
 
