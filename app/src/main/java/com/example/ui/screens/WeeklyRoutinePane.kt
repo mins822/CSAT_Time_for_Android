@@ -21,6 +21,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -44,6 +45,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -66,14 +68,17 @@ import com.example.data.local.AppContainer
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.ui.components.AppDesignDimensions
+import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.StandardContentCard
 import com.example.ui.features.routine.WeeklyRoutineViewModel
+import com.example.ui.theme.ClothTier
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 
 /**
- * 주간 루틴(Weekly Routine) 통합 패널 (초안).
- * - ClothLift 미적용(모든 카드는 평면 28dp / StandardContentCard).
+ * 주간 루틴(Weekly Routine) 통합 패널.
+ * - 7개 요일 카드를 모두 ClothLift(`SettingsClothCard`)로 렌더링하며 외곽 테두리를 제거합니다.
+ * - 오늘 요일은 `ClothTier.LIFT_CARD`, 나머지 6개 요일은 `ClothTier.LIFT_CARD_RESTING`(1/4)을 적용합니다.
  * - 요일 헤더(월~일) 탭 시 Day Planner 훅(`onOpenDayPlanner`)으로 ISO 주 기준 해당 날짜를 전달합니다.
  */
 @OptIn(ExperimentalLayoutApi::class)
@@ -101,9 +106,22 @@ internal fun WeeklyRoutinePane(
     }
     val days = remember { (1..7).toList() }
 
+    val today by rememberCurrentPlannerDate()
+    val initialDayIndex = remember { weeklyRoutineTargetIndex(today) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialDayIndex)
+    BindScrollToClothTracker(listState.isScrollInProgress)
+
+    var lastAlignedDayIso by remember { mutableIntStateOf(today.dayOfWeekIso) }
+    LaunchedEffect(today.dayOfWeekIso) {
+        if (today.dayOfWeekIso != lastAlignedDayIso) {
+            lastAlignedDayIso = today.dayOfWeekIso
+            listState.animateScrollToItem(weeklyRoutineTargetIndex(today))
+        }
+    }
+
     var showEditor by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<WeeklyRoutineItem?>(null) }
-    var defaultDayOfWeek by rememberSaveable { mutableIntStateOf(PlannerDate.today().dayOfWeekIso) }
+    var defaultDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeekIso) }
 
     val configuration = LocalConfiguration.current
     val viewportHeight = remember(configuration.screenHeightDp) {
@@ -158,7 +176,7 @@ internal fun WeeklyRoutinePane(
                         onClick = {
                             viewModel.clearError()
                             editingItem = null
-                            defaultDayOfWeek = PlannerDate.today().dayOfWeekIso
+                            defaultDayOfWeek = today.dayOfWeekIso
                             showEditor = true
                         },
                         shape = CircleShape,
@@ -192,7 +210,7 @@ internal fun WeeklyRoutinePane(
             }
         }
 
-        // 2. 요일 열(월~일) 가로 스크롤 영역 — 전부 평면 28dp 카드 (ClothLift 없음)
+        // 2. 요일 열(월~일) 가로 스크롤 영역 — 모든 요일 카드 ClothLift 적용(외곽 테두리 없음)
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -218,44 +236,48 @@ internal fun WeeklyRoutinePane(
                         .coerceAtLeast(220.dp)
                 }
             }
-            val todayIso = remember { PlannerDate.today().dayOfWeekIso }
+            val todayIso = today.dayOfWeekIso
 
             LazyRow(
+                state = listState,
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight()
                     .testTag("weekly_routine_row"),
-                contentPadding = PaddingValues(horizontal = sidePadding, vertical = 6.dp),
+                // ClothLift 오늘 요일 카드의 외곽 에이프런이 잘리지 않도록 상하 충분한 패딩 확보
+                contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(spacing)
             ) {
                 items(items = days, key = { it }) { dayOfWeek ->
                     val dayItems = routinesByDay[dayOfWeek].orEmpty()
                     val isTodayDay = dayOfWeek == todayIso
                     val dayLabel = PlannerDate.isoDayLabel(dayOfWeek, isKo)
+                    val cardShape = AppDesignDimensions.MediumCardShape
 
-                    Surface(
+                    SettingsClothCard(
+                        id = "weekly_routine_day_${dayOfWeek}",
+                        shape = cardShape,
+                        clothShape = ClothLiftShape.RoundedRect(AppDesignDimensions.MediumCardCorner),
+                        lift = if (isTodayDay) ClothTier.LIFT_CARD else ClothTier.LIFT_CARD_RESTING,
+                        verticalArrangement = Arrangement.Top,
                         modifier = Modifier
                             .width(columnWidth)
                             .fillMaxHeight()
-                            .testTag("weekly_routine_day_card_$dayOfWeek"),
-                        shape = AppDesignDimensions.MediumCardShape,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-                        border = BorderStroke(
-                            width = if (isTodayDay) 1.5.dp else 1.dp,
-                            color = if (isTodayDay) {
-                                MaterialTheme.colorScheme.primary.copy(alpha = 0.65f)
-                            } else {
-                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)
-                            }
-                        )
+                            .testTag("weekly_routine_day_card_$dayOfWeek")
                     ) {
-                        Column(modifier = Modifier.fillMaxSize()) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxSize()
+                                .clip(cardShape)
+                        ) {
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .clickable(enabled = onOpenDayPlanner != null) {
-                                        onOpenDayPlanner?.invoke(PlannerDate.currentWeekDateForIsoDay(dayOfWeek))
+                                        onOpenDayPlanner?.invoke(
+                                            PlannerDate.currentWeekDateForIsoDay(dayOfWeek, today)
+                                        )
                                     }
                                     .padding(horizontal = 16.dp, vertical = 10.dp)
                                     .testTag("weekly_routine_day_header_$dayOfWeek"),

@@ -65,6 +65,8 @@ object ClothTier {
     const val LIFT_CARD = 0.98f        // 표준 콘텐츠 카드 (설정 카드, 사운드 타임테이블 카드, 그룹 카드 등)
     const val LIFT_ROW = 0.00f         // 카드 내부 행 (카드 위 중첩 그림자 방지)
     const val LIFT_ROW_SELECTED = 0.40f// 카드 내부 선택된 행/알약
+    const val LIFT_ROW_RESTING = LIFT_ROW_SELECTED * 0.25f // 0.10f: 카드 내부 미선택 타일 기본 상승량
+    const val LIFT_CARD_RESTING = LIFT_CARD * 0.25f        // 0.245f: 비현재 월·요일 카드 기본 상승량
     const val LIFT_BUTTON = 0.58f      // 독립 인터랙티브 버튼
 }
 

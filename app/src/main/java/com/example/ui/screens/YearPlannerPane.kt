@@ -34,7 +34,6 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -49,9 +48,6 @@ import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
@@ -66,7 +62,7 @@ import kotlinx.coroutines.launch
  * 연간 플래너(Year Planner) 통합 패널.
  * - `StudyPlanPane` 내부 YEAR 모드 및 독립 `YearPlannerActivity` 양쪽에서 재사용됩니다.
  * - FAB 대신 컨트롤 카드의 pill 버튼 3개(`새 일정`, `중요 일정`, `오늘`)를 제공합니다.
- * - 표시 연도가 올해일 때만 현재 월 1장에 ClothLift를 적용합니다.
+ * - 12개 월 카드를 모두 ClothLift로 렌더링하며 현재 월은 강한 상승, 나머지 월은 1/4 상승을 적용합니다.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -89,21 +85,10 @@ internal fun YearPlannerPane(
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
 
     val coroutineScope = rememberCoroutineScope()
-    val listState = rememberLazyListState()
+    val today by rememberCurrentPlannerDate()
+    val initialTargetIndex = remember { yearPlannerTargetIndex(selectedYear, today) }
+    val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialTargetIndex)
     BindScrollToClothTracker(listState.isScrollInProgress)
-
-    // ON_RESUME마다 오늘 날짜(현재 월 ClothLift 대상)를 갱신해 자정·월 경계를 넘겨도 정확히 유지
-    var today by remember { mutableStateOf(PlannerDate.today()) }
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_RESUME) {
-                today = PlannerDate.today()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
 
     var editingDate by remember { mutableStateOf<PlannerDate?>(null) }
     var editingItem by remember { mutableStateOf<PlannerItem?>(null) }
@@ -115,13 +100,22 @@ internal fun YearPlannerPane(
 
     val months = remember { (1..12).toList() }
 
-    LaunchedEffect(selectedYear) {
-        val targetIndex = if (today.year == selectedYear) {
-            (today.month - 1).coerceIn(0, 11)
-        } else {
-            0
+    val autoScrollKey = Triple(selectedYear, today.year, today.month)
+    var lastAutoScrollKey by remember { mutableStateOf(autoScrollKey) }
+    LaunchedEffect(autoScrollKey) {
+        val (prevYear, prevTodayYear, prevTodayMonth) = lastAutoScrollKey
+        if (autoScrollKey != lastAutoScrollKey) {
+            lastAutoScrollKey = autoScrollKey
+            val targetIndex = yearPlannerTargetIndex(selectedYear, today)
+            if (selectedYear != prevYear) {
+                listState.scrollToItem(targetIndex)
+            } else if (
+                selectedYear == today.year &&
+                (today.year != prevTodayYear || today.month != prevTodayMonth)
+            ) {
+                listState.animateScrollToItem(targetIndex)
+            }
         }
-        listState.scrollToItem(targetIndex)
     }
 
     val configuration = LocalConfiguration.current
@@ -258,10 +252,9 @@ internal fun YearPlannerPane(
                     OutlinedButton(
                         onClick = {
                             val now = PlannerDate.today()
-                            today = now
                             if (now.year == selectedYear) {
                                 coroutineScope.launch {
-                                    listState.animateScrollToItem((now.month - 1).coerceIn(0, 11))
+                                    listState.animateScrollToItem(yearPlannerTargetIndex(selectedYear, now))
                                 }
                             } else {
                                 viewModel.changeYear(now.year)

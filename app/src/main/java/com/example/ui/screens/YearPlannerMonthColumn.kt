@@ -43,6 +43,7 @@ import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.theme.ClothTier
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 
@@ -54,8 +55,10 @@ private data class PlannerDayInfo(
 
 /**
  * 연간 플래너 단일 월(Month) 열 컴포넌트.
- * - 표시 연도가 올해이고 오늘이 속한 월([isCurrentMonth] == true) 1장만 ClothLift(`SettingsClothCard`)를 적용합니다.
- * - 나머지 11개 월은 동일한 28dp 곡률의 평면 카드(테두리만)로 유지해 GPU 레이어 풀 부담을 최소화합니다.
+ * - 12개 월 카드를 모두 ClothLift(`SettingsClothCard`)로 통일하고 외곽 테두리를 제거합니다.
+ * - 표시 연도가 올해이고 오늘이 속한 월([isCurrentMonth] == true)은 `ClothTier.LIFT_CARD`,
+ *   나머지 월(및 다른 연도 전체)은 `ClothTier.LIFT_CARD_RESTING`(1/4) 상승량을 적용합니다.
+ * - 월·일 구분선(`HorizontalDivider`), 날짜 행 구분선, 중요 일정 배지 테두리는 유지합니다.
  * - 날짜 행 탭: Day Planner 훅이 있으면 이동, 없으면 메모 편집 Dialog.
  * - 날짜 행 길게 누르기: 항상 메모 편집 Dialog.
  */
@@ -257,33 +260,18 @@ internal fun YearPlannerMonthColumn(
         }
     }
 
-    if (isCurrentMonth) {
-        SettingsClothCard(
-            id = "year_planner_current_month",
-            shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(AppDesignDimensions.MediumCardCorner),
-            lift = 0.98f,
-            verticalArrangement = Arrangement.Top,
-            modifier = modifier
-                .width(columnWidth)
-                .fillMaxHeight()
-                .testTag("year_planner_month_card_${month}")
-        ) {
-            innerContent()
-        }
-    } else {
-        Surface(
-            modifier = modifier
-                .width(columnWidth)
-                .fillMaxHeight()
-                .testTag("year_planner_month_card_${month}"),
-            shape = cardShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.42f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f)),
-            tonalElevation = 0.dp
-        ) {
-            innerContent()
-        }
+    SettingsClothCard(
+        id = "year_planner_month_${year}_${month}",
+        shape = cardShape,
+        clothShape = ClothLiftShape.RoundedRect(AppDesignDimensions.MediumCardCorner),
+        lift = if (isCurrentMonth) ClothTier.LIFT_CARD else ClothTier.LIFT_CARD_RESTING,
+        verticalArrangement = Arrangement.Top,
+        modifier = modifier
+            .width(columnWidth)
+            .fillMaxHeight()
+            .testTag("year_planner_month_card_${month}")
+    ) {
+        innerContent()
     }
 }
 

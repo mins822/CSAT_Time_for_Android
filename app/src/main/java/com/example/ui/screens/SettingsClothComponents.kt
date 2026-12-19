@@ -210,6 +210,7 @@ internal fun SettingsClothSubTile(
     shape: Shape = CircleShape,
     clothShape: ClothLiftShape = shape.toClothLiftShape(26.dp),
     lift: Float = ClothTier.LIFT_ROW,
+    selectedLift: Float? = null,
     isSelected: Boolean = false,
     containerColor: Color? = null,
     border: BorderStroke? = null,
@@ -219,7 +220,11 @@ internal fun SettingsClothSubTile(
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val effectiveLift = if (isSelected) (lift + ClothTier.LIFT_ROW_SELECTED).coerceAtMost(0.74f) else lift
+    val effectiveLift = if (isSelected) {
+        selectedLift ?: (lift + ClothTier.LIFT_ROW_SELECTED).coerceAtMost(0.74f)
+    } else {
+        lift
+    }
     val resolvedContainerColor = containerColor ?: GlassTokens.subTile(isDark, isSelected)
     val interactionSource = if (onClick != null) remember { MutableInteractionSource() } else null
 
