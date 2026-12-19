@@ -69,7 +69,6 @@ import com.example.data.model.planner.PlannerDate
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.ClothLiftShape
-import com.example.ui.components.StandardContentCard
 import com.example.ui.components.fadingHorizontalScrollEdges
 import com.example.ui.features.routine.WeeklyRoutineViewModel
 import com.example.ui.theme.ClothTier
@@ -133,13 +132,17 @@ internal fun WeeklyRoutinePane(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 컨트롤 카드 (평면, ClothLift 미적용)
-        StandardContentCard(
+        // 1. 컨트롤 카드 (ClothLift 적용, 외곽 테두리 없음)
+        SettingsClothCard(
+            id = "weekly_routine_control_card",
+            shape = AppDesignDimensions.MediumCardShape,
+            clothShape = ClothLiftShape.RoundedRect(AppDesignDimensions.MediumCardCorner),
+            lift = ClothTier.LIFT_CARD,
+            verticalArrangement = Arrangement.Top,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = contentHorizontalPadding)
-                .testTag("weekly_routine_control_card"),
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                .testTag("weekly_routine_control_card")
         ) {
             Column(
                 modifier = Modifier

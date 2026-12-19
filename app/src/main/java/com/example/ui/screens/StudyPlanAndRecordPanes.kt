@@ -62,6 +62,9 @@ import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.role
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextDecoration
@@ -76,6 +79,7 @@ import com.example.data.model.subject.UserSubjectEntity
 import com.example.data.repository.SubjectManagementRepository
 import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.theme.ClothTier
 import com.example.utils.tr
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
@@ -146,10 +150,13 @@ internal fun StudyPlanPane(
         modifier = Modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 상단 모드 전환 pill 세그먼트 (ClothLift 미적용, 최소 48dp 터치 영역)
-        Surface(
+        // 상단 모드 전환 pill 세그먼트 (ClothLift 적용, 최소 48dp 터치 영역)
+        SettingsClothCard(
+            id = "study_plan_mode_switcher",
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            clothShape = ClothLiftShape.Pill,
+            lift = ClothTier.LIFT_CARD,
+            verticalArrangement = Arrangement.Center,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = contentHorizontalPadding)
@@ -163,29 +170,46 @@ internal fun StudyPlanPane(
             ) {
                 StudyPlanMode.entries.forEach { mode ->
                     val isSelected = activeMode == mode
-                    Box(
+                    SettingsClothSubTile(
+                        id = "study_plan_mode_tab_${mode.name}",
+                        shape = CircleShape,
+                        clothShape = ClothLiftShape.Pill,
+                        lift = ClothTier.LIFT_ROW,
+                        selectedLift = ClothTier.LIFT_ROW_SELECTED,
+                        isSelected = isSelected,
+                        containerColor = if (isSelected) {
+                            MaterialTheme.colorScheme.surface
+                        } else {
+                            Color.Transparent
+                        },
+                        onClick = { modeName = mode.name },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
-                            .clip(CircleShape)
-                            .background(
-                                if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent
-                            )
-                            .clickable(role = Role.Tab) { modeName = mode.name }
-                            .testTag("study_plan_mode_${mode.name.lowercase()}"),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            text = tr(mode.ko, mode.en),
-                            style = MaterialTheme.typography.labelLarge.copy(
-                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
-                            ),
-                            color = if (isSelected) {
-                                MaterialTheme.colorScheme.onSurface
-                            } else {
-                                MaterialTheme.colorScheme.onSurfaceVariant
+                            .semantics {
+                                role = Role.Tab
+                                selected = isSelected
                             }
-                        )
+                            .testTag("study_plan_mode_${mode.name.lowercase()}")
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Text(
+                                text = tr(mode.ko, mode.en),
+                                style = MaterialTheme.typography.labelLarge.copy(
+                                    fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                ),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.onSurface
+                                } else {
+                                    MaterialTheme.colorScheme.onSurfaceVariant
+                                }
+                            )
+                        }
                     }
                 }
             }

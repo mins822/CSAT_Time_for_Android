@@ -53,9 +53,11 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
-import com.example.ui.components.StandardContentCard
+import com.example.ui.components.AppDesignDimensions
+import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.fadingHorizontalScrollEdges
 import com.example.ui.features.planner.YearPlannerViewModel
+import com.example.ui.theme.ClothTier
 import com.example.utils.tr
 import kotlinx.coroutines.launch
 
@@ -129,13 +131,17 @@ internal fun YearPlannerPane(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 컨트롤 카드 (StandardContentCard, ClothLift 미적용)
-        StandardContentCard(
+        // 1. 컨트롤 카드 (ClothLift 적용, 외곽 테두리 없음)
+        SettingsClothCard(
+            id = "year_planner_control_card",
+            shape = AppDesignDimensions.MediumCardShape,
+            clothShape = ClothLiftShape.RoundedRect(AppDesignDimensions.MediumCardCorner),
+            lift = ClothTier.LIFT_CARD,
+            verticalArrangement = Arrangement.Top,
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = contentHorizontalPadding)
-                .testTag("year_planner_control_card"),
-            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+                .testTag("year_planner_control_card")
         ) {
             Column(
                 modifier = Modifier
@@ -148,9 +154,12 @@ internal fun YearPlannerPane(
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    Surface(
+                    SettingsClothSubTile(
+                        id = "year_planner_year_pill",
                         shape = CircleShape,
-                        color = MaterialTheme.colorScheme.surface
+                        clothShape = ClothLiftShape.Pill,
+                        lift = ClothTier.LIFT_ROW_RESTING,
+                        containerColor = MaterialTheme.colorScheme.surface
                     ) {
                         Row(
                             verticalAlignment = Alignment.CenterVertically,

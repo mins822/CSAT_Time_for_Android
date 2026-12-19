@@ -100,9 +100,10 @@ object ClothLiftTuning {
  * 스크롤 컨테이너 알파 마스크(`fadingScrollEdges`) 표준 수치
  */
 object FadeEdgeTokens {
-    val HorizontalFadeDp = 56.dp
+    val HorizontalFadeDp = 80.dp          // 56dp -> 80dp (데드존 32dp + 상승 48dp)
     val VerticalFadeDp = 32.dp
-    const val CURVE_STOPS = 8
+    const val CURVE_STOPS = 12            // 데드존 경계가 뭉개지지 않도록 12구간
+    const val HORIZONTAL_DEAD_ZONE = 0.4f // 가로만 적용. 세로는 0f
 }
 
 const val CLOTH_COMMON_AGSL = """

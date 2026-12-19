@@ -30,7 +30,8 @@ internal enum class FadeAxis { Horizontal, Vertical }
 internal fun Modifier.fadingScrollEdges(
     axis: FadeAxis,
     startFadePx: () -> Float,
-    endFadePx: () -> Float
+    endFadePx: () -> Float,
+    deadZone: Float = 0f
 ): Modifier = this
     .graphicsLayer {
         val active = startFadePx() > 0f || endFadePx() > 0f
@@ -43,12 +44,14 @@ internal fun Modifier.fadingScrollEdges(
         val maxFade = (length / 2f).coerceAtLeast(0f)
         val s = startFadePx().coerceIn(0f, maxFade)
         val e = endFadePx().coerceIn(0f, maxFade)
+        val clampedDeadZone = deadZone.coerceIn(0f, 0.9f)
         if (s > 0f) {
             drawEdgeMask(
                 horizontal = horizontal,
                 from = 0f,
                 to = s,
-                transparentAtFrom = true
+                transparentAtFrom = true,
+                deadZone = clampedDeadZone
             )
         }
         if (e > 0f) {
@@ -56,7 +59,8 @@ internal fun Modifier.fadingScrollEdges(
                 horizontal = horizontal,
                 from = length - e,
                 to = length,
-                transparentAtFrom = false
+                transparentAtFrom = false,
+                deadZone = clampedDeadZone
             )
         }
     }
@@ -67,13 +71,15 @@ internal fun Modifier.fadingScrollEdges(
 @Composable
 internal fun Modifier.fadingHorizontalScrollEdges(
     listState: LazyListState,
-    fadeLength: Dp = FadeEdgeTokens.HorizontalFadeDp
+    fadeLength: Dp = FadeEdgeTokens.HorizontalFadeDp,
+    deadZone: Float = FadeEdgeTokens.HORIZONTAL_DEAD_ZONE
 ): Modifier {
     val fadePx = with(LocalDensity.current) { fadeLength.toPx() }
     return this.fadingScrollEdges(
         axis = FadeAxis.Horizontal,
         startFadePx = { listState.leadingScrollPx().coerceAtMost(fadePx) },
-        endFadePx = { listState.trailingRemainingPx().coerceAtMost(fadePx) }
+        endFadePx = { listState.trailingRemainingPx().coerceAtMost(fadePx) },
+        deadZone = deadZone
     )
 }
 
@@ -117,15 +123,43 @@ private fun DrawScope.drawEdgeMask(
     horizontal: Boolean,
     from: Float,
     to: Float,
-    transparentAtFrom: Boolean
+    transparentAtFrom: Boolean,
+    deadZone: Float
 ) {
     val span = to - from
     if (span <= 0f) return
 
     val n = FadeEdgeTokens.CURVE_STOPS
-    val stops = Array(n) { i ->
-        val t = i / (n - 1f)
-        t to Color.Black.copy(alpha = smootherStep(if (transparentAtFrom) t else 1f - t))
+    val stops = if (deadZone <= 0f) {
+        Array(n) { i ->
+            val p = i / (n - 1f)
+            val d = if (transparentAtFrom) p else 1f - p
+            p to Color.Black.copy(alpha = smootherStep(d))
+        }
+    } else if (transparentAtFrom) {
+        Array(n + 1) { i ->
+            when (i) {
+                0 -> 0f to Color.Transparent
+                1 -> deadZone to Color.Transparent
+                else -> {
+                    val t = (i - 1) / (n - 1f)
+                    val p = deadZone + t * (1f - deadZone)
+                    p to Color.Black.copy(alpha = smootherStep(t))
+                }
+            }
+        }
+    } else {
+        Array(n + 1) { i ->
+            when {
+                i == n - 1 -> (1f - deadZone) to Color.Transparent
+                i == n -> 1f to Color.Transparent
+                else -> {
+                    val t = i / (n - 1f)
+                    val p = t * (1f - deadZone)
+                    p to Color.Black.copy(alpha = smootherStep(1f - t))
+                }
+            }
+        }
     }
     val brush = if (horizontal) {
         Brush.horizontalGradient(colorStops = stops, startX = from, endX = to)
