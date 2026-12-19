@@ -22,6 +22,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
@@ -31,6 +32,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -46,6 +48,7 @@ import com.example.data.model.progress.ProgressAllDisplayMode
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.BasePageLayout
 import com.example.ui.components.TopSafeZoneSpacer
+import com.example.ui.components.fadingVerticalScrollEdges
 import com.example.ui.screens.timer.CsatAdaptiveMetrics
 import com.example.ui.screens.timer.CsatBuilderModal
 import com.example.ui.screens.timer.CsatInfoModal
@@ -192,6 +195,7 @@ fun ExamOperationStandaloneScreen(
             Column(
                 modifier = Modifier
                     .fillMaxSize()
+                    .fadingVerticalScrollEdges(scrollState)
                     .verticalScroll(scrollState)
                     .padding(horizontal = horizontalPadding, vertical = 12.dp)
             ) {
@@ -349,6 +353,7 @@ fun StudyPlanStandaloneScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
                 .verticalScroll(scrollState)
                 .padding(vertical = 12.dp)
         ) {
@@ -390,6 +395,7 @@ fun YearPlannerStandaloneScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
                 .verticalScroll(scrollState)
                 .padding(vertical = 12.dp)
         ) {
@@ -413,6 +419,45 @@ fun YearPlannerStandaloneScreen(
 }
 
 @Composable
+fun DayPlannerStandaloneScreen(
+    initialEpochDay: Long,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    var epochDay by rememberSaveable { mutableStateOf(initialEpochDay) }
+    val date = remember(epochDay) { com.example.data.model.planner.PlannerDate.fromEpochDay(epochDay) }
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_day_planner_screen")) {
+        val scrollState = rememberScrollState()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
+                .verticalScroll(scrollState)
+                .padding(vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = tr("일일 플래너", "Day Planner"),
+                subtitle = tr("하루 계획과 학습 시간을 한 장에 기록", "Plan the day and log study time on one page"),
+                icon = Icons.Default.EditCalendar,
+                showBackButton = true,
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            DayPlannerPane(
+                date = date,
+                onDateChange = { epochDay = it.epochDay },
+                contentHorizontalPadding = horizontalPadding
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
 fun WeeklyRoutineStandaloneScreen(
     onBack: () -> Unit,
     onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null,
@@ -425,6 +470,7 @@ fun WeeklyRoutineStandaloneScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
                 .verticalScroll(scrollState)
                 .padding(vertical = 12.dp)
         ) {
@@ -466,6 +512,7 @@ fun SubjectManagementStandaloneScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
                 .verticalScroll(scrollState)
                 .padding(vertical = 12.dp)
         ) {
@@ -513,6 +560,7 @@ fun ProgressManagementStandaloneScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
                 .verticalScroll(scrollState)
                 .padding(vertical = 12.dp)
         ) {
@@ -556,6 +604,7 @@ fun StudyRecordStandaloneScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
                 .verticalScroll(scrollState)
                 .padding(vertical = 12.dp)
         ) {
@@ -602,6 +651,7 @@ fun ScheduleManagementStandaloneScreen(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
                 .verticalScroll(scrollState)
                 .padding(horizontal = horizontalPadding, vertical = 12.dp)
         ) {

@@ -3,6 +3,7 @@ package com.example.data.local
 import android.content.Context
 import com.example.alarm.AlarmScheduler
 import com.example.data.repository.AppSettingsRepository
+import com.example.data.repository.DailyPlanRepository
 import com.example.data.repository.PlannerRepository
 import com.example.data.repository.ProgressManagementRepository
 import com.example.data.repository.ScheduleDraftRepository
@@ -110,6 +111,10 @@ class AppContainer private constructor(
 
     val plannerRepository: PlannerRepository by lazy {
         PlannerRepository(db.plannerItemDao())
+    }
+
+    val dailyPlanRepository: DailyPlanRepository by lazy {
+        DailyPlanRepository(db.dailyPlanDao())
     }
 
     val weeklyRoutineRepository: WeeklyRoutineRepository by lazy {

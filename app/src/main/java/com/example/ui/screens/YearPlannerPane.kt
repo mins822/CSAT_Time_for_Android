@@ -58,6 +58,7 @@ import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.fadingHorizontalScrollEdges
 import com.example.ui.features.planner.YearPlannerViewModel
 import com.example.ui.theme.ClothTier
+import com.example.ui.theme.FadeEdgeTokens
 import com.example.utils.tr
 import kotlinx.coroutines.launch
 
@@ -333,7 +334,12 @@ internal fun YearPlannerPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight()
-                    .fadingHorizontalScrollEdges(listState)
+                    .fadingHorizontalScrollEdges(
+                        listState = listState,
+                        // 폰(1열)에서는 80dp 페이드가 카드 폭의 상당 부분을 지우므로 좌우 여백(sidePadding)만큼만 적용
+                        fadeLength = if (visibleColumns == 1) sidePadding else FadeEdgeTokens.HorizontalFadeDp,
+                        deadZone = if (visibleColumns == 1) 0f else FadeEdgeTokens.HORIZONTAL_DEAD_ZONE
+                    )
                     .testTag("year_planner_row"),
                 // ClothLift 현재 달 외곽 에이프런이 잘리지 않도록 상하 충분한 콘텐츠 패딩 확보
                 contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),

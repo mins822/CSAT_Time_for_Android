@@ -121,7 +121,8 @@ private fun formatKstDateLabel(millis: Long): String {
 internal enum class StudyPlanMode(val ko: String, val en: String) {
     LIST("목록", "List"),
     YEAR("연간", "Year"),
-    WEEKLY("주간", "Weekly")
+    WEEKLY("주간", "Weekly"),
+    DAY("일일", "Daily")
 }
 
 /**
@@ -141,9 +142,20 @@ internal fun StudyPlanPane(
     onOpenWeeklyRoutine: (() -> Unit)? = null,
     onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null
 ) {
+    val hostContext = LocalContext.current
     var modeName by rememberSaveable { mutableStateOf(StudyPlanMode.LIST.name) }
     val activeMode = remember(modeName) {
-        StudyPlanMode.entries.firstOrNull { it.name == modeName } ?: StudyPlanMode.LIST
+        StudyPlanMode.entries
+            .firstOrNull { it.name == modeName && it != StudyPlanMode.DAY }
+            ?: StudyPlanMode.LIST
+    }
+    val openDayPlanner: (com.example.data.model.planner.PlannerDate) -> Unit = { date ->
+        val external = onOpenDayPlanner
+        if (external != null) {
+            external(date)
+        } else {
+            com.example.ui.AllServicesActivityLauncher.launchDayPlanner(hostContext, date.epochDay)
+        }
     }
 
     Column(
@@ -182,7 +194,13 @@ internal fun StudyPlanPane(
                         } else {
                             Color.Transparent
                         },
-                        onClick = { modeName = mode.name },
+                        onClick = {
+                            if (mode == StudyPlanMode.DAY) {
+                                openDayPlanner(com.example.data.model.planner.PlannerDate.today())
+                            } else {
+                                modeName = mode.name
+                            }
+                        },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -225,14 +243,15 @@ internal fun StudyPlanPane(
             )
             StudyPlanMode.YEAR -> YearPlannerPane(
                 contentHorizontalPadding = contentHorizontalPadding,
-                onOpenDayPlanner = onOpenDayPlanner,
+                onOpenDayPlanner = openDayPlanner,
                 onOpenStandalone = onOpenYearPlanner
             )
             StudyPlanMode.WEEKLY -> WeeklyRoutinePane(
                 contentHorizontalPadding = contentHorizontalPadding,
-                onOpenDayPlanner = onOpenDayPlanner,
+                onOpenDayPlanner = openDayPlanner,
                 onOpenStandalone = onOpenWeeklyRoutine
             )
+            StudyPlanMode.DAY -> Unit
         }
     }
 }

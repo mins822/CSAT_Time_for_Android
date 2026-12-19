@@ -159,6 +159,12 @@
             android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
         <activity
+            android:name="com.mins822.csattime.dayplanner.DayPlannerActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
             android:name="com.mins822.csattime.weeklyroutine.WeeklyRoutineActivity"
             android:exported="false"
             android:launchMode="singleTop"

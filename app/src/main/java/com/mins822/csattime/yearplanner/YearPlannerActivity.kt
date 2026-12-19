@@ -23,7 +23,10 @@ class YearPlannerActivity : ComponentActivity() {
                 shaders = setOf(ShaderKind.AMBIENT, ShaderKind.CLOTH_LIFT)
             ) {
                 YearPlannerStandaloneScreen(
-                    onBack = { finish() }
+                    onBack = { finish() },
+                    onOpenDayPlanner = { date ->
+                        com.example.ui.AllServicesActivityLauncher.launchDayPlanner(this, date.epochDay)
+                    }
                 )
             }
         }

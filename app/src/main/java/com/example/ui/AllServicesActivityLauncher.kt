@@ -13,6 +13,7 @@ import com.mins822.csattime.bell.BellActivity
 import com.mins822.csattime.bellmanagement.BellManagementActivity
 import com.mins822.csattime.bellsound.BellSoundManagementActivity
 import com.mins822.csattime.classschedule.ClassScheduleActivity
+import com.mins822.csattime.dayplanner.DayPlannerActivity
 import com.mins822.csattime.dday.DdayActivity
 import com.mins822.csattime.examhall.ExamHallModeActivity
 import com.mins822.csattime.examschedule.ExamScheduleActivity
@@ -51,6 +52,8 @@ object AllServicesActivityLauncher {
     const val EXTRA_SUBJECT_ID = "extra_subject_id"
     const val EXTRA_MATERIAL_ID = "extra_material_id"
     const val EXTRA_PLAN_ID = "extra_plan_id"
+    /** 일일 플래너 Intent 계약: 자정 기준 일수(`PlannerDate.epochDay`, Long) */
+    const val EXTRA_EPOCH_DAY = "extra_epoch_day"
     const val EXTRA_PLAN_ITEM_ID = "extra_plan_item_id"
     const val EXTRA_CHAPTER_ID = "extra_chapter_id"
     const val EXTRA_STOPWATCH_LABEL = "extra_stopwatch_label"
@@ -281,6 +284,15 @@ object AllServicesActivityLauncher {
 
     fun launchYearPlanner(context: Context) {
         context.startActivity(yearPlannerIntent(context))
+    }
+
+    fun dayPlannerIntent(context: Context, epochDay: Long? = null): Intent =
+        Intent(context, DayPlannerActivity::class.java).apply {
+            if (epochDay != null) putExtra(EXTRA_EPOCH_DAY, epochDay)
+        }
+
+    fun launchDayPlanner(context: Context, epochDay: Long? = null) {
+        context.startActivity(dayPlannerIntent(context, epochDay))
     }
 
     fun weeklyRoutineIntent(context: Context): Intent =
