@@ -65,6 +65,7 @@ import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.BasePageLayout
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.TopSafeZoneSpacer
+import com.example.ui.components.fadingVerticalScrollEdges
 import com.example.ui.screens.timer.CsatAdaptiveMetrics
 import com.example.ui.screens.timer.CsatBuilderModal
 import com.example.ui.screens.timer.CsatInfoModal
@@ -623,6 +624,7 @@ fun AllServicesScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxSize()
+                                                    .fadingVerticalScrollEdges(detailScroll)
                                                     .verticalScroll(detailScroll)
                                                     .padding(
                                                         start = screenHorizontalPadding,
@@ -649,6 +651,7 @@ fun AllServicesScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxSize()
+                                                    .fadingVerticalScrollEdges(detailScroll)
                                                     .verticalScroll(detailScroll)
                                                     .padding(top = 24.dp, bottom = 52.dp)
                                             ) {
@@ -705,6 +708,7 @@ fun AllServicesScreen(
                                             Column(
                                                 modifier = Modifier
                                                     .fillMaxSize()
+                                                    .fadingVerticalScrollEdges(detailScroll)
                                                     .verticalScroll(detailScroll)
                                                     .padding(
                                                         start = screenHorizontalPadding,
@@ -782,6 +786,7 @@ fun AllServicesScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .fadingVerticalScrollEdges(mobileScroll)
                                         .verticalScroll(mobileScroll)
                                         .padding(
                                             start = screenHorizontalPadding,
@@ -809,6 +814,7 @@ fun AllServicesScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .fadingVerticalScrollEdges(mobileScroll)
                                         .verticalScroll(mobileScroll)
                                         .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
                                 ) {
@@ -867,6 +873,7 @@ fun AllServicesScreen(
                                 Column(
                                     modifier = Modifier
                                         .fillMaxSize()
+                                        .fadingVerticalScrollEdges(mobileScroll)
                                         .verticalScroll(mobileScroll)
                                         .padding(
                                             start = screenHorizontalPadding,

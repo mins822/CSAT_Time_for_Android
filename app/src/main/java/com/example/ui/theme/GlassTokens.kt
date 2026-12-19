@@ -2,6 +2,7 @@ package com.example.ui.theme
 
 import androidx.compose.runtime.Immutable
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.unit.dp
 
 /**
  * ClothLift 및 Liquid Glass 디자인 시스템의 통일된 반투명 글래스 서피스, 서브 타일 틴트,
@@ -93,6 +94,15 @@ object ClothLiftTuning {
     const val SHADOW_SCALE_RATIO = 0.016f
     const val APRON_REACH_RATIO = 0.44f
     const val MEMBRANE_HEIGHT_RATIO = 0.34f
+}
+
+/**
+ * 스크롤 컨테이너 알파 마스크(`fadingScrollEdges`) 표준 수치
+ */
+object FadeEdgeTokens {
+    val HorizontalFadeDp = 56.dp
+    val VerticalFadeDp = 32.dp
+    const val CURVE_STOPS = 8
 }
 
 const val CLOTH_COMMON_AGSL = """

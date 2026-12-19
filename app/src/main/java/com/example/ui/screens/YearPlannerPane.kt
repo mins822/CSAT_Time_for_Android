@@ -35,7 +35,6 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,6 +54,7 @@ import com.example.data.local.AppContainer
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
 import com.example.ui.components.StandardContentCard
+import com.example.ui.components.fadingHorizontalScrollEdges
 import com.example.ui.features.planner.YearPlannerViewModel
 import com.example.utils.tr
 import kotlinx.coroutines.launch
@@ -324,6 +324,7 @@ internal fun YearPlannerPane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight()
+                    .fadingHorizontalScrollEdges(listState)
                     .testTag("year_planner_row"),
                 // ClothLift 현재 달 외곽 에이프런이 잘리지 않도록 상하 충분한 콘텐츠 패딩 확보
                 contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
@@ -331,15 +332,6 @@ internal fun YearPlannerPane(
             ) {
                 items(items = months, key = { it }) { month ->
                     val isCurrentMonth = selectedYear == today.year && month == today.month
-                    val leadingFadeStartPx by remember(listState, month) {
-                        derivedStateOf {
-                            listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.key == month }
-                                ?.offset
-                                ?.takeIf { it < 0 }
-                                ?.let { -it.toFloat() }
-                        }
-                    }
                     YearPlannerMonthColumn(
                         year = selectedYear,
                         month = month,
@@ -360,8 +352,7 @@ internal fun YearPlannerPane(
                             viewModel.clearError()
                             editingDate = date
                             editingItem = existing
-                        },
-                        leadingFadeStartPx = leadingFadeStartPx
+                        }
                     )
                 }
             }

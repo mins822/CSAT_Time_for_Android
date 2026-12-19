@@ -46,7 +46,6 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -70,8 +69,8 @@ import com.example.data.model.planner.PlannerDate
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.ClothLiftShape
-import com.example.ui.components.HorizontalLeadingFadeOverlay
 import com.example.ui.components.StandardContentCard
+import com.example.ui.components.fadingHorizontalScrollEdges
 import com.example.ui.features.routine.WeeklyRoutineViewModel
 import com.example.ui.theme.ClothTier
 import com.example.utils.isKoreanLocale
@@ -245,6 +244,7 @@ internal fun WeeklyRoutinePane(
                 modifier = Modifier
                     .fillMaxWidth()
                     .fillMaxHeight()
+                    .fadingHorizontalScrollEdges(listState)
                     .testTag("weekly_routine_row"),
                 // ClothLift 오늘 요일 카드의 외곽 에이프런이 잘리지 않도록 상하 충분한 패딩 확보
                 contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
@@ -255,15 +255,6 @@ internal fun WeeklyRoutinePane(
                     val isTodayDay = dayOfWeek == todayIso
                     val dayLabel = PlannerDate.isoDayLabel(dayOfWeek, isKo)
                     val cardShape = AppDesignDimensions.MediumCardShape
-                    val leadingFadeStartPx by remember(listState, dayOfWeek) {
-                        derivedStateOf {
-                            listState.layoutInfo.visibleItemsInfo
-                                .firstOrNull { it.key == dayOfWeek }
-                                ?.offset
-                                ?.takeIf { it < 0 }
-                                ?.let { -it.toFloat() }
-                        }
-                    }
 
                     SettingsClothCard(
                         id = "weekly_routine_day_${dayOfWeek}",
@@ -274,17 +265,7 @@ internal fun WeeklyRoutinePane(
                         modifier = Modifier
                             .width(columnWidth)
                             .fillMaxHeight()
-                            .testTag("weekly_routine_day_card_$dayOfWeek"),
-                        contentOverlay = {
-                            val fadeStart = leadingFadeStartPx
-                            if (fadeStart != null) {
-                                HorizontalLeadingFadeOverlay(
-                                    visible = true,
-                                    fadeStartPx = fadeStart,
-                                    modifier = Modifier.matchParentSize()
-                                )
-                            }
-                        }
+                            .testTag("weekly_routine_day_card_$dayOfWeek")
                     ) {
                         Column(
                             modifier = Modifier
