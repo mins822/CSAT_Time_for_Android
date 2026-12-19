@@ -43,6 +43,7 @@ import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.components.HorizontalLeadingFadeOverlay
 import com.example.ui.theme.ClothTier
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
@@ -73,7 +74,8 @@ internal fun YearPlannerMonthColumn(
     today: PlannerDate,
     onDateTap: (PlannerDate, PlannerItem?) -> Unit,
     onDateLongPress: (PlannerDate, PlannerItem?) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    leadingFadeStartPx: Float? = null
 ) {
     val isKo = isKoreanLocale()
     val daysInMonth = remember(year, month) { PlannerDate.daysInMonth(year, month) }
@@ -269,7 +271,17 @@ internal fun YearPlannerMonthColumn(
         modifier = modifier
             .width(columnWidth)
             .fillMaxHeight()
-            .testTag("year_planner_month_card_${month}")
+            .testTag("year_planner_month_card_${month}"),
+        contentOverlay = {
+            val fadeStart = leadingFadeStartPx
+            if (fadeStart != null) {
+                HorizontalLeadingFadeOverlay(
+                    visible = true,
+                    fadeStartPx = fadeStart,
+                    modifier = Modifier.matchParentSize()
+                )
+            }
+        }
     ) {
         innerContent()
     }

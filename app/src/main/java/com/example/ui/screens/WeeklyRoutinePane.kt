@@ -46,6 +46,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -239,22 +240,30 @@ internal fun WeeklyRoutinePane(
             }
             val todayIso = today.dayOfWeekIso
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyRow(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                        .testTag("weekly_routine_row"),
-                    // ClothLift 오늘 요일 카드의 외곽 에이프런이 잘리지 않도록 상하 충분한 패딩 확보
-                    contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(spacing)
-                ) {
-                    items(items = days, key = { it }) { dayOfWeek ->
-                        val dayItems = routinesByDay[dayOfWeek].orEmpty()
-                        val isTodayDay = dayOfWeek == todayIso
-                        val dayLabel = PlannerDate.isoDayLabel(dayOfWeek, isKo)
+            LazyRow(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .testTag("weekly_routine_row"),
+                // ClothLift 오늘 요일 카드의 외곽 에이프런이 잘리지 않도록 상하 충분한 패딩 확보
+                contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing)
+            ) {
+                items(items = days, key = { it }) { dayOfWeek ->
+                    val dayItems = routinesByDay[dayOfWeek].orEmpty()
+                    val isTodayDay = dayOfWeek == todayIso
+                    val dayLabel = PlannerDate.isoDayLabel(dayOfWeek, isKo)
                     val cardShape = AppDesignDimensions.MediumCardShape
+                    val leadingFadeStartPx by remember(listState, dayOfWeek) {
+                        derivedStateOf {
+                            listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == dayOfWeek }
+                                ?.offset
+                                ?.takeIf { it < 0 }
+                                ?.let { -it.toFloat() }
+                        }
+                    }
 
                     SettingsClothCard(
                         id = "weekly_routine_day_${dayOfWeek}",
@@ -265,7 +274,17 @@ internal fun WeeklyRoutinePane(
                         modifier = Modifier
                             .width(columnWidth)
                             .fillMaxHeight()
-                            .testTag("weekly_routine_day_card_$dayOfWeek")
+                            .testTag("weekly_routine_day_card_$dayOfWeek"),
+                        contentOverlay = {
+                            val fadeStart = leadingFadeStartPx
+                            if (fadeStart != null) {
+                                HorizontalLeadingFadeOverlay(
+                                    visible = true,
+                                    fadeStartPx = fadeStart,
+                                    modifier = Modifier.matchParentSize()
+                                )
+                            }
+                        }
                     ) {
                         Column(
                             modifier = Modifier
@@ -382,14 +401,6 @@ internal fun WeeklyRoutinePane(
                         }
                     }
                 }
-                }
-
-                HorizontalLeadingFadeOverlay(
-                    visible = listState.canScrollBackward,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("weekly_routine_leading_fade")
-                )
             }
         }
     }

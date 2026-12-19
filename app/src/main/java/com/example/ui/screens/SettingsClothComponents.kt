@@ -17,6 +17,7 @@ import androidx.compose.foundation.indication
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
@@ -128,6 +129,7 @@ internal fun SettingsClothCard(
     verticalSplitStretch: Boolean = false,
     onClick: (() -> Unit)? = null,
     onLongClick: (() -> Unit)? = null,
+    contentOverlay: (@Composable BoxScope.() -> Unit)? = null,
     content: @Composable ColumnScope.() -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
@@ -195,6 +197,14 @@ internal fun SettingsClothCard(
             verticalArrangement = verticalArrangement,
             content = content
         )
+        if (contentOverlay != null) {
+            Box(
+                modifier = Modifier
+                    .matchParentSize()
+                    .clip(shape),
+                content = contentOverlay
+            )
+        }
     }
 }
 

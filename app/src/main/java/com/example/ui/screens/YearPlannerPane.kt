@@ -1,7 +1,6 @@
 package com.example.ui.screens
 
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
@@ -10,7 +9,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
-import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -37,6 +35,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -55,7 +54,6 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
-import com.example.ui.components.HorizontalLeadingFadeOverlay
 import com.example.ui.components.StandardContentCard
 import com.example.ui.features.planner.YearPlannerViewModel
 import com.example.utils.tr
@@ -321,50 +319,51 @@ internal fun YearPlannerPane(
                 }
             }
 
-            Box(modifier = Modifier.fillMaxSize()) {
-                LazyRow(
-                    state = listState,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .fillMaxHeight()
-                        .testTag("year_planner_row"),
-                    // ClothLift 현재 달 외곽 에이프런이 잘리지 않도록 상하 충분한 콘텐츠 패딩 확보
-                    contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
-                    horizontalArrangement = Arrangement.spacedBy(spacing)
-                ) {
-                    items(items = months, key = { it }) { month ->
-                        val isCurrentMonth = selectedYear == today.year && month == today.month
-                        YearPlannerMonthColumn(
-                            year = selectedYear,
-                            month = month,
-                            plans = plansByMonth[month] ?: emptyMap(),
-                            columnWidth = columnWidth,
-                            isCurrentMonth = isCurrentMonth,
-                            today = today,
-                            onDateTap = { date, existing ->
-                                if (onOpenDayPlanner != null) {
-                                    onOpenDayPlanner(date)
-                                } else {
-                                    viewModel.clearError()
-                                    editingDate = date
-                                    editingItem = existing
-                                }
-                            },
-                            onDateLongPress = { date, existing ->
+            LazyRow(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .testTag("year_planner_row"),
+                // ClothLift 현재 달 외곽 에이프런이 잘리지 않도록 상하 충분한 콘텐츠 패딩 확보
+                contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing)
+            ) {
+                items(items = months, key = { it }) { month ->
+                    val isCurrentMonth = selectedYear == today.year && month == today.month
+                    val leadingFadeStartPx by remember(listState, month) {
+                        derivedStateOf {
+                            listState.layoutInfo.visibleItemsInfo
+                                .firstOrNull { it.key == month }
+                                ?.offset
+                                ?.takeIf { it < 0 }
+                                ?.let { -it.toFloat() }
+                        }
+                    }
+                    YearPlannerMonthColumn(
+                        year = selectedYear,
+                        month = month,
+                        plans = plansByMonth[month] ?: emptyMap(),
+                        columnWidth = columnWidth,
+                        isCurrentMonth = isCurrentMonth,
+                        today = today,
+                        onDateTap = { date, existing ->
+                            if (onOpenDayPlanner != null) {
+                                onOpenDayPlanner(date)
+                            } else {
                                 viewModel.clearError()
                                 editingDate = date
                                 editingItem = existing
                             }
-                        )
-                    }
+                        },
+                        onDateLongPress = { date, existing ->
+                            viewModel.clearError()
+                            editingDate = date
+                            editingItem = existing
+                        },
+                        leadingFadeStartPx = leadingFadeStartPx
+                    )
                 }
-
-                HorizontalLeadingFadeOverlay(
-                    visible = listState.canScrollBackward,
-                    modifier = Modifier
-                        .align(Alignment.CenterStart)
-                        .testTag("year_planner_leading_fade")
-                )
             }
         }
     }
