@@ -513,12 +513,15 @@ internal fun LearningManagementPlaceholderPane(
 ) {
     when (item) {
         LearningManagementItemId.STUDY_PLAN -> {
+            val hostContext = androidx.compose.ui.platform.LocalContext.current
             StudyPlanPane(
                 cardShape = cardShape,
                 contentHorizontalPadding = contentHorizontalPadding,
                 onOpenSubjectManagement = onOpenSubjectManagement,
                 onOpenProgressManagement = onOpenProgressManagement,
-                onOpenStudyRecords = onOpenStudyRecords
+                onOpenStudyRecords = onOpenStudyRecords,
+                onOpenYearPlanner = { com.example.ui.AllServicesActivityLauncher.launchYearPlanner(hostContext) },
+                onOpenWeeklyRoutine = { com.example.ui.AllServicesActivityLauncher.launchWeeklyRoutine(hostContext) }
             )
         }
         LearningManagementItemId.SUBJECT_MANAGEMENT -> {

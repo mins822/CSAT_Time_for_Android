@@ -145,9 +145,21 @@
             android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
 
-        <!-- 학습 관리 (4) -->
+        <!-- 학습 관리 (6) -->
         <activity
             android:name="com.mins822.csattime.studyplan.StudyPlanActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.yearplanner.YearPlannerActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.weeklyroutine.WeeklyRoutineActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"

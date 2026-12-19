@@ -51,6 +51,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -113,14 +114,113 @@ private fun formatKstDateLabel(millis: Long): String {
     return sdf.format(Date(millis))
 }
 
+internal enum class StudyPlanMode(val ko: String, val en: String) {
+    LIST("목록", "List"),
+    YEAR("연간", "Year"),
+    WEEKLY("주간", "Weekly")
+}
+
 /**
- * 학습 관리 > 학습 계획(STUDY_PLAN) 화면:
+ * 학습 관리 > 학습 계획(STUDY_PLAN) 통합 진입 래퍼:
+ * - 기본값은 LIST(기존 학습 계획 목록)로 기존 사용자 화면을 보존합니다.
+ * - 상단 pill 세그먼트 스위처(ClothLift 미적용, 최소 48dp)로 목록 / 연간 플래너 / 주간 루틴을 전환합니다.
+ * - 각 모드는 독립 Activity(`YearPlannerActivity`, `WeeklyRoutineActivity`)로도 열 수 있습니다.
+ */
+@Composable
+internal fun StudyPlanPane(
+    cardShape: Shape,
+    contentHorizontalPadding: Dp = 0.dp,
+    onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,
+    onOpenProgressManagement: (() -> Unit)? = null,
+    onOpenStudyRecords: (() -> Unit)? = null,
+    onOpenYearPlanner: (() -> Unit)? = null,
+    onOpenWeeklyRoutine: (() -> Unit)? = null,
+    onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null
+) {
+    var modeName by rememberSaveable { mutableStateOf(StudyPlanMode.LIST.name) }
+    val activeMode = remember(modeName) {
+        StudyPlanMode.entries.firstOrNull { it.name == modeName } ?: StudyPlanMode.LIST
+    }
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 상단 모드 전환 pill 세그먼트 (ClothLift 미적용, 최소 48dp 터치 영역)
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = contentHorizontalPadding)
+                .testTag("study_plan_mode_switcher")
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(4.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                StudyPlanMode.entries.forEach { mode ->
+                    val isSelected = activeMode == mode
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 48.dp)
+                            .clip(CircleShape)
+                            .background(
+                                if (isSelected) MaterialTheme.colorScheme.surface else Color.Transparent
+                            )
+                            .clickable(role = Role.Tab) { modeName = mode.name }
+                            .testTag("study_plan_mode_${mode.name.lowercase()}"),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = tr(mode.ko, mode.en),
+                            style = MaterialTheme.typography.labelLarge.copy(
+                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                            ),
+                            color = if (isSelected) {
+                                MaterialTheme.colorScheme.onSurface
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        when (activeMode) {
+            StudyPlanMode.LIST -> StudyPlanListPane(
+                cardShape = cardShape,
+                contentHorizontalPadding = contentHorizontalPadding,
+                onOpenSubjectManagement = onOpenSubjectManagement,
+                onOpenProgressManagement = onOpenProgressManagement,
+                onOpenStudyRecords = onOpenStudyRecords
+            )
+            StudyPlanMode.YEAR -> YearPlannerPane(
+                contentHorizontalPadding = contentHorizontalPadding,
+                onOpenDayPlanner = onOpenDayPlanner,
+                onOpenStandalone = onOpenYearPlanner
+            )
+            StudyPlanMode.WEEKLY -> WeeklyRoutinePane(
+                contentHorizontalPadding = contentHorizontalPadding,
+                onOpenDayPlanner = onOpenDayPlanner,
+                onOpenStandalone = onOpenWeeklyRoutine
+            )
+        }
+    }
+}
+
+/**
+ * 학습 관리 > 학습 계획 목록(STUDY_PLAN LIST) 본문:
  * - Room study_plans 기반 CRUD
  * - 과목(UserSubjectEntity), 자료(LearningMaterialItem), 단원(SubjectChapterEntity)과 ID 기반 연동
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
-internal fun StudyPlanPane(
+internal fun StudyPlanListPane(
     cardShape: Shape,
     contentHorizontalPadding: Dp = 0.dp,
     onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,

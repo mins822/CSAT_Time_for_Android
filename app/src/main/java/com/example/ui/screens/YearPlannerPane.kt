@@ -1,0 +1,404 @@
+package com.example.ui.screens
+
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyRow
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.ArrowForward
+import androidx.compose.material.icons.automirrored.filled.OpenInNew
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.Button
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.data.local.AppContainer
+import com.example.data.model.planner.PlannerDate
+import com.example.data.model.planner.PlannerItem
+import com.example.ui.components.StandardContentCard
+import com.example.ui.features.planner.YearPlannerViewModel
+import com.example.utils.tr
+import kotlinx.coroutines.launch
+
+/**
+ * 연간 플래너(Year Planner) 통합 패널.
+ * - `StudyPlanPane` 내부 YEAR 모드 및 독립 `YearPlannerActivity` 양쪽에서 재사용됩니다.
+ * - FAB 대신 컨트롤 카드의 pill 버튼 3개(`새 일정`, `중요 일정`, `오늘`)를 제공합니다.
+ * - 표시 연도가 올해일 때만 현재 월 1장에 ClothLift를 적용합니다.
+ */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+internal fun YearPlannerPane(
+    contentHorizontalPadding: Dp = 0.dp,
+    onOpenDayPlanner: ((PlannerDate) -> Unit)? = null,
+    onOpenStandalone: (() -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val plannerRepository = remember(context) { AppContainer.get(context).plannerRepository }
+    val viewModel: YearPlannerViewModel = viewModel(
+        key = "year_planner",
+        factory = YearPlannerViewModel.Factory(plannerRepository)
+    )
+
+    val selectedYear by viewModel.selectedYear.collectAsStateWithLifecycle()
+    val plannerItems by viewModel.plannerItems.collectAsStateWithLifecycle()
+    val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
+    val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+
+    val coroutineScope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    BindScrollToClothTracker(listState.isScrollInProgress)
+
+    // ON_RESUME마다 오늘 날짜(현재 월 ClothLift 대상)를 갱신해 자정·월 경계를 넘겨도 정확히 유지
+    var today by remember { mutableStateOf(PlannerDate.today()) }
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) {
+                today = PlannerDate.today()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    var editingDate by remember { mutableStateOf<PlannerDate?>(null) }
+    var editingItem by remember { mutableStateOf<PlannerItem?>(null) }
+
+    val plansByMonth = remember(plannerItems) {
+        plannerItems.groupBy { it.month }
+            .mapValues { (_, items) -> items.associateBy { it.day } }
+    }
+
+    val months = remember { (1..12).toList() }
+
+    LaunchedEffect(selectedYear) {
+        val targetIndex = if (today.year == selectedYear) {
+            (today.month - 1).coerceIn(0, 11)
+        } else {
+            0
+        }
+        listState.scrollToItem(targetIndex)
+    }
+
+    val configuration = LocalConfiguration.current
+    val screenHeightDp = configuration.screenHeightDp
+    val viewportHeight = remember(screenHeightDp) {
+        (screenHeightDp.dp - 98.dp - 250.dp).coerceIn(420.dp, 760.dp)
+    }
+
+    Column(
+        modifier = modifier.fillMaxWidth(),
+        verticalArrangement = Arrangement.spacedBy(14.dp)
+    ) {
+        // 1. 컨트롤 카드 (StandardContentCard, ClothLift 미적용)
+        StandardContentCard(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = contentHorizontalPadding)
+                .testTag("year_planner_control_card"),
+            containerColor = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        ) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    Surface(
+                        shape = CircleShape,
+                        color = MaterialTheme.colorScheme.surface
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier.padding(horizontal = 4.dp)
+                        ) {
+                            IconButton(
+                                onClick = { viewModel.previousYear() },
+                                modifier = Modifier.testTag("year_planner_prev_year_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                                    contentDescription = tr("이전 연도", "Previous year"),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                            Text(
+                                text = "$selectedYear",
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.onSurface,
+                                modifier = Modifier
+                                    .padding(horizontal = 10.dp)
+                                    .testTag("year_planner_year_label")
+                            )
+                            IconButton(
+                                onClick = { viewModel.nextYear() },
+                                modifier = Modifier.testTag("year_planner_next_year_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                                    contentDescription = tr("다음 연도", "Next year"),
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+
+                    Text(
+                        text = tr(
+                            "등록 일정 ${plannerItems.size}건",
+                            "${plannerItems.size} plans"
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            val targetDate = if (today.year == selectedYear) {
+                                today
+                            } else {
+                                PlannerDate(selectedYear, 1, 1)
+                            }
+                            viewModel.clearError()
+                            editingDate = targetDate
+                            editingItem = plansByMonth[targetDate.month]?.get(targetDate.day)
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("year_planner_new_btn")
+                    ) {
+                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("새 일정", "New Plan"), fontWeight = FontWeight.Bold)
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val targetDate = if (today.year == selectedYear) {
+                                today
+                            } else {
+                                PlannerDate(selectedYear, 1, 1)
+                            }
+                            val existing = plansByMonth[targetDate.month]?.get(targetDate.day)
+                            viewModel.clearError()
+                            editingDate = targetDate
+                            editingItem = existing?.copy(isHighlighted = true) ?: PlannerItem(
+                                year = targetDate.year,
+                                month = targetDate.month,
+                                day = targetDate.day,
+                                content = "",
+                                isHighlighted = true
+                            )
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("year_planner_highlight_new_btn")
+                    ) {
+                        Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("중요 일정", "Key Event"))
+                    }
+
+                    OutlinedButton(
+                        onClick = {
+                            val now = PlannerDate.today()
+                            today = now
+                            if (now.year == selectedYear) {
+                                coroutineScope.launch {
+                                    listState.animateScrollToItem((now.month - 1).coerceIn(0, 11))
+                                }
+                            } else {
+                                viewModel.changeYear(now.year)
+                            }
+                        },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("year_planner_today_btn")
+                    ) {
+                        Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("오늘", "Today"))
+                    }
+
+                    if (onOpenStandalone != null) {
+                        OutlinedButton(
+                            onClick = onOpenStandalone,
+                            shape = CircleShape,
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("year_planner_open_standalone_btn")
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
+                                contentDescription = null,
+                                modifier = Modifier.size(16.dp)
+                            )
+                            Spacer(modifier = Modifier.width(6.dp))
+                            Text(tr("독립 창", "Open Window"))
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. 월 열 가로 스크롤 영역 (Pane 실제 폭 기반 열 수 계산 + 유한 뷰포트 높이)
+        BoxWithConstraints(
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(viewportHeight)
+        ) {
+            val paneWidth = maxWidth
+            val visibleColumns = remember(paneWidth) {
+                when {
+                    paneWidth < 540.dp -> 1
+                    paneWidth < 800.dp -> 2
+                    paneWidth < 1100.dp -> 3
+                    paneWidth < 1400.dp -> 4
+                    else -> 5
+                }
+            }
+            val spacing = 14.dp
+            val sidePadding = contentHorizontalPadding.coerceAtLeast(16.dp)
+            val columnWidth = remember(paneWidth, visibleColumns, sidePadding) {
+                if (visibleColumns == 1) {
+                    (paneWidth - sidePadding * 2).coerceAtLeast(260.dp)
+                } else {
+                    ((paneWidth - sidePadding * 2 - spacing * (visibleColumns - 1)) / visibleColumns)
+                        .coerceAtLeast(260.dp)
+                }
+            }
+
+            LazyRow(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .fillMaxHeight()
+                    .testTag("year_planner_row"),
+                // ClothLift 현재 달 외곽 에이프런이 잘리지 않도록 상하 충분한 콘텐츠 패딩 확보
+                contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
+                horizontalArrangement = Arrangement.spacedBy(spacing)
+            ) {
+                items(items = months, key = { it }) { month ->
+                    val isCurrentMonth = selectedYear == today.year && month == today.month
+                    YearPlannerMonthColumn(
+                        year = selectedYear,
+                        month = month,
+                        plans = plansByMonth[month] ?: emptyMap(),
+                        columnWidth = columnWidth,
+                        isCurrentMonth = isCurrentMonth,
+                        today = today,
+                        onDateTap = { date, existing ->
+                            if (onOpenDayPlanner != null) {
+                                onOpenDayPlanner(date)
+                            } else {
+                                viewModel.clearError()
+                                editingDate = date
+                                editingItem = existing
+                            }
+                        },
+                        onDateLongPress = { date, existing ->
+                            viewModel.clearError()
+                            editingDate = date
+                            editingItem = existing
+                        }
+                    )
+                }
+            }
+        }
+    }
+
+    val targetDate = editingDate
+    if (targetDate != null) {
+        YearPlannerEditDialog(
+            date = targetDate,
+            initialItem = editingItem,
+            isSaving = isSaving,
+            errorMessage = errorMessage,
+            onClearError = viewModel::clearError,
+            onDismiss = {
+                viewModel.clearError()
+                editingDate = null
+                editingItem = null
+            },
+            onSave = { content, isHighlighted ->
+                viewModel.savePlan(
+                    year = targetDate.year,
+                    month = targetDate.month,
+                    day = targetDate.day,
+                    content = content,
+                    isHighlighted = isHighlighted,
+                    colorHex = editingItem?.colorHex ?: "",
+                    id = editingItem?.id ?: 0L,
+                    onSuccess = {
+                        editingDate = null
+                        editingItem = null
+                    }
+                )
+            },
+            onDelete = {
+                val itemToDelete = editingItem ?: return@YearPlannerEditDialog
+                viewModel.deletePlan(itemToDelete) {
+                    editingDate = null
+                    editingItem = null
+                }
+            }
+        )
+    }
+}

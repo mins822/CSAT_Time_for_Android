@@ -13,6 +13,10 @@ import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
+import com.example.data.model.planner.PlannerDate
+import com.example.data.model.planner.PlannerItem
+import com.example.data.model.routine.RoutineType
+import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialEntityCodec
 import com.example.data.model.subject.LearningMaterialRelationEntity
@@ -70,10 +74,13 @@ data class LearningBackupBundle(
     val recordSubjects: List<LearningRecordSubjectEntity> = emptyList(),
     val studyPlans: List<StudyPlanEntity> = emptyList(),
     val studyPlanItems: List<StudyPlanItemEntity> = emptyList(),
-    val migrationQuarantines: List<MigrationQuarantineEntity> = emptyList()
+    val migrationQuarantines: List<MigrationQuarantineEntity> = emptyList(),
+    val plannerItems: List<PlannerItem> = emptyList(),
+    val weeklyRoutines: List<WeeklyRoutineItem> = emptyList()
 ) {
     val totalItemCount: Int
-        get() = subjects.size + materials.size + records.size + studyPlans.size + studyPlanItems.size
+        get() = subjects.size + materials.size + records.size + studyPlans.size + studyPlanItems.size +
+            plannerItems.size + weeklyRoutines.size
 
     val isEmpty: Boolean
         get() = subjects.isEmpty() &&
@@ -86,7 +93,9 @@ data class LearningBackupBundle(
             recordSubjects.isEmpty() &&
             studyPlans.isEmpty() &&
             studyPlanItems.isEmpty() &&
-            migrationQuarantines.isEmpty()
+            migrationQuarantines.isEmpty() &&
+            plannerItems.isEmpty() &&
+            weeklyRoutines.isEmpty()
 }
 
 enum class BackupIntegrityStatus {
@@ -109,7 +118,7 @@ data class BackupManifestFile(
 data class BackupManifest(
     val schemaVersion: Int = 2,
     val backupFormatVersion: Int = 3,
-    val roomDbVersion: Int = 19,
+    val roomDbVersion: Int = 20,
     val createdAtKst: String = "",
     val appVersion: String = "",
     val files: Map<String, BackupManifestFile> = emptyMap()
@@ -751,6 +760,70 @@ object BackupHelper {
         }
     }
 
+    private data class PlannerItemBackupDto(
+        val id: Long? = null,
+        val year: Int? = null,
+        val month: Int? = null,
+        val day: Int? = null,
+        val content: String? = null,
+        val isHighlighted: Boolean? = null,
+        val colorHex: String? = null
+    ) {
+        fun toEntity(): PlannerItem? {
+            val y = year ?: return null
+            val m = month ?: return null
+            val d = day ?: return null
+            if (y !in 1970..2200 || m !in 1..12) return null
+            val maxDay = PlannerDate.daysInMonth(y, m)
+            if (d !in 1..maxDay) return null
+            val cleanContent = content?.trim().orEmpty()
+            return PlannerItem(
+                id = (id ?: 0L).coerceAtLeast(0L),
+                year = y,
+                month = m,
+                day = d,
+                content = cleanContent,
+                isHighlighted = isHighlighted ?: false,
+                colorHex = colorHex?.trim().orEmpty()
+            )
+        }
+    }
+
+    private data class WeeklyRoutineBackupDto(
+        val id: Long? = null,
+        val content: String? = null,
+        val type: String? = null,
+        val dayOfWeek: Int? = null,
+        val startHour: Int? = null,
+        val startMinute: Int? = null,
+        val endHour: Int? = null,
+        val endMinute: Int? = null,
+        val colorHex: String? = null
+    ) {
+        fun toEntity(): WeeklyRoutineItem? {
+            val dow = dayOfWeek ?: return null
+            if (dow !in 1..7) return null
+            val sh = (startHour ?: 0).coerceIn(0, 23)
+            val sm = (startMinute ?: 0).coerceIn(0, 59)
+            val eh = (endHour ?: sh).coerceIn(0, 23)
+            val em = (endMinute ?: sm).coerceIn(0, 59)
+            val startTotal = sh * 60 + sm
+            val endTotal = eh * 60 + em
+            val fixedEndTotal = if (endTotal > startTotal) endTotal else (startTotal + 60).coerceAtMost(23 * 60 + 59)
+            return WeeklyRoutineItem(
+                id = (id ?: 0L).coerceAtLeast(0L),
+                content = content?.trim().orEmpty(),
+                type = RoutineType.fromNameOrDefault(type),
+                dayOfWeek = dow,
+                startHour = sh,
+                startMinute = sm,
+                endHour = fixedEndTotal / 60,
+                endMinute = fixedEndTotal % 60,
+                colorHex = colorHex?.trim().orEmpty()
+            )
+        }
+    }
+
     fun sanitizeLearningBackupBundle(bundle: LearningBackupBundle): LearningBackupBundle {
         val now = System.currentTimeMillis()
         val quarantinesById = linkedMapOf<String, MigrationQuarantineEntity>()
@@ -1033,6 +1106,39 @@ object BackupHelper {
             }
         }.toList()
 
+        val plannerByDate = linkedMapOf<Triple<Int, Int, Int>, PlannerItem>()
+        (bundle.plannerItems as? List<PlannerItem>).orEmpty().forEach { item ->
+            if (item.year !in 1970..2200 || item.month !in 1..12) return@forEach
+            val maxDay = PlannerDate.daysInMonth(item.year, item.month)
+            if (item.day !in 1..maxDay) return@forEach
+            val key = Triple(item.year, item.month, item.day)
+            val clean = item.copy(
+                id = item.id.coerceAtLeast(0L),
+                content = (item.content as? String)?.trim().orEmpty(),
+                colorHex = (item.colorHex as? String)?.trim().orEmpty()
+            )
+            plannerByDate[key] = clean
+        }
+
+        val safeWeeklyRoutines = (bundle.weeklyRoutines as? List<WeeklyRoutineItem>).orEmpty().mapNotNull { item ->
+            if (item.dayOfWeek !in 1..7) return@mapNotNull null
+            val sh = item.startHour.coerceIn(0, 23)
+            val sm = item.startMinute.coerceIn(0, 59)
+            val startTotal = sh * 60 + sm
+            val rawEndTotal = item.endHour.coerceIn(0, 23) * 60 + item.endMinute.coerceIn(0, 59)
+            val fixedEndTotal = if (rawEndTotal > startTotal) rawEndTotal else (startTotal + 60).coerceAtMost(23 * 60 + 59)
+            item.copy(
+                id = item.id.coerceAtLeast(0L),
+                content = (item.content as? String)?.trim().orEmpty(),
+                type = item.type ?: RoutineType.BLOCK,
+                startHour = sh,
+                startMinute = sm,
+                endHour = fixedEndTotal / 60,
+                endMinute = fixedEndTotal % 60,
+                colorHex = (item.colorHex as? String)?.trim().orEmpty()
+            )
+        }
+
         return LearningBackupBundle(
             subjects = safeSubjects,
             chapters = safeChapters,
@@ -1044,7 +1150,9 @@ object BackupHelper {
             recordSubjects = safeRecordSubjects,
             studyPlans = safeStudyPlans,
             studyPlanItems = sanitizedItems,
-            migrationQuarantines = quarantinesById.values.toList()
+            migrationQuarantines = quarantinesById.values.toList(),
+            plannerItems = plannerByDate.values.toList(),
+            weeklyRoutines = safeWeeklyRoutines
         )
     }
 
@@ -1393,6 +1501,8 @@ object BackupHelper {
                         writeHashedZipEntry(zos, "data/study_plans.json", gson.toJson(learningData.studyPlans).toByteArray(Charsets.UTF_8), manifestFiles)
                         writeHashedZipEntry(zos, "data/study_plan_items.json", gson.toJson(learningData.studyPlanItems).toByteArray(Charsets.UTF_8), manifestFiles)
                         writeHashedZipEntry(zos, "data/migration_quarantines.json", gson.toJson(learningData.migrationQuarantines).toByteArray(Charsets.UTF_8), manifestFiles)
+                        writeHashedZipEntry(zos, "data/planner_items.json", gson.toJson(learningData.plannerItems).toByteArray(Charsets.UTF_8), manifestFiles)
+                        writeHashedZipEntry(zos, "data/weekly_routine_items.json", gson.toJson(learningData.weeklyRoutines).toByteArray(Charsets.UTF_8), manifestFiles)
 
                         writeHashedZipEntry(
                             zos,
@@ -1619,6 +1729,8 @@ object BackupHelper {
         var studyPlans: List<StudyPlanEntity>? = null
         var studyPlanItems: List<StudyPlanItemEntity>? = null
         var migrationQuarantines: List<MigrationQuarantineEntity>? = null
+        var plannerItems: List<PlannerItem>? = null
+        var weeklyRoutines: List<WeeklyRoutineItem>? = null
 
         val zipEntries = mutableSetOf<String>()
         val actualHashes = mutableMapOf<String, BackupManifestFile>()
@@ -1757,6 +1869,20 @@ object BackupHelper {
                                                 ) ?: emptyList()
                                                 migrationQuarantines = dtos.mapNotNull { it.toEntity(now) }
                                             }
+                                            normalizedPath == "data/planner_items.json" -> {
+                                                val dtos: List<PlannerItemBackupDto> = gson.fromJson(
+                                                    text,
+                                                    object : TypeToken<List<PlannerItemBackupDto>>() {}.type
+                                                ) ?: emptyList()
+                                                plannerItems = dtos.mapNotNull { it.toEntity() }
+                                            }
+                                            normalizedPath == "data/weekly_routine_items.json" -> {
+                                                val dtos: List<WeeklyRoutineBackupDto> = gson.fromJson(
+                                                    text,
+                                                    object : TypeToken<List<WeeklyRoutineBackupDto>>() {}.type
+                                                ) ?: emptyList()
+                                                weeklyRoutines = dtos.mapNotNull { it.toEntity() }
+                                            }
                                         }
                                     }
                                     if (parseRes.isFailure) {
@@ -1800,7 +1926,8 @@ object BackupHelper {
 
         val hasLearningJson = listOf(
             subjects, chapters, goals, chapterProgress, materials, relations,
-            records, recordSubjects, studyPlans, studyPlanItems, migrationQuarantines
+            records, recordSubjects, studyPlans, studyPlanItems, migrationQuarantines,
+            plannerItems, weeklyRoutines
         ).any { it != null }
 
         val learningBundle = if (hasLearningJson) {
@@ -1816,7 +1943,9 @@ object BackupHelper {
                     recordSubjects = recordSubjects.orEmpty(),
                     studyPlans = studyPlans.orEmpty(),
                     studyPlanItems = studyPlanItems.orEmpty(),
-                    migrationQuarantines = migrationQuarantines.orEmpty()
+                    migrationQuarantines = migrationQuarantines.orEmpty(),
+                    plannerItems = plannerItems.orEmpty(),
+                    weeklyRoutines = weeklyRoutines.orEmpty()
                 )
             )
         } else {
@@ -1863,6 +1992,7 @@ object BackupHelper {
         dao: SubjectManagementDao
     ): File? = withContext(Dispatchers.IO) {
         runCatching {
+            val db = AppDatabase.getDatabase(context.applicationContext)
             val current = LearningBackupBundle(
                 subjects = dao.getAllSubjectsOnce(),
                 chapters = dao.getAllChaptersOnce(),
@@ -1874,7 +2004,9 @@ object BackupHelper {
                 recordSubjects = dao.getAllRecordSubjectsOnce(),
                 studyPlans = dao.getAllStudyPlansOnce(),
                 studyPlanItems = dao.getAllStudyPlanItemsOnce(),
-                migrationQuarantines = dao.getAllQuarantinesOnce()
+                migrationQuarantines = dao.getAllQuarantinesOnce(),
+                plannerItems = db.plannerItemDao().getAllItemsOnce(),
+                weeklyRoutines = db.weeklyRoutineDao().getAllRoutinesOnce()
             )
             if (current.isEmpty) return@withContext null
             val outFile = File(context.applicationContext.filesDir, "pre_restore_learning_backup.json")

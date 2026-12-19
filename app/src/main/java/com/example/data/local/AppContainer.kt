@@ -3,10 +3,12 @@ package com.example.data.local
 import android.content.Context
 import com.example.alarm.AlarmScheduler
 import com.example.data.repository.AppSettingsRepository
+import com.example.data.repository.PlannerRepository
 import com.example.data.repository.ProgressManagementRepository
 import com.example.data.repository.ScheduleDraftRepository
 import com.example.data.repository.SoundRepository
 import com.example.data.repository.SubjectManagementRepository
+import com.example.data.repository.WeeklyRoutineRepository
 import com.example.domain.alarm.TimerRuntimeController
 import com.example.ui.screens.timer.CsatSettingsStore
 import kotlinx.coroutines.CoroutineDispatcher
@@ -104,6 +106,14 @@ class AppContainer private constructor(
             progressRepository = progressRepository,
             ioDispatcher = ioDispatcher
         )
+    }
+
+    val plannerRepository: PlannerRepository by lazy {
+        PlannerRepository(db.plannerItemDao())
+    }
+
+    val weeklyRoutineRepository: WeeklyRoutineRepository by lazy {
+        WeeklyRoutineRepository(db.weeklyRoutineDao())
     }
 
     private val _learningReadiness = MutableStateFlow<LearningDataReadiness>(LearningDataReadiness.Loading)

@@ -10,6 +10,8 @@ import androidx.room.migration.Migration
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
+import com.example.data.model.planner.PlannerItem
+import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
@@ -47,9 +49,11 @@ import org.json.JSONObject
         StudyPlanItemEntity::class,
         MigrationStateEntity::class,
         MigrationQuarantineEntity::class,
-        TimerSessionEntity::class
+        TimerSessionEntity::class,
+        PlannerItem::class,
+        WeeklyRoutineItem::class
     ],
-    version = 19,
+    version = 20,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -57,8 +61,50 @@ abstract class AppDatabase : RoomDatabase() {
 
     abstract fun soundDao(): SoundDao
     abstract fun subjectManagementDao(): SubjectManagementDao
+    abstract fun plannerItemDao(): PlannerItemDao
+    abstract fun weeklyRoutineDao(): WeeklyRoutineDao
 
     companion object {
+        val MIGRATION_19_20 = object : Migration(19, 20) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `planner_items` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `year` INTEGER NOT NULL,
+                        `month` INTEGER NOT NULL,
+                        `day` INTEGER NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `isHighlighted` INTEGER NOT NULL,
+                        `colorHex` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS `index_planner_items_year_month_day` ON `planner_items` (`year`, `month`, `day`)"
+                )
+
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `weekly_routine_items` (
+                        `id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL,
+                        `content` TEXT NOT NULL,
+                        `type` TEXT NOT NULL,
+                        `dayOfWeek` INTEGER NOT NULL,
+                        `startHour` INTEGER NOT NULL,
+                        `startMinute` INTEGER NOT NULL,
+                        `endHour` INTEGER NOT NULL,
+                        `endMinute` INTEGER NOT NULL,
+                        `colorHex` TEXT NOT NULL
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_weekly_routine_items_dayOfWeek` ON `weekly_routine_items` (`dayOfWeek`)"
+                )
+            }
+        }
+
         val MIGRATION_18_19 = object : Migration(18, 19) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
@@ -740,7 +786,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_15_16,
                     MIGRATION_16_17,
                     MIGRATION_17_18,
-                    MIGRATION_18_19
+                    MIGRATION_18_19,
+                    MIGRATION_19_20
                 )
                 // 초기 미배포·개발 구버전(v1~v5) DB만 안전하게 재성성하고 v6 이상 모든 실데이터는 마이그레이션으로 보존
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5)

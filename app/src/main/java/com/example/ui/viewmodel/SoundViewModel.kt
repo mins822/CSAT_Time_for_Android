@@ -1580,7 +1580,9 @@ class SoundViewModel(
                         recordSubjects = dao.getAllRecordSubjectsOnce(),
                         studyPlans = dao.getAllStudyPlansOnce(),
                         studyPlanItems = dao.getAllStudyPlanItemsOnce(),
-                        migrationQuarantines = dao.getAllQuarantinesOnce()
+                        migrationQuarantines = dao.getAllQuarantinesOnce(),
+                        plannerItems = db.plannerItemDao().getAllItemsOnce(),
+                        weeklyRoutines = db.weeklyRoutineDao().getAllRoutinesOnce()
                     )
                     val sqlDb = runCatching { db.openHelper.writableDatabase }.getOrNull()
                     bundle to sqlDb
@@ -1763,7 +1765,10 @@ class SoundViewModel(
                     val learningBundle = backupData.learningData
                     if (importLearningData && learningBundle != null) {
                         updateBackupProgress(restoringTitle, context.tr("학습 관리 데이터 복구 중...", "Restoring learning data..."), 0.96f)
-                        val dao = AppDatabase.getDatabase(application).subjectManagementDao()
+                        val appDb = AppDatabase.getDatabase(application)
+                        val dao = appDb.subjectManagementDao()
+                        val plannerDao = appDb.plannerItemDao()
+                        val routineDao = appDb.weeklyRoutineDao()
                         if (learningRestoreMode == com.example.data.local.LearningRestoreMode.MERGE) {
                             dao.mergeLearningDataTransactional(
                                 subjects = learningBundle.subjects,
@@ -1778,6 +1783,10 @@ class SoundViewModel(
                                 studyPlanItems = learningBundle.studyPlanItems,
                                 quarantines = learningBundle.migrationQuarantines
                             )
+                            learningBundle.plannerItems.forEach { plannerDao.upsertForDate(it) }
+                            if (learningBundle.weeklyRoutines.isNotEmpty()) {
+                                routineDao.upsertAll(learningBundle.weeklyRoutines)
+                            }
                         } else {
                             dao.replaceAllLearningDataTransactional(
                                 subjects = learningBundle.subjects,
@@ -1792,6 +1801,14 @@ class SoundViewModel(
                                 studyPlanItems = learningBundle.studyPlanItems,
                                 quarantines = learningBundle.migrationQuarantines
                             )
+                            plannerDao.deleteAll()
+                            routineDao.deleteAll()
+                            if (learningBundle.plannerItems.isNotEmpty()) {
+                                learningBundle.plannerItems.forEach { plannerDao.upsertForDate(it) }
+                            }
+                            if (learningBundle.weeklyRoutines.isNotEmpty()) {
+                                routineDao.upsertAll(learningBundle.weeklyRoutines)
+                            }
                         }
                         dao.upsertMigrationState(
                             com.example.data.model.subject.MigrationStateEntity(

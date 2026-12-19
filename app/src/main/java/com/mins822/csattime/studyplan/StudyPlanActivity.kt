@@ -32,6 +32,12 @@ class StudyPlanActivity : ComponentActivity() {
                     },
                     onOpenStudyRecords = {
                         AllServicesActivityLauncher.launchStudyRecord(this)
+                    },
+                    onOpenYearPlanner = {
+                        AllServicesActivityLauncher.launchYearPlanner(this)
+                    },
+                    onOpenWeeklyRoutine = {
+                        AllServicesActivityLauncher.launchWeeklyRoutine(this)
                     }
                 )
             }

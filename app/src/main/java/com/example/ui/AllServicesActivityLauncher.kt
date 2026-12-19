@@ -29,6 +29,8 @@ import com.mins822.csattime.stopwatch.StopwatchActivity
 import com.mins822.csattime.studyplan.StudyPlanActivity
 import com.mins822.csattime.studyrecord.StudyRecordActivity
 import com.mins822.csattime.subject.SubjectManagementActivity
+import com.mins822.csattime.weeklyroutine.WeeklyRoutineActivity
+import com.mins822.csattime.yearplanner.YearPlannerActivity
 
 /**
  * 18개 기능별 독립 Activity 및 보조 실행 Activity를 일관되게 실행하는 통합 런처.
@@ -272,6 +274,20 @@ object AllServicesActivityLauncher {
 
     fun launchStudyPlan(context: Context) {
         context.startActivity(studyPlanIntent(context))
+    }
+
+    fun yearPlannerIntent(context: Context): Intent =
+        Intent(context, YearPlannerActivity::class.java)
+
+    fun launchYearPlanner(context: Context) {
+        context.startActivity(yearPlannerIntent(context))
+    }
+
+    fun weeklyRoutineIntent(context: Context): Intent =
+        Intent(context, WeeklyRoutineActivity::class.java)
+
+    fun launchWeeklyRoutine(context: Context) {
+        context.startActivity(weeklyRoutineIntent(context))
     }
 
     fun studyRecordIntent(context: Context): Intent =

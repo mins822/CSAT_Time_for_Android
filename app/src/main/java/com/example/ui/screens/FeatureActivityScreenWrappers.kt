@@ -20,6 +20,9 @@ import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.CalendarMonth
+import androidx.compose.material.icons.filled.ViewWeek
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -52,6 +55,7 @@ import com.example.ui.screens.timer.CsatTimerViewModel
 import com.example.ui.screens.timer.CsatToastOverlay
 import com.example.ui.viewmodel.SoundViewModel
 import com.example.utils.isKoreanLocale
+import com.example.utils.tr
 import kotlinx.coroutines.launch
 
 @Composable
@@ -332,6 +336,9 @@ fun StudyPlanStandaloneScreen(
     onOpenSubjectManagement: (String?) -> Unit,
     onOpenProgressManagement: () -> Unit,
     onOpenStudyRecords: () -> Unit,
+    onOpenYearPlanner: (() -> Unit)? = null,
+    onOpenWeeklyRoutine: (() -> Unit)? = null,
+    onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cardShape = remember { RoundedCornerShape(40.dp) }
@@ -360,7 +367,80 @@ fun StudyPlanStandaloneScreen(
                 contentHorizontalPadding = horizontalPadding,
                 onOpenSubjectManagement = onOpenSubjectManagement,
                 onOpenProgressManagement = onOpenProgressManagement,
-                onOpenStudyRecords = onOpenStudyRecords
+                onOpenStudyRecords = onOpenStudyRecords,
+                onOpenYearPlanner = onOpenYearPlanner,
+                onOpenWeeklyRoutine = onOpenWeeklyRoutine,
+                onOpenDayPlanner = onOpenDayPlanner
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+fun YearPlannerStandaloneScreen(
+    onBack: () -> Unit,
+    onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_year_planner_screen")) {
+        val scrollState = rememberScrollState()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = tr("연간 플래너", "Year Planner"),
+                subtitle = tr("1월 ~ 12월 연간 주요 일정 및 플래너", "Jan–Dec annual plans and milestones"),
+                icon = Icons.Default.CalendarMonth,
+                showBackButton = true,
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            YearPlannerPane(
+                contentHorizontalPadding = horizontalPadding,
+                onOpenDayPlanner = onOpenDayPlanner
+            )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+fun WeeklyRoutineStandaloneScreen(
+    onBack: () -> Unit,
+    onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null,
+    modifier: Modifier = Modifier
+) {
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_weekly_routine_screen")) {
+        val scrollState = rememberScrollState()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .verticalScroll(scrollState)
+                .padding(vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = tr("주간 루틴", "Weekly Routine"),
+                subtitle = tr("요일별 반복 학습 시간표", "Recurring weekly study blocks"),
+                icon = Icons.Default.ViewWeek,
+                showBackButton = true,
+                onBack = onBack,
+                modifier = Modifier.padding(horizontal = horizontalPadding)
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            WeeklyRoutinePane(
+                contentHorizontalPadding = horizontalPadding,
+                onOpenDayPlanner = onOpenDayPlanner
             )
             Spacer(modifier = Modifier.height(36.dp))
         }
