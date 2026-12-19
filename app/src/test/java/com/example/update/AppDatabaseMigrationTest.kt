@@ -94,7 +94,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_15_16,
                 AppDatabase.MIGRATION_16_17,
                 AppDatabase.MIGRATION_17_18,
-                AppDatabase.MIGRATION_18_19
+                AppDatabase.MIGRATION_18_19,
+                AppDatabase.MIGRATION_19_20
             )
             .allowMainThreadQueries()
             .build()
@@ -188,7 +189,7 @@ class AppDatabaseMigrationTest {
 
         // MIGRATION_17_18 + MIGRATION_18_19 실행
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20)
             .allowMainThreadQueries()
             .build()
 
@@ -286,7 +287,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20)
             .allowMainThreadQueries()
             .build()
 
@@ -354,7 +355,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_18_19)
+            .addMigrations(AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20)
             .allowMainThreadQueries()
             .build()
 
@@ -376,14 +377,127 @@ class AppDatabaseMigrationTest {
     }
 
     @Test
-    fun schemaJsonFiles16Through19_existAndHaveValidVersions() {
+    fun migrate19To20_createsPlannerAndWeeklyRoutineTables_preservesExistingData_andEnforcesIndices() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = tempFolder.newFile("migration_v19_v20.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(19) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                createV16Schema(db)
+                AppDatabase.MIGRATION_16_17.migrate(db)
+                AppDatabase.MIGRATION_17_18.migrate(db)
+                AppDatabase.MIGRATION_18_19.migrate(db)
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(callback)
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val v19Db = helper.writableDatabase
+        v19Db.execSQL(
+            """
+            INSERT INTO `study_plans` (`id`, `title`, `subjectId`, `materialId`, `chapterId`, `targetDate`, `plannedDurationMinutes`, `plannedAmount`, `isCompleted`, `memo`, `createdAt`, `updatedAt`)
+            VALUES ('plan_keep', '기존 계획 보존', NULL, NULL, NULL, '2026-11-19', 60, 1, 0, '유지됨', 1000, 1000)
+            """.trimIndent()
+        )
+        v19Db.close()
+        helper.close()
+
+        val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(AppDatabase.MIGRATION_19_20)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            // 기존 학습 데이터 무손실 보존 확인
+            val plans = roomDb.subjectManagementDao().getAllStudyPlansOnce()
+            assertEquals(1, plans.size)
+            assertEquals("plan_keep", plans.first().id)
+
+            // planner_items 고유 인덱스 및 upsertForDate 검증
+            val plannerDao = roomDb.plannerItemDao()
+            val id1 = plannerDao.upsertForDate(
+                com.example.data.model.planner.PlannerItem(
+                    year = 2026,
+                    month = 11,
+                    day = 19,
+                    content = "수능 당일",
+                    isHighlighted = true,
+                    colorHex = "#7B61FF"
+                )
+            )
+            val id2 = plannerDao.upsertForDate(
+                com.example.data.model.planner.PlannerItem(
+                    year = 2026,
+                    month = 11,
+                    day = 19,
+                    content = "수능 당일 수정",
+                    isHighlighted = true,
+                    colorHex = "#7B61FF"
+                )
+            )
+            assertEquals(id1, id2)
+            assertEquals(1, plannerDao.getAllItemsOnce().size)
+            assertEquals("수능 당일 수정", plannerDao.getItemForDate(2026, 11, 19)?.content)
+
+            // planner_items unique index 존재 확인 (중복 INSERT ABORT)
+            var constraintFailed = false
+            try {
+                plannerDao.insertItem(
+                    com.example.data.model.planner.PlannerItem(
+                        id = 0L,
+                        year = 2026,
+                        month = 11,
+                        day = 19,
+                        content = "중복 삽입 시도"
+                    )
+                )
+            } catch (_: android.database.sqlite.SQLiteConstraintException) {
+                constraintFailed = true
+            }
+            assertTrue("Duplicate (year, month, day) insert must fail unique index", constraintFailed)
+
+            // weekly_routine_items 테이블 및 dayOfWeek 인덱스 확인
+            val routineDao = roomDb.weeklyRoutineDao()
+            routineDao.upsert(
+                com.example.data.model.routine.WeeklyRoutineItem(
+                    content = "아침 국어 독서",
+                    dayOfWeek = 1,
+                    startHour = 8,
+                    startMinute = 0,
+                    endHour = 9,
+                    endMinute = 0
+                )
+            )
+            assertEquals(1, routineDao.getAllRoutinesOnce().size)
+            roomDb.openHelper.readableDatabase.query("PRAGMA index_list('weekly_routine_items')").use { cursor ->
+                val indexNames = mutableListOf<String>()
+                while (cursor.moveToNext()) {
+                    indexNames.add(cursor.getString(cursor.getColumnIndexOrThrow("name")))
+                }
+                assertTrue(
+                    "index_weekly_routine_items_dayOfWeek should exist",
+                    indexNames.contains("index_weekly_routine_items_dayOfWeek")
+                )
+            }
+        } finally {
+            roomDb.close()
+        }
+    }
+
+    @Test
+    fun schemaJsonFiles16Through20_existAndHaveValidVersions() {
         val candidateRoots = listOf(
             java.io.File("schemas/com.example.data.local.AppDatabase"),
             java.io.File("app/schemas/com.example.data.local.AppDatabase")
         )
         val schemaDir = candidateRoots.firstOrNull { it.exists() && it.isDirectory }
         assertTrue("schemas directory should exist", schemaDir != null)
-        listOf(16, 17, 18, 19).forEach { ver ->
+        listOf(16, 17, 18, 19, 20).forEach { ver ->
             val file = java.io.File(schemaDir, "$ver.json")
             assertTrue("${file.name} should exist", file.exists())
             val json = org.json.JSONObject(file.readText(Charsets.UTF_8))

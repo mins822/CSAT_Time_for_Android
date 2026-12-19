@@ -9,6 +9,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.webkit.MimeTypeMap
 import androidx.documentfile.provider.DocumentFile
+import androidx.room.withTransaction
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
@@ -76,7 +77,9 @@ data class LearningBackupBundle(
     val studyPlanItems: List<StudyPlanItemEntity> = emptyList(),
     val migrationQuarantines: List<MigrationQuarantineEntity> = emptyList(),
     val plannerItems: List<PlannerItem> = emptyList(),
-    val weeklyRoutines: List<WeeklyRoutineItem> = emptyList()
+    val weeklyRoutines: List<WeeklyRoutineItem> = emptyList(),
+    @Transient val hasPlannerItemsSection: Boolean = true,
+    @Transient val hasWeeklyRoutinesSection: Boolean = true
 ) {
     val totalItemCount: Int
         get() = subjects.size + materials.size + records.size + studyPlans.size + studyPlanItems.size +
@@ -1152,7 +1155,9 @@ object BackupHelper {
             studyPlanItems = sanitizedItems,
             migrationQuarantines = quarantinesById.values.toList(),
             plannerItems = plannerByDate.values.toList(),
-            weeklyRoutines = safeWeeklyRoutines
+            weeklyRoutines = safeWeeklyRoutines,
+            hasPlannerItemsSection = bundle.hasPlannerItemsSection,
+            hasWeeklyRoutinesSection = bundle.hasWeeklyRoutinesSection
         )
     }
 
@@ -1681,7 +1686,7 @@ object BackupHelper {
                     val manifest = BackupManifest(
                         schemaVersion = 2,
                         backupFormatVersion = 3,
-                        roomDbVersion = 19,
+                        roomDbVersion = 20,
                         createdAtKst = kstNowFormatted("yyyy-MM-dd HH:mm:ss"),
                         appVersion = appVersion,
                         files = manifestFiles
@@ -1945,7 +1950,9 @@ object BackupHelper {
                     studyPlanItems = studyPlanItems.orEmpty(),
                     migrationQuarantines = migrationQuarantines.orEmpty(),
                     plannerItems = plannerItems.orEmpty(),
-                    weeklyRoutines = weeklyRoutines.orEmpty()
+                    weeklyRoutines = weeklyRoutines.orEmpty(),
+                    hasPlannerItemsSection = plannerItems != null,
+                    hasWeeklyRoutinesSection = weeklyRoutines != null
                 )
             )
         } else {
@@ -2013,6 +2020,73 @@ object BackupHelper {
             outFile.writeText(gson.toJson(current), Charsets.UTF_8)
             outFile
         }.getOrNull()
+    }
+
+    /**
+     * 학습 관리·연간 플래너·주간 루틴 데이터를 단일 Room 트랜잭션으로 원자적 복원합니다.
+     * - REPLACE 모드에서 구버전 백업(해당 JSON 엔트리가 없음)인 경우, 기존 플래너/루틴 데이터를 삭제하지 않고 보존합니다.
+     * - 중간에 예외가 발생하면 전체 변경 사항이 롤백됩니다.
+     */
+    suspend fun restoreLearningBundleTransactional(
+        appDb: AppDatabase,
+        learningBundle: LearningBackupBundle,
+        restoreMode: LearningRestoreMode
+    ) {
+        val dao = appDb.subjectManagementDao()
+        val plannerDao = appDb.plannerItemDao()
+        val routineDao = appDb.weeklyRoutineDao()
+        appDb.withTransaction {
+            if (restoreMode == LearningRestoreMode.MERGE) {
+                dao.mergeLearningDataTransactional(
+                    subjects = learningBundle.subjects,
+                    chapters = learningBundle.chapters,
+                    goals = learningBundle.goals,
+                    relations = learningBundle.relations,
+                    chapterProgress = learningBundle.chapterProgress,
+                    materials = learningBundle.materials,
+                    records = learningBundle.records,
+                    recordSubjects = learningBundle.recordSubjects,
+                    studyPlans = learningBundle.studyPlans,
+                    studyPlanItems = learningBundle.studyPlanItems,
+                    quarantines = learningBundle.migrationQuarantines
+                )
+                learningBundle.plannerItems.forEach { plannerDao.upsertForDate(it.copy(id = 0L)) }
+                if (learningBundle.weeklyRoutines.isNotEmpty()) {
+                    routineDao.upsertAll(learningBundle.weeklyRoutines)
+                }
+            } else {
+                dao.replaceAllLearningDataTransactional(
+                    subjects = learningBundle.subjects,
+                    chapters = learningBundle.chapters,
+                    goals = learningBundle.goals,
+                    relations = learningBundle.relations,
+                    chapterProgress = learningBundle.chapterProgress,
+                    materials = learningBundle.materials,
+                    records = learningBundle.records,
+                    recordSubjects = learningBundle.recordSubjects,
+                    studyPlans = learningBundle.studyPlans,
+                    studyPlanItems = learningBundle.studyPlanItems,
+                    quarantines = learningBundle.migrationQuarantines
+                )
+                if (learningBundle.hasPlannerItemsSection) {
+                    plannerDao.deleteAll()
+                    learningBundle.plannerItems.forEach { plannerDao.upsertForDate(it) }
+                }
+                if (learningBundle.hasWeeklyRoutinesSection) {
+                    routineDao.deleteAll()
+                    if (learningBundle.weeklyRoutines.isNotEmpty()) {
+                        routineDao.upsertAll(learningBundle.weeklyRoutines)
+                    }
+                }
+            }
+            dao.upsertMigrationState(
+                com.example.data.model.subject.MigrationStateEntity(
+                    key = LegacyProgressImporter.MIGRATION_KEY_PROGRESS_V2,
+                    status = com.example.data.model.subject.MigrationStateStatus.COMPLETED,
+                    detailsJson = """{"source":"backup_restore","mode":"$restoreMode"}"""
+                )
+            )
+        }
     }
 
     suspend fun peekBackupData(

@@ -202,7 +202,7 @@ class BackupV2IntegrityTest {
         assertNotNull(peeked!!.manifest)
         assertEquals(2, peeked.manifest!!.schemaVersion)
         assertEquals(3, peeked.manifest!!.backupFormatVersion)
-        assertEquals(19, peeked.manifest!!.roomDbVersion)
+        assertEquals(20, peeked.manifest!!.roomDbVersion)
         assertEquals(1, peeked.learningData?.subjects?.size)
         assertEquals("plan_1", peeked.learningData?.studyPlans?.firstOrNull()?.id)
         assertEquals("item_plan_1", peeked.learningData?.studyPlanItems?.firstOrNull()?.id)

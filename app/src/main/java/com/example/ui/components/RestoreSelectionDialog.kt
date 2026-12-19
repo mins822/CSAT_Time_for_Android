@@ -715,8 +715,8 @@ fun RestoreSelectionDialog(
                                                     )
                                                     Text(
                                                         text = tr(
-                                                            "과목 ${learningBundle.subjects.size} · 자료 ${learningBundle.materials.size} · 기록 ${learningBundle.records.size} · 계획 ${learningBundle.studyPlans.size}",
-                                                            "${learningBundle.subjects.size} subjects · ${learningBundle.materials.size} items · ${learningBundle.records.size} logs · ${learningBundle.studyPlans.size} plans"
+                                                            "과목 ${learningBundle.subjects.size} · 자료 ${learningBundle.materials.size} · 기록 ${learningBundle.records.size} · 계획 ${learningBundle.studyPlans.size} · 플래너 ${learningBundle.plannerItems.size} · 루틴 ${learningBundle.weeklyRoutines.size}",
+                                                            "${learningBundle.subjects.size} subjects · ${learningBundle.materials.size} items · ${learningBundle.records.size} logs · ${learningBundle.studyPlans.size} plans · ${learningBundle.plannerItems.size} planner · ${learningBundle.weeklyRoutines.size} routines"
                                                         ),
                                                         style = MaterialTheme.typography.bodySmall,
                                                         color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -741,6 +741,20 @@ fun RestoreSelectionDialog(
                                                         selected = learningRestoreMode == com.example.data.local.LearningRestoreMode.MERGE,
                                                         onClick = { learningRestoreMode = com.example.data.local.LearningRestoreMode.MERGE },
                                                         label = { Text(tr("기존 데이터에 병합", "Merge"), style = MaterialTheme.typography.labelSmall) }
+                                                    )
+                                                }
+                                                if (
+                                                    learningRestoreMode == com.example.data.local.LearningRestoreMode.REPLACE &&
+                                                    (!learningBundle.hasPlannerItemsSection || !learningBundle.hasWeeklyRoutinesSection)
+                                                ) {
+                                                    Text(
+                                                        text = tr(
+                                                            "구버전 백업으로 플래너·루틴 파일이 없으므로, 기존 연간 플래너·주간 루틴은 삭제하지 않고 유지합니다.",
+                                                            "This legacy backup omits planner/routine files, so existing year planner and weekly routine data will be preserved."
+                                                        ),
+                                                        style = MaterialTheme.typography.bodySmall,
+                                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                        modifier = Modifier.padding(start = 36.dp, end = 8.dp, bottom = 6.dp)
                                                     )
                                                 }
                                             }

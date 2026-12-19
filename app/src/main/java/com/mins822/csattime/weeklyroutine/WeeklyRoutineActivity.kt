@@ -4,7 +4,6 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
-import com.example.data.local.AppContainer
 import com.example.ui.FeatureActivityHost
 import com.example.ui.ShaderKind
 import com.example.ui.screens.WeeklyRoutineStandaloneScreen
@@ -20,7 +19,7 @@ class WeeklyRoutineActivity : ComponentActivity() {
         setContent {
             FeatureActivityHost(
                 activity = this,
-                requires = setOf(AppContainer.Need.LEARNING),
+                requires = emptySet(),
                 shaders = setOf(ShaderKind.AMBIENT, ShaderKind.CLOTH_LIFT)
             ) {
                 WeeklyRoutineStandaloneScreen(

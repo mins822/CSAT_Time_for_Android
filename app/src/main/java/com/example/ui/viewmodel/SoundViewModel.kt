@@ -1766,67 +1766,37 @@ class SoundViewModel(
                     if (importLearningData && learningBundle != null) {
                         updateBackupProgress(restoringTitle, context.tr("학습 관리 데이터 복구 중...", "Restoring learning data..."), 0.96f)
                         val appDb = AppDatabase.getDatabase(application)
-                        val dao = appDb.subjectManagementDao()
-                        val plannerDao = appDb.plannerItemDao()
-                        val routineDao = appDb.weeklyRoutineDao()
-                        if (learningRestoreMode == com.example.data.local.LearningRestoreMode.MERGE) {
-                            dao.mergeLearningDataTransactional(
-                                subjects = learningBundle.subjects,
-                                chapters = learningBundle.chapters,
-                                goals = learningBundle.goals,
-                                relations = learningBundle.relations,
-                                chapterProgress = learningBundle.chapterProgress,
-                                materials = learningBundle.materials,
-                                records = learningBundle.records,
-                                recordSubjects = learningBundle.recordSubjects,
-                                studyPlans = learningBundle.studyPlans,
-                                studyPlanItems = learningBundle.studyPlanItems,
-                                quarantines = learningBundle.migrationQuarantines
-                            )
-                            learningBundle.plannerItems.forEach { plannerDao.upsertForDate(it) }
-                            if (learningBundle.weeklyRoutines.isNotEmpty()) {
-                                routineDao.upsertAll(learningBundle.weeklyRoutines)
-                            }
-                        } else {
-                            dao.replaceAllLearningDataTransactional(
-                                subjects = learningBundle.subjects,
-                                chapters = learningBundle.chapters,
-                                goals = learningBundle.goals,
-                                relations = learningBundle.relations,
-                                chapterProgress = learningBundle.chapterProgress,
-                                materials = learningBundle.materials,
-                                records = learningBundle.records,
-                                recordSubjects = learningBundle.recordSubjects,
-                                studyPlans = learningBundle.studyPlans,
-                                studyPlanItems = learningBundle.studyPlanItems,
-                                quarantines = learningBundle.migrationQuarantines
-                            )
-                            plannerDao.deleteAll()
-                            routineDao.deleteAll()
-                            if (learningBundle.plannerItems.isNotEmpty()) {
-                                learningBundle.plannerItems.forEach { plannerDao.upsertForDate(it) }
-                            }
-                            if (learningBundle.weeklyRoutines.isNotEmpty()) {
-                                routineDao.upsertAll(learningBundle.weeklyRoutines)
-                            }
-                        }
-                        dao.upsertMigrationState(
-                            com.example.data.model.subject.MigrationStateEntity(
-                                key = com.example.data.local.LegacyProgressImporter.MIGRATION_KEY_PROGRESS_V2,
-                                status = com.example.data.model.subject.MigrationStateStatus.COMPLETED,
-                                detailsJson = """{"source":"backup_restore","mode":"$learningRestoreMode"}"""
-                            )
+                        com.example.data.local.BackupHelper.restoreLearningBundleTransactional(
+                            appDb = appDb,
+                            learningBundle = learningBundle,
+                            restoreMode = learningRestoreMode
                         )
                         application.getSharedPreferences("learning_migration_prefs", android.content.Context.MODE_PRIVATE)
                             .edit()
                             .putBoolean("progress_json_v2_migrated_to_room", true)
                             .apply()
                         com.example.data.repository.ProgressManagementRepository.getInstance(application).reloadFromStorage()
+                        val preservedLegacyNoticeKo = if (
+                            learningRestoreMode == com.example.data.local.LearningRestoreMode.REPLACE &&
+                            (!learningBundle.hasPlannerItemsSection || !learningBundle.hasWeeklyRoutinesSection)
+                        ) {
+                            " · 기존 플래너/루틴 보존"
+                        } else {
+                            ""
+                        }
+                        val preservedLegacyNoticeEn = if (
+                            learningRestoreMode == com.example.data.local.LearningRestoreMode.REPLACE &&
+                            (!learningBundle.hasPlannerItemsSection || !learningBundle.hasWeeklyRoutinesSection)
+                        ) {
+                            " · existing planner/routine preserved"
+                        } else {
+                            ""
+                        }
                         updateBackupProgress(
                             restoringTitle,
                             context.tr(
-                                "학습 관리 복구 완료 (과목 ${learningBundle.subjects.size}, 자료 ${learningBundle.materials.size}, 기록 ${learningBundle.records.size}, 계획 ${learningBundle.studyPlans.size})",
-                                "Learning data restored (${learningBundle.subjects.size} subjects, ${learningBundle.materials.size} materials, ${learningBundle.records.size} logs, ${learningBundle.studyPlans.size} plans)"
+                                "학습 관리 복구 완료 (과목 ${learningBundle.subjects.size}, 자료 ${learningBundle.materials.size}, 기록 ${learningBundle.records.size}, 계획 ${learningBundle.studyPlans.size}, 플래너 ${learningBundle.plannerItems.size}, 루틴 ${learningBundle.weeklyRoutines.size}$preservedLegacyNoticeKo)",
+                                "Learning data restored (${learningBundle.subjects.size} subjects, ${learningBundle.materials.size} materials, ${learningBundle.records.size} logs, ${learningBundle.studyPlans.size} plans, ${learningBundle.plannerItems.size} planner, ${learningBundle.weeklyRoutines.size} routines$preservedLegacyNoticeEn)"
                             ),
                             0.98f
                         )
