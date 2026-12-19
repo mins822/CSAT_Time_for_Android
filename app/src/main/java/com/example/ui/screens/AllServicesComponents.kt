@@ -9,12 +9,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -40,18 +38,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
-import androidx.compose.ui.graphics.BlendMode
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.ImageVector
-import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.unit.IntOffset
-import kotlin.math.roundToInt
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -1033,72 +1023,3 @@ private fun StructuredServicePlaceholderPane(
         }
     }
 }
-
-/**
- * 태블릿 2단 전체 서비스 화면 중앙(좌측 목록 ↔ 우측 상세) 경계의 확산 음영·페이드 오버레이.
- * - 좌측 범주 카드의 ClothLift 그림자가 경계에서 끊기지 않도록 우측으로 약간 더 부드럽게 확산시킵니다.
- * - 32dp(좌 14dp / 우 18dp) 좁은 단일 드로잉 레이어(`drawWithCache`)로 렌더링하며 상·하단은 16dp 페이드로 마감합니다.
- * - 클릭·스크롤·접근성 입력을 가로채지 않습니다.
- */
-@Composable
-internal fun AllServicesPaneSeamEffect(
-    seamXPxProvider: () -> Float,
-    modifier: Modifier = Modifier,
-    leftExtent: Dp = 14.dp,
-    rightExtent: Dp = 18.dp,
-    verticalFade: Dp = 16.dp
-) {
-    val density = LocalDensity.current
-    val totalWidth = leftExtent + rightExtent
-    val leftPx = remember(density, leftExtent) { with(density) { leftExtent.toPx() } }
-    val fadePx = remember(density, verticalFade) { with(density) { verticalFade.toPx() } }
-    val peakStop = remember(leftExtent, rightExtent) {
-        (leftExtent / totalWidth).coerceIn(0.1f, 0.9f)
-    }
-
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val scrimColor = MaterialTheme.colorScheme.scrim
-    val peakAlpha = if (isDark) 0.13f else 0.085f
-
-    Box(
-        modifier = modifier
-            .offset {
-                val seamX = seamXPxProvider()
-                IntOffset(x = (seamX - leftPx).roundToInt(), y = 0)
-            }
-            .width(totalWidth)
-            .fillMaxHeight()
-            .graphicsLayer {
-                compositingStrategy = CompositingStrategy.Offscreen
-                alpha = if (seamXPxProvider() > 0f) 1f else 0f
-            }
-            .drawWithCache {
-                val h = size.height.coerceAtLeast(1f)
-                val topFadeEnd = (fadePx / h).coerceIn(0f, 0.45f)
-                val bottomFadeStart = (1f - fadePx / h).coerceIn(0.55f, 1f)
-
-                val horizontalBrush = Brush.horizontalGradient(
-                    0.00f to scrimColor.copy(alpha = 0f),
-                    (peakStop * 0.45f) to scrimColor.copy(alpha = peakAlpha * 0.22f),
-                    (peakStop * 0.85f) to scrimColor.copy(alpha = peakAlpha * 0.82f),
-                    peakStop to scrimColor.copy(alpha = peakAlpha),
-                    (peakStop + (1f - peakStop) * 0.24f) to scrimColor.copy(alpha = peakAlpha * 0.68f),
-                    (peakStop + (1f - peakStop) * 0.62f) to scrimColor.copy(alpha = peakAlpha * 0.22f),
-                    1.00f to scrimColor.copy(alpha = 0f)
-                )
-
-                val verticalMaskBrush = Brush.verticalGradient(
-                    0.00f to Color.Transparent,
-                    topFadeEnd to Color.Black,
-                    bottomFadeStart to Color.Black,
-                    1.00f to Color.Transparent
-                )
-
-                onDrawBehind {
-                    drawRect(brush = horizontalBrush)
-                    drawRect(brush = verticalMaskBrush, blendMode = BlendMode.DstIn)
-                }
-            }
-    )
-}
-

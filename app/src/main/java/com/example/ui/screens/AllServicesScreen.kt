@@ -9,7 +9,6 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.SizeTransform
-import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -37,7 +36,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,8 +46,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.blur
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -83,7 +79,6 @@ import com.example.update.PlayUpdateUiState
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import kotlinx.coroutines.launch
-import kotlin.math.abs
 import kotlin.math.roundToInt
 
 /**
@@ -563,74 +558,48 @@ fun AllServicesScreen(
                         )
                         Spacer(modifier = Modifier.height(2.dp))
 
-                        var measuredSeamXPx by remember { mutableFloatStateOf(0f) }
-                        val seamAnimatable = remember { Animatable(0f) }
-                        var seamInitialized by remember { mutableStateOf(false) }
-                        LaunchedEffect(measuredSeamXPx) {
-                            if (measuredSeamXPx > 0f) {
-                                if (!seamInitialized) {
-                                    seamAnimatable.snapTo(measuredSeamXPx)
-                                    seamInitialized = true
-                                } else {
-                                    seamAnimatable.animateTo(
-                                        targetValue = measuredSeamXPx,
-                                        animationSpec = tween(durationMillis = 200)
-                                    )
-                                }
-                            }
-                        }
-
-                        Box(
+                        Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .weight(1f)
+                                .weight(1f),
+                            horizontalArrangement = Arrangement.spacedBy(0.dp)
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxSize(),
-                                horizontalArrangement = Arrangement.spacedBy(0.dp)
-                            ) {
-                                AllServicesHubListPane(
-                                    destination = destination,
-                                    expandedCategories = expandedCategories,
-                                    onToggleCategoryExpand = onToggleServiceCategoryExpanded,
-                                    csatState = csatState,
-                                    audioStreamUsageMode = audioStreamUsageMode,
-                                    enableHaptic = enableHapticOnToggle,
-                                    isTwoPane = true,
-                                    cardShape = cardShape,
-                                    startContentPadding = screenHorizontalPadding,
-                                    endContentPadding = 12.dp,
-                                    topContentPadding = 24.dp,
-                                    bottomContentPadding = 44.dp,
-                                    onSelectExamOperationItem = { item ->
-                                        val isAlreadySelected = (destination as? AllServicesDestination.ExamOperation)?.item == item
-                                        onAllServicesDestinationChange(
-                                            if (isAlreadySelected) null else AllServicesDestination.ExamOperation(item).serialize()
-                                        )
-                                    },
-                                    onSelectLearningItem = { item ->
-                                        val isAlreadySelected = (destination as? AllServicesDestination.Learning)?.item == item
-                                        onAllServicesDestinationChange(
-                                            if (isAlreadySelected) null else AllServicesDestination.Learning(item).serialize()
-                                        )
-                                    },
-                                    onSelectScheduleItem = { item ->
-                                        val isAlreadySelected = (destination as? AllServicesDestination.Schedule)?.item == item
-                                        onAllServicesDestinationChange(
-                                            if (isAlreadySelected) null else AllServicesDestination.Schedule(item).serialize()
-                                        )
-                                    },
-                                    modifier = Modifier
-                                        .weight(0.40f)
-                                        .widthIn(min = 268.dp, max = 420.dp)
-                                        .fillMaxHeight()
-                                        .onGloballyPositioned { coords ->
-                                            val rightEdge = coords.positionInParent().x + coords.size.width
-                                            if (abs(measuredSeamXPx - rightEdge) > 0.5f) {
-                                                measuredSeamXPx = rightEdge
-                                            }
-                                        }
-                                )
+                            AllServicesHubListPane(
+                                destination = destination,
+                                expandedCategories = expandedCategories,
+                                onToggleCategoryExpand = onToggleServiceCategoryExpanded,
+                                csatState = csatState,
+                                audioStreamUsageMode = audioStreamUsageMode,
+                                enableHaptic = enableHapticOnToggle,
+                                isTwoPane = true,
+                                cardShape = cardShape,
+                                startContentPadding = screenHorizontalPadding,
+                                endContentPadding = 12.dp,
+                                topContentPadding = 24.dp,
+                                bottomContentPadding = 44.dp,
+                                onSelectExamOperationItem = { item ->
+                                    val isAlreadySelected = (destination as? AllServicesDestination.ExamOperation)?.item == item
+                                    onAllServicesDestinationChange(
+                                        if (isAlreadySelected) null else AllServicesDestination.ExamOperation(item).serialize()
+                                    )
+                                },
+                                onSelectLearningItem = { item ->
+                                    val isAlreadySelected = (destination as? AllServicesDestination.Learning)?.item == item
+                                    onAllServicesDestinationChange(
+                                        if (isAlreadySelected) null else AllServicesDestination.Learning(item).serialize()
+                                    )
+                                },
+                                onSelectScheduleItem = { item ->
+                                    val isAlreadySelected = (destination as? AllServicesDestination.Schedule)?.item == item
+                                    onAllServicesDestinationChange(
+                                        if (isAlreadySelected) null else AllServicesDestination.Schedule(item).serialize()
+                                    )
+                                },
+                                modifier = Modifier
+                                    .weight(0.40f)
+                                    .widthIn(min = 268.dp, max = 420.dp)
+                                    .fillMaxHeight()
+                            )
 
                             Box(
                                 modifier = Modifier
@@ -763,12 +732,6 @@ fun AllServicesScreen(
                                     }
                                 }
                             }
-                            }
-
-                            AllServicesPaneSeamEffect(
-                                seamXPxProvider = { seamAnimatable.value },
-                                modifier = Modifier.align(Alignment.CenterStart)
-                            )
                         }
                     }
                 } else {
