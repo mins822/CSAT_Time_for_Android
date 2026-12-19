@@ -69,6 +69,7 @@ import com.example.data.model.planner.PlannerDate
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.components.HorizontalLeadingFadeOverlay
 import com.example.ui.components.StandardContentCard
 import com.example.ui.features.routine.WeeklyRoutineViewModel
 import com.example.ui.theme.ClothTier
@@ -238,20 +239,21 @@ internal fun WeeklyRoutinePane(
             }
             val todayIso = today.dayOfWeekIso
 
-            LazyRow(
-                state = listState,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .fillMaxHeight()
-                    .testTag("weekly_routine_row"),
-                // ClothLift 오늘 요일 카드의 외곽 에이프런이 잘리지 않도록 상하 충분한 패딩 확보
-                contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
-                horizontalArrangement = Arrangement.spacedBy(spacing)
-            ) {
-                items(items = days, key = { it }) { dayOfWeek ->
-                    val dayItems = routinesByDay[dayOfWeek].orEmpty()
-                    val isTodayDay = dayOfWeek == todayIso
-                    val dayLabel = PlannerDate.isoDayLabel(dayOfWeek, isKo)
+            Box(modifier = Modifier.fillMaxSize()) {
+                LazyRow(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .fillMaxHeight()
+                        .testTag("weekly_routine_row"),
+                    // ClothLift 오늘 요일 카드의 외곽 에이프런이 잘리지 않도록 상하 충분한 패딩 확보
+                    contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
+                    horizontalArrangement = Arrangement.spacedBy(spacing)
+                ) {
+                    items(items = days, key = { it }) { dayOfWeek ->
+                        val dayItems = routinesByDay[dayOfWeek].orEmpty()
+                        val isTodayDay = dayOfWeek == todayIso
+                        val dayLabel = PlannerDate.isoDayLabel(dayOfWeek, isKo)
                     val cardShape = AppDesignDimensions.MediumCardShape
 
                     SettingsClothCard(
@@ -380,6 +382,14 @@ internal fun WeeklyRoutinePane(
                         }
                     }
                 }
+                }
+
+                HorizontalLeadingFadeOverlay(
+                    visible = listState.canScrollBackward,
+                    modifier = Modifier
+                        .align(Alignment.CenterStart)
+                        .testTag("weekly_routine_leading_fade")
+                )
             }
         }
     }
