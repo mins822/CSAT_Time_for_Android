@@ -149,4 +149,60 @@ class DayPlannerModelTest {
         val prevMonth = PlannerDate.fromEpochDay(PlannerDate(2027, 1, 1).epochDay - 1)
         assertEquals(PlannerDate(2026, 12, 31), prevMonth)
     }
+
+    @Test
+    fun taskEntries_roundTripPreservesSeasonAndLinkedMetadata() {
+        val entry1 = com.example.data.model.planner.DayTaskEntry(
+            materialId = "course_drill",
+            linkedMaterialId = "book_drill_1",
+            linkedMaterialIds = listOf("book_drill_1", "book_drill_2"),
+            seasonId = "s1",
+            linkedSeasonId = "bs1",
+            seasonName = "시즌 1",
+            displayTitle = "드릴 시즌 1·강좌·교재",
+            materialType = "COURSE_BOOK",
+            isCombinedCourseBook = true
+        )
+        val entry2 = com.example.data.model.planner.DayTaskEntry(
+            materialId = "course_drill",
+            linkedMaterialId = "book_drill_1",
+            linkedMaterialIds = listOf("book_drill_1"),
+            seasonId = "s2",
+            linkedSeasonId = "bs2",
+            seasonName = "시즌 2",
+            displayTitle = "드릴 시즌 2·강좌·교재",
+            materialType = "COURSE_BOOK",
+            isCombinedCourseBook = true
+        )
+        val original = DayPlan.blank(date).copy(
+            tasks = DayPlan.blank(date).tasks.toMutableList().also {
+                it[0] = DayTask(
+                    category = "수학, 미적분",
+                    task = "드릴 시즌 1·강좌·교재, 드릴 시즌 2·강좌·교재",
+                    done = false,
+                    entries = listOf(entry1, entry2)
+                )
+            }
+        )
+
+        val restored = DayPlan.fromEntity(original.toEntity())
+        assertEquals(original, restored)
+        assertEquals(listOf(entry1, entry2), restored.tasks[0].entries)
+        assertEquals(listOf("book_drill_1", "book_drill_2"), restored.tasks[0].entries[0].allLinkedMaterialIds)
+        assertEquals("s1", restored.tasks[0].entries[0].seasonId)
+        assertEquals("bs1", restored.tasks[0].entries[0].linkedSeasonId)
+        assertEquals("s2", restored.tasks[0].entries[1].seasonId)
+        assertTrue(restored.tasks[0].entries[0].isCombinedCourseBook)
+    }
+
+    @Test
+    fun decodeTasks_readsLegacyJsonWithoutEntriesField() {
+        val legacyJson = """[{"c":"국어","t":"수능특강 문학","d":true}]"""
+        val decoded = DayPlan.decodeTasks(legacyJson)
+        assertEquals(DayPlan.TASK_ROWS, decoded.size)
+        assertEquals("국어", decoded[0].category)
+        assertEquals("수능특강 문학", decoded[0].task)
+        assertTrue(decoded[0].done)
+        assertTrue(decoded[0].entries.isEmpty())
+    }
 }

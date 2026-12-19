@@ -72,9 +72,11 @@ internal fun parseYearPlannerSubjects(content: String): List<String> {
 internal fun extractOrderedSubjectsForYear(plan: DayPlan, subjectNames: List<String>): List<String> {
     val fromTasks = linkedSetOf<String>()
     plan.tasks.forEach { item ->
-        val label = item.category.trim().ifBlank { item.task.trim() }
-        if (label.isNotEmpty()) {
-            fromTasks.add(label)
+        val raw = item.category.trim().ifBlank { item.task.trim() }
+        if (raw.isNotEmpty()) {
+            splitCommaTokens(raw).forEach { token ->
+                fromTasks.add(token)
+            }
         }
     }
     if (fromTasks.isNotEmpty()) return fromTasks.toList()
@@ -180,6 +182,9 @@ internal fun buildWeeklyRoutinesFromDayPlan(
         }
         val endHour = if (slotStartHour < 23) slotStartHour + 1 else 23
         val endMinute = if (slotStartHour < 23) 0 else 59
+        val primaryColorSource = splitCommaTokens(cat).firstOrNull()
+            ?: splitCommaTokens(task).firstOrNull()
+            ?: cat.ifEmpty { task }
         result.add(
             WeeklyRoutineItem(
                 content = label,
@@ -189,7 +194,7 @@ internal fun buildWeeklyRoutinesFromDayPlan(
                 startMinute = 0,
                 endHour = endHour,
                 endMinute = endMinute,
-                colorHex = subjectColorHexForName(cat.ifEmpty { task })
+                colorHex = subjectColorHexForName(primaryColorSource)
             )
         )
         slotStartHour++

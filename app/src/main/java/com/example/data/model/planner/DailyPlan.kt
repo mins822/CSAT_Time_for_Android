@@ -32,12 +32,37 @@ data class DailyPlanEntity(
     val updatedAt: Long = 0L
 )
 
+/**
+ * 일일 플랜 할 일(TASK) 칸에 담긴 개별 항목의 데이터 레벨 구조화 정보.
+ *
+ * 진도 관리에서는 시리즈·시즌을 한 자료 안에 묶어 관리하지만,
+ * 일일 플랜에서는 시즌 단위(`seasonId`, `seasonName`)와 연계 강좌·교재
+ * (`materialId`, `linkedMaterialId`, `isCombinedCourseBook`)를 개별 엔트리로 분리해 보관합니다.
+ */
+data class DayTaskEntry(
+    val materialId: String = "",
+    val linkedMaterialId: String? = null,
+    val linkedMaterialIds: List<String> = emptyList(),
+    val seasonId: String? = null,
+    val linkedSeasonId: String? = null,
+    val seasonName: String = "",
+    val displayTitle: String = "",
+    val materialType: String = "",
+    val isCombinedCourseBook: Boolean = false
+) {
+    /** 연계된 모든 교재/자료 ID 목록 (단일 `linkedMaterialId`와 다중 `linkedMaterialIds` 통합) */
+    val allLinkedMaterialIds: List<String>
+        get() = (listOfNotNull(linkedMaterialId?.takeIf { it.isNotBlank() }) +
+            linkedMaterialIds.filter { it.isNotBlank() }).distinct()
+}
+
 data class DayTask(
     val category: String = "",
     val task: String = "",
-    val done: Boolean = false
+    val done: Boolean = false,
+    val entries: List<DayTaskEntry> = emptyList()
 ) {
-    val isBlank: Boolean get() = category.isBlank() && task.isBlank() && !done
+    val isBlank: Boolean get() = category.isBlank() && task.isBlank() && !done && entries.isEmpty()
 }
 
 data class DayResolution(
@@ -152,12 +177,31 @@ data class DayPlan(
         fun encodeTasks(tasks: List<DayTask>): String {
             val arr = JSONArray()
             tasks.forEach { t ->
-                arr.put(
-                    JSONObject()
-                        .put("c", t.category)
-                        .put("t", t.task)
-                        .put("d", t.done)
-                )
+                val obj = JSONObject()
+                    .put("c", t.category)
+                    .put("t", t.task)
+                    .put("d", t.done)
+                if (t.entries.isNotEmpty()) {
+                    val entriesArr = JSONArray()
+                    t.entries.forEach { entry ->
+                        val entryObj = JSONObject()
+                            .put("mid", entry.materialId)
+                            .put("sn", entry.seasonName)
+                            .put("dt", entry.displayTitle)
+                            .put("mt", entry.materialType)
+                            .put("cb", entry.isCombinedCourseBook)
+                        val allLinked = entry.allLinkedMaterialIds
+                        allLinked.firstOrNull()?.let { entryObj.put("lmid", it) }
+                        if (allLinked.size > 1) {
+                            entryObj.put("lmids", JSONArray(allLinked))
+                        }
+                        entry.seasonId?.takeIf { it.isNotBlank() }?.let { entryObj.put("sid", it) }
+                        entry.linkedSeasonId?.takeIf { it.isNotBlank() }?.let { entryObj.put("lsid", it) }
+                        entriesArr.put(entryObj)
+                    }
+                    obj.put("e", entriesArr)
+                }
+                arr.put(obj)
             }
             return arr.toString()
         }
@@ -167,10 +211,38 @@ data class DayPlan(
                 val arr = JSONArray(json)
                 List(arr.length()) { i ->
                     val o = arr.getJSONObject(i)
+                    val entriesArr = o.optJSONArray("e")
+                    val entries = if (entriesArr != null) {
+                        List(entriesArr.length()) { idx ->
+                            val eo = entriesArr.getJSONObject(idx)
+                            val primaryLinkedId = eo.optString("lmid", "").takeIf { it.isNotBlank() }
+                            val multiLinkedArr = eo.optJSONArray("lmids")
+                            val linkedIds = if (multiLinkedArr != null) {
+                                List(multiLinkedArr.length()) { j -> multiLinkedArr.optString(j, "") }
+                                    .filter { it.isNotBlank() }
+                            } else {
+                                listOfNotNull(primaryLinkedId)
+                            }
+                            DayTaskEntry(
+                                materialId = eo.optString("mid", ""),
+                                linkedMaterialId = primaryLinkedId ?: linkedIds.firstOrNull(),
+                                linkedMaterialIds = linkedIds,
+                                seasonId = eo.optString("sid", "").takeIf { it.isNotBlank() },
+                                linkedSeasonId = eo.optString("lsid", "").takeIf { it.isNotBlank() },
+                                seasonName = eo.optString("sn", ""),
+                                displayTitle = eo.optString("dt", ""),
+                                materialType = eo.optString("mt", ""),
+                                isCombinedCourseBook = eo.optBoolean("cb", false)
+                            )
+                        }
+                    } else {
+                        emptyList()
+                    }
                     DayTask(
                         category = o.optString("c", ""),
                         task = o.optString("t", ""),
-                        done = o.optBoolean("d", false)
+                        done = o.optBoolean("d", false),
+                        entries = entries
                     )
                 }
             }.getOrDefault(emptyList())

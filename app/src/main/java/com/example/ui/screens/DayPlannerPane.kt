@@ -200,10 +200,22 @@ internal fun DayPlannerPane(
                 DayPlannerMaterialOption(
                     id = it.id,
                     title = it.title.trim(),
-                    isLecture = it.materialType == MaterialType.COURSE,
+                    materialType = it.materialType,
                     institution = it.institution,
                     instructor = it.instructor,
-                    subjectIds = it.selectedSubjectIds
+                    subjectIds = it.selectedSubjectIds,
+                    linkedMaterialIds = it.linkedMaterialIds,
+                    titleLinkedSourceId = it.titleLinkedSourceId,
+                    seasons = it.seriesConfig
+                        ?.activeSeasons
+                        .orEmpty()
+                        .map { season ->
+                            DayPlannerSeasonOption(
+                                id = season.id,
+                                name = season.name,
+                                totalUnits = season.safeTotalUnits
+                            )
+                        }
                 )
             }
     }
@@ -902,8 +914,12 @@ private fun TaskTable(
 ) {
     val colors = LocalPaperPalette.current
     val focusManager = LocalFocusManager.current
+    val isKo = isKoreanLocale()
     val lectureLabel = tr("강좌", "Course")
     val bookLabel = tr("교재", "Book")
+    val selfStudyLabel = tr("자율 학습", "Self Study")
+    val firstRowCategoryHint = tr("과목 (, 구분)", "Subjects (,)")
+    val firstRowTaskHint = tr("강좌·교재·할 일 (, 구분)", "Courses, books, tasks (,)")
     val categoryRequesters = remember(plan.tasks.size) { List(plan.tasks.size) { FocusRequester() } }
     val taskRequesters = remember(plan.tasks.size) { List(plan.tasks.size) { FocusRequester() } }
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_tasks")) {
@@ -934,7 +950,9 @@ private fun TaskTable(
                 subjectOptions,
                 materialOptions,
                 lectureLabel,
-                bookLabel
+                bookLabel,
+                selfStudyLabel,
+                isKo
             ) {
                 filterMaterialSuggestions(
                     query = item.task,
@@ -942,7 +960,9 @@ private fun TaskTable(
                     subjects = subjectOptions,
                     materials = materialOptions,
                     lectureLabel = lectureLabel,
-                    bookLabel = bookLabel
+                    bookLabel = bookLabel,
+                    selfStudyLabel = selfStudyLabel,
+                    isKo = isKo
                 )
             }
             Row(
@@ -954,6 +974,7 @@ private fun TaskTable(
                     onValueChange = { v -> viewModel.updateTask(plan.planIndex, index) { it.copy(category = v) } },
                     suggestions = categorySuggestions,
                     popupTagPrefix = "day_planner_category_${plan.planIndex}_$index",
+                    placeholder = if (index == 0) firstRowCategoryHint else "",
                     enabled = enabled,
                     focusRequester = categoryRequesters[index],
                     imeAction = ImeAction.Next,
@@ -963,14 +984,27 @@ private fun TaskTable(
                     } else {
                         null
                     },
+                    onSuggestionSelected = { suggestion ->
+                        val next = applyCategorySuggestion(item.category, suggestion)
+                        viewModel.updateTask(plan.planIndex, index) { it.copy(category = next) }
+                        next
+                    },
                     modifier = Modifier.weight(0.3f).padding(horizontal = 2.dp).testTag("day_planner_category_$index")
                 )
                 Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(colors.line))
                 AutocompletePaperField(
                     value = item.task,
-                    onValueChange = { v -> viewModel.updateTask(plan.planIndex, index) { it.copy(task = v) } },
+                    onValueChange = { v ->
+                        viewModel.updateTask(plan.planIndex, index) { current ->
+                            current.copy(
+                                task = v,
+                                entries = syncTaskEntriesWithText(v, current.entries)
+                            )
+                        }
+                    },
                     suggestions = taskSuggestions,
                     popupTagPrefix = "day_planner_task_${plan.planIndex}_$index",
+                    placeholder = if (index == 0) firstRowTaskHint else "",
                     enabled = enabled,
                     focusRequester = taskRequesters[index],
                     imeAction = if (index < plan.tasks.lastIndex) ImeAction.Next else ImeAction.Done,
@@ -982,6 +1016,36 @@ private fun TaskTable(
                         }
                     },
                     onMovePrevious = { runCatching { categoryRequesters[index].requestFocus() } },
+                    onSuggestionSelected = { suggestion ->
+                        val updated = applyTaskSuggestion(
+                            currentText = item.task,
+                            currentEntries = item.entries,
+                            suggestion = suggestion,
+                            materials = materialOptions,
+                            lectureLabel = lectureLabel,
+                            bookLabel = bookLabel,
+                            selfStudyLabel = selfStudyLabel,
+                            isKo = isKo
+                        )
+                        viewModel.updateTask(plan.planIndex, index) {
+                            it.copy(task = updated.text, entries = updated.entries)
+                        }
+                        updated.text
+                    },
+                    onCommit = {
+                        viewModel.updateTask(plan.planIndex, index) { current ->
+                            val consolidated = consolidateTaskCellFromText(
+                                currentText = current.task,
+                                currentEntries = current.entries,
+                                materials = materialOptions,
+                                lectureLabel = lectureLabel,
+                                bookLabel = bookLabel,
+                                selfStudyLabel = selfStudyLabel,
+                                isKo = isKo
+                            )
+                            current.copy(task = consolidated.text, entries = consolidated.entries)
+                        }
+                    },
                     modifier = Modifier.weight(0.7f).padding(start = 10.dp, end = 2.dp).testTag("day_planner_task_$index")
                 )
                 PaperCheckBox(
