@@ -40,17 +40,26 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.filled.LibraryBooks
 import androidx.compose.material.icons.automirrored.filled.MenuBook
+import androidx.compose.material.icons.filled.AccountBalance
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.AddCircleOutline
 import androidx.compose.material.icons.filled.ArrowDownward
 import androidx.compose.material.icons.filled.ArrowUpward
+import androidx.compose.material.icons.filled.Calculate
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.ExpandLess
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.PlayCircleOutline
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.School
+import androidx.compose.material.icons.filled.Science
+import androidx.compose.material.icons.filled.Translate
+import androidx.compose.material.icons.filled.Work
 import androidx.compose.material3.Button
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -97,6 +106,9 @@ import com.example.data.model.subject.computeOverallSubjectSummary
 import com.example.data.model.subject.computeSubjectStatisticsFor
 import com.example.data.repository.SubjectManagementRepository
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.theme.ClothTier
+import com.example.ui.theme.GlassTokens
+import com.example.ui.utils.ViscoelasticAnimatedVisibility
 import com.example.ui.utils.ViscoelasticRippleIndication
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
@@ -145,6 +157,10 @@ internal fun SubjectManagementPane(
     var addMode by rememberSaveable { mutableStateOf(SubjectAddMode.CURRICULUM) }
     var showInactiveSubjects by rememberSaveable { mutableStateOf(false) }
     var detailSubjectId by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(repository) {
+        repository.ensureDefault2015CsatSubjects()
+    }
 
     LaunchedEffect(initialSubjectId) {
         if (!initialSubjectId.isNullOrBlank()) {
@@ -497,15 +513,26 @@ private fun SubjectOverviewSection(
             records = allLearningRecords
         )
     }
+    val studiedSubjectCount = remember(materialsById, allRelations) {
+        val fromMaterials = materialsById.values
+            .flatMap { it.selectedSubjectIds }
+            .filter { it.isNotBlank() }
+        val fromRelations = allRelations
+            .asSequence()
+            .filter { it.materialId in materialsById && it.subjectId.isNotBlank() }
+            .map { it.subjectId }
+        (fromMaterials + fromRelations).toSet().size
+    }
     val visibleSubjects = remember(allSubjects, showInactive) {
         if (showInactive) allSubjects else allSubjects.filter { it.isActive }
     }
     val inactiveCount = remember(allSubjects) { allSubjects.count { !it.isActive } }
 
     Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-        // 1. 전체 과목 요약 카드 (평균 진도율 미사용, 실제 자료 수·누적 시간·최근 활동 중심)
+        // 1. 전체 과목 요약 카드 (학습 과목 / 누적 시간 2분할)
         SubjectOverallSummaryCard(
             summary = summary,
+            studiedSubjectCount = studiedSubjectCount,
             materialsById = materialsById,
             isKo = isKo,
             cardShape = cardShape
@@ -691,17 +718,24 @@ private fun SubjectOverviewSection(
                 }
             }
         } else {
-            visibleSubjects.forEachIndexed { idx, subject ->
-                val stats = remember(
-                    subject.id,
-                    allChapters,
-                    allChapterProgress,
-                    allRelations,
-                    materialsById,
-                    allLearningRecords
-                ) {
-                    computeSubjectStatisticsFor(
-                        subjectId = subject.id,
+            // 5. 전체 서비스 스타일 영역 범주 카드 (국어4 → 수학5 → 영어단일 → 한국사단일 → 과탐8 → 사탐9)
+            val subjectsByArea = remember(visibleSubjects) {
+                visibleSubjects.groupBy { it.examArea ?: ExamAreaId.KOREAN }
+            }
+            val orderedAreas = remember(subjectsByArea) {
+                SubjectDisplayAreaOrder.filter { subjectsByArea[it].orEmpty().isNotEmpty() }
+            }
+            val statsBySubjectId = remember(
+                visibleSubjects,
+                allChapters,
+                allChapterProgress,
+                allRelations,
+                materialsById,
+                allLearningRecords
+            ) {
+                visibleSubjects.associate { subj ->
+                    subj.id to computeSubjectStatisticsFor(
+                        subjectId = subj.id,
                         chapters = allChapters,
                         chapterProgressList = allChapterProgress,
                         relations = allRelations,
@@ -709,17 +743,72 @@ private fun SubjectOverviewSection(
                         records = allLearningRecords
                     )
                 }
-                SubjectListCard(
-                    subject = subject,
-                    stats = stats,
-                    canMoveUp = idx > 0,
-                    canMoveDown = idx < visibleSubjects.lastIndex,
-                    onClick = { onOpenSubjectDetail(subject) },
-                    onMoveUp = { onMoveSubject(subject.id, true) },
-                    onMoveDown = { onMoveSubject(subject.id, false) },
-                    isKo = isKo,
-                    cardShape = cardShape
+            }
+            val linkedCountByArea = remember(subjectsByArea, allRelations, materialsById) {
+                subjectsByArea.mapValues { (_, areaSubjects) ->
+                    val subjectIds = areaSubjects.mapTo(hashSetOf()) { it.id }
+                    val fromRelations = allRelations
+                        .asSequence()
+                        .filter { it.subjectId in subjectIds && it.materialId in materialsById }
+                        .map { it.materialId }
+                    val fromMaterials = materialsById.values
+                        .asSequence()
+                        .filter { mat -> mat.selectedSubjectIds.any { it in subjectIds } }
+                        .map { it.id }
+                    (fromRelations + fromMaterials).toSet().size
+                }
+            }
+            var expandedAreas by rememberSaveable {
+                mutableStateOf(
+                    SubjectDisplayAreaOrder.map { it.name }.toSet()
                 )
+            }
+
+            orderedAreas.forEach { area ->
+                val areaSubjects = subjectsByArea[area].orEmpty()
+                val areaLinkedCount = linkedCountByArea[area] ?: 0
+                val isSingleCardArea =
+                    (area == ExamAreaId.ENGLISH || area == ExamAreaId.KOREAN_HISTORY) && areaSubjects.size == 1
+
+                if (isSingleCardArea) {
+                    val singleSubject = areaSubjects.first()
+                    val singleStats = statsBySubjectId[singleSubject.id] ?: computeSubjectStatisticsFor(
+                        subjectId = singleSubject.id,
+                        chapters = allChapters,
+                        chapterProgressList = allChapterProgress,
+                        relations = allRelations,
+                        materialsById = materialsById,
+                        records = allLearningRecords
+                    )
+                    SubjectSingleAreaCard(
+                        area = area,
+                        subject = singleSubject,
+                        stats = singleStats,
+                        linkedMaterialCount = areaLinkedCount,
+                        isKo = isKo,
+                        cardShape = cardShape,
+                        onClick = { onOpenSubjectDetail(singleSubject) }
+                    )
+                } else {
+                    val isExpanded = area.name in expandedAreas
+                    SubjectAreaGroupCard(
+                        area = area,
+                        subjects = areaSubjects,
+                        statsBySubjectId = statsBySubjectId,
+                        linkedMaterialCount = areaLinkedCount,
+                        isExpanded = isExpanded,
+                        isKo = isKo,
+                        cardShape = cardShape,
+                        onToggleExpand = {
+                            expandedAreas = if (isExpanded) {
+                                expandedAreas - area.name
+                            } else {
+                                expandedAreas + area.name
+                            }
+                        },
+                        onClickSubject = onOpenSubjectDetail
+                    )
+                }
             }
         }
     }
@@ -729,6 +818,7 @@ private fun SubjectOverviewSection(
 @Composable
 private fun SubjectOverallSummaryCard(
     summary: SubjectManagementSummary,
+    studiedSubjectCount: Int,
     materialsById: Map<String, LearningMaterialItem>,
     isKo: Boolean,
     cardShape: Shape
@@ -752,20 +842,23 @@ private fun SubjectOverallSummaryCard(
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.SpaceEvenly,
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 SubjectMetricColumn(
-                    label = tr("등록 과목", "Subjects"),
-                    value = "${summary.activeSubjectCount}"
+                    label = tr("학습 과목", "Studied Subjects"),
+                    value = "$studiedSubjectCount",
+                    modifier = Modifier.weight(1f)
                 )
-                SubjectMetricColumn(
-                    label = tr("연결 자료", "Linked"),
-                    value = "${summary.totalLinkedMaterialCount}"
+                Box(
+                    modifier = Modifier
+                        .width(1.dp)
+                        .height(36.dp)
+                        .background(colorScheme.outlineVariant.copy(alpha = 0.45f))
                 )
                 SubjectMetricColumn(
                     label = tr("누적 시간", "Study Time"),
-                    value = formatSubjectDuration(summary.totalStudyDurationSeconds, isKo)
+                    value = formatSubjectDuration(summary.totalStudyDurationSeconds, isKo),
+                    modifier = Modifier.weight(1f)
                 )
             }
 
@@ -819,8 +912,15 @@ private fun SubjectOverallSummaryCard(
 }
 
 @Composable
-private fun SubjectMetricColumn(label: String, value: String) {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+private fun SubjectMetricColumn(
+    label: String,
+    value: String,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
         Text(
             text = value,
             style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
@@ -831,6 +931,351 @@ private fun SubjectMetricColumn(label: String, value: String) {
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+    }
+}
+
+private val SubjectDisplayAreaOrder: List<ExamAreaId> = listOf(
+    ExamAreaId.KOREAN,
+    ExamAreaId.MATH,
+    ExamAreaId.ENGLISH,
+    ExamAreaId.KOREAN_HISTORY,
+    ExamAreaId.SCIENCE_INQUIRY,
+    ExamAreaId.SOCIAL_INQUIRY,
+    ExamAreaId.VOCATIONAL_INQUIRY
+)
+
+private fun examAreaIcon(area: ExamAreaId): androidx.compose.ui.graphics.vector.ImageVector =
+    when (area) {
+        ExamAreaId.KOREAN -> Icons.AutoMirrored.Filled.MenuBook
+        ExamAreaId.MATH -> Icons.Filled.Calculate
+        ExamAreaId.ENGLISH -> Icons.Filled.Translate
+        ExamAreaId.KOREAN_HISTORY -> Icons.Filled.AccountBalance
+        ExamAreaId.SCIENCE_INQUIRY -> Icons.Filled.Science
+        ExamAreaId.SOCIAL_INQUIRY -> Icons.Filled.Public
+        ExamAreaId.VOCATIONAL_INQUIRY -> Icons.Filled.Work
+    }
+
+@Composable
+private fun LinkedMaterialCountBadge(count: Int, isKo: Boolean) {
+    val colorScheme = MaterialTheme.colorScheme
+    Surface(
+        shape = CircleShape,
+        color = if (count > 0) {
+            colorScheme.primary.copy(alpha = 0.14f)
+        } else {
+            colorScheme.surfaceVariant.copy(alpha = 0.55f)
+        }
+    ) {
+        Text(
+            text = if (isKo) "${count}개" else "$count",
+            style = MaterialTheme.typography.labelMedium.copy(
+                fontWeight = if (count > 0) FontWeight.Bold else FontWeight.Medium
+            ),
+            color = if (count > 0) colorScheme.primary else colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
+private fun SubjectAreaGroupCard(
+    area: ExamAreaId,
+    subjects: List<UserSubjectEntity>,
+    statsBySubjectId: Map<String, SubjectStatistics>,
+    linkedMaterialCount: Int,
+    isExpanded: Boolean,
+    isKo: Boolean,
+    cardShape: Shape,
+    onToggleExpand: () -> Unit,
+    onClickSubject: (UserSubjectEntity) -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
+    val iconCircleBg = GlassTokens.subTile(isDark, isSelected = true)
+
+    SettingsClothCard(
+        id = "subject_area_section_${area.name}",
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("subject_area_section_${area.name}"),
+        shape = cardShape,
+        clothShape = ClothLiftShape.RoundedRect(40.dp),
+        lift = ClothTier.LIFT_CARD,
+        verticalSplitStretch = true,
+        verticalArrangement = Arrangement.Top
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(24.dp))
+                    .clickable(onClick = onToggleExpand)
+                    .padding(vertical = 4.dp)
+                    .testTag("subject_area_header_${area.name}"),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(42.dp)
+                            .clip(CircleShape)
+                            .background(iconCircleBg),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            imageVector = examAreaIcon(area),
+                            contentDescription = null,
+                            tint = colorScheme.primary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.width(14.dp))
+                    Column {
+                        Text(
+                            text = if (isKo) area.titleKo else area.titleEn,
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            color = colorScheme.onSurface,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tr("${subjects.size}개 과목", "${subjects.size} subjects"),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    LinkedMaterialCountBadge(count = linkedMaterialCount, isKo = isKo)
+                    Icon(
+                        imageVector = if (isExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                        contentDescription = if (isExpanded) tr("접기", "Collapse") else tr("펼치기", "Expand"),
+                        tint = colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+
+            ViscoelasticAnimatedVisibility(
+                visible = isExpanded,
+                expandHeight = true
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(top = 14.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    subjects.forEach { subject ->
+                        val stats = statsBySubjectId[subject.id]
+                        SubjectAreaChildTile(
+                            subject = subject,
+                            stats = stats,
+                            isKo = isKo,
+                            onClick = { onClickSubject(subject) }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubjectAreaChildTile(
+    subject: UserSubjectEntity,
+    stats: SubjectStatistics?,
+    isKo: Boolean,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val linkedCount = stats?.totalMaterialCount ?: 0
+    val subtitleText = buildString {
+        if (stats != null && linkedCount > 0) {
+            append(
+                tr(
+                    "강좌 ${stats.courseCount} · 교재 ${stats.bookCount} · 자율 ${stats.selfStudyCount}",
+                    "Courses ${stats.courseCount} · Books ${stats.bookCount} · Self ${stats.selfStudyCount}"
+                )
+            )
+        } else {
+            append(tr("연결된 교재/강의 없음", "No linked materials"))
+        }
+        if (stats != null && stats.totalDurationSeconds > 0L) {
+            append(" · ")
+            append(formatSubjectDuration(stats.totalDurationSeconds, isKo))
+        }
+        if (!subject.isActive) {
+            append(" · ")
+            append(tr("비활성", "Inactive"))
+        }
+    }
+
+    SettingsClothSubTile(
+        id = "subject_subtile_${subject.id}",
+        onClick = onClick,
+        shape = RoundedCornerShape(24.dp),
+        clothShape = ClothLiftShape.RoundedRect(24.dp),
+        lift = ClothTier.LIFT_ROW_RESTING,
+        selectedLift = ClothTier.LIFT_ROW_SELECTED,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp)
+            .testTag("subject_item_card_${subject.id}")
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Column(
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(end = 10.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp)
+            ) {
+                Text(
+                    text = subject.effectiveName,
+                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                    color = if (subject.isActive) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Text(
+                    text = subtitleText,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                LinkedMaterialCountBadge(count = linkedCount, isKo = isKo)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = tr("과목 상세 열기", "Open Subject Detail"),
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(18.dp)
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun SubjectSingleAreaCard(
+    area: ExamAreaId,
+    subject: UserSubjectEntity,
+    stats: SubjectStatistics,
+    linkedMaterialCount: Int,
+    isKo: Boolean,
+    cardShape: Shape,
+    onClick: () -> Unit
+) {
+    val colorScheme = MaterialTheme.colorScheme
+    val isDark = colorScheme.background.luminance() < 0.5f
+    val iconCircleBg = GlassTokens.subTile(isDark, isSelected = true)
+    val subtitleText = buildString {
+        if (linkedMaterialCount > 0) {
+            append(
+                tr(
+                    "강좌 ${stats.courseCount} · 교재 ${stats.bookCount} · 자율 ${stats.selfStudyCount}",
+                    "Courses ${stats.courseCount} · Books ${stats.bookCount} · Self ${stats.selfStudyCount}"
+                )
+            )
+        } else {
+            append(tr("연결된 교재/강의 없음", "No linked materials"))
+        }
+        if (stats.totalDurationSeconds > 0L) {
+            append(" · ")
+            append(formatSubjectDuration(stats.totalDurationSeconds, isKo))
+        }
+    }
+
+    SettingsClothCard(
+        id = "subject_single_card_${subject.id}",
+        onClick = onClick,
+        modifier = Modifier
+            .fillMaxWidth()
+            .testTag("subject_item_card_${subject.id}"),
+        shape = cardShape,
+        clothShape = ClothLiftShape.RoundedRect(40.dp),
+        lift = ClothTier.LIFT_CARD,
+        verticalArrangement = Arrangement.Center
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier.weight(1f)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(42.dp)
+                        .clip(CircleShape)
+                        .background(iconCircleBg),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = examAreaIcon(area),
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                    Text(
+                        text = subject.effectiveName,
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                        color = if (subject.isActive) colorScheme.onSurface else colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Text(
+                        text = subtitleText,
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.width(8.dp))
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                LinkedMaterialCountBadge(count = linkedMaterialCount, isKo = isKo)
+                Icon(
+                    imageVector = Icons.AutoMirrored.Filled.KeyboardArrowRight,
+                    contentDescription = tr("과목 상세 열기", "Open Subject Detail"),
+                    tint = colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
+        }
     }
 }
 

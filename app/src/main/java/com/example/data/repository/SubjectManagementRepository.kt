@@ -17,6 +17,8 @@ import com.example.data.model.subject.LearningRecordSourceType
 import com.example.data.model.subject.LearningRecordSubjectEntity
 import com.example.data.model.subject.MaterialRelationType
 import com.example.data.model.subject.MigrationQuarantineEntity
+import com.example.data.model.subject.MigrationStateEntity
+import com.example.data.model.subject.MigrationStateStatus
 import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.StudyPlanItemEntity
 import com.example.data.model.subject.StudyPlanItemProgress
@@ -37,6 +39,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -57,6 +61,7 @@ class SubjectManagementRepository(
     ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
+    private val defaultSeedMutex = Mutex()
 
     val allSubjects: Flow<List<UserSubjectEntity>> = dao.observeAllSubjects()
     val activeSubjects: Flow<List<UserSubjectEntity>> = dao.observeActiveSubjects()
@@ -121,8 +126,73 @@ class SubjectManagementRepository(
         dao.observeStudyPlanItemsByPlan(planId)
 
     // =========================================================================
-    // 1. 과목 구성 관리 (표준 교육과정 추가 / 사용자 정의 추가 / 진도 관리에서 가져오기)
+    // 1. 과목 구성 관리 (2015 개정 수능 전 과목 기본 등록 / 표준 교육과정 / 사용자 정의 / 진도 관리 연동)
     // =========================================================================
+
+    /**
+     * 2015 개정 교육과정 수능 기본 6개 영역 28개 과목을 최초 1회 자동 등록합니다.
+     * - 순서: 국어(4) → 수학(5) → 영어(1) → 한국사(1) → 과학탐구(8) → 사회탐구(9)
+     * - 이미 존재하는 과목(사용자 수정·비활성화 포함)이나 커스텀 과목은 덮어쓰지 않고 보존합니다.
+     */
+    suspend fun ensureDefault2015CsatSubjects(): Int = defaultSeedMutex.withLock {
+        val existingSubjects = dao.getAllSubjectsOnce()
+        val alreadySeeded = dao.getMigrationState(DEFAULT_2015_CSAT_SEED_KEY) != null
+        if (alreadySeeded && existingSubjects.isNotEmpty()) return@withLock 0
+
+        val existingIds = existingSubjects
+            .flatMap { listOfNotNull(it.id, it.curriculumSubjectId) }
+            .toHashSet()
+        val templatesByArea = ExtendedCurriculumCatalog.subjects2015.groupBy { it.area }
+        val orderedTemplates = DEFAULT_2015_CSAT_AREA_ORDER.flatMap { area ->
+            templatesByArea[area].orEmpty()
+        }
+
+        val now = System.currentTimeMillis()
+        var nextOrder = dao.getMaxSubjectSortOrder() + 1
+        var addedCount = 0
+
+        for (template in orderedTemplates) {
+            if (template.subjectId in existingIds) continue
+            val subject = UserSubjectEntity(
+                id = template.subjectId,
+                curriculumSubjectId = template.subjectId,
+                areaId = template.area.name,
+                name = template.titleKo,
+                displayName = null,
+                curriculumId = CurriculumVersionId.KR_2015.id,
+                sortOrder = nextOrder++,
+                isActive = true,
+                createdAt = now,
+                updatedAt = now
+            )
+            val chapters = template.chapters.mapIndexed { idx, ch ->
+                SubjectChapterEntity(
+                    id = ch.id,
+                    subjectId = subject.id,
+                    curriculumChapterId = ch.id,
+                    parentId = ch.parentId,
+                    name = ch.nameKo,
+                    level = ch.level,
+                    sortOrder = idx,
+                    isActive = true
+                )
+            }
+            dao.insertSubjectWithChapters(subject, chapters)
+            syncRelationsForSubjectFromProgress(subject.id)
+            existingIds.add(template.subjectId)
+            addedCount++
+        }
+
+        dao.upsertMigrationState(
+            MigrationStateEntity(
+                key = DEFAULT_2015_CSAT_SEED_KEY,
+                status = MigrationStateStatus.COMPLETED,
+                migratedCount = addedCount,
+                updatedAt = now
+            )
+        )
+        addedCount
+    }
 
     suspend fun addSubjectFromCurriculum(
         version: CurriculumVersionId,
@@ -749,5 +819,16 @@ class SubjectManagementRepository(
                 )
             }.sortedByDescending { it.linkedMaterialCount }
         }
+
+        private const val DEFAULT_2015_CSAT_SEED_KEY = "default_2015_csat_subjects_v1"
+
+        private val DEFAULT_2015_CSAT_AREA_ORDER: List<ExamAreaId> = listOf(
+            ExamAreaId.KOREAN,
+            ExamAreaId.MATH,
+            ExamAreaId.ENGLISH,
+            ExamAreaId.KOREAN_HISTORY,
+            ExamAreaId.SCIENCE_INQUIRY,
+            ExamAreaId.SOCIAL_INQUIRY
+        )
     }
 }

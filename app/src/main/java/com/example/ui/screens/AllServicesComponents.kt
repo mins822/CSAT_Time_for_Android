@@ -522,10 +522,7 @@ internal fun LearningManagementPlaceholderPane(
                 onOpenProgressManagement = onOpenProgressManagement,
                 onOpenStudyRecords = onOpenStudyRecords,
                 onOpenYearPlanner = { com.example.ui.AllServicesActivityLauncher.launchYearPlanner(hostContext) },
-                onOpenWeeklyRoutine = { com.example.ui.AllServicesActivityLauncher.launchWeeklyRoutine(hostContext) },
-                onOpenDayPlanner = { date ->
-                    com.example.ui.AllServicesActivityLauncher.launchDayPlanner(hostContext, date.epochDay)
-                }
+                onOpenWeeklyRoutine = { com.example.ui.AllServicesActivityLauncher.launchWeeklyRoutine(hostContext) }
             )
         }
         LearningManagementItemId.SUBJECT_MANAGEMENT -> {

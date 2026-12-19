@@ -142,19 +142,24 @@ internal fun StudyPlanPane(
     onOpenWeeklyRoutine: (() -> Unit)? = null,
     onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null
 ) {
-    val hostContext = LocalContext.current
     var modeName by rememberSaveable { mutableStateOf(StudyPlanMode.LIST.name) }
     val activeMode = remember(modeName) {
-        StudyPlanMode.entries
-            .firstOrNull { it.name == modeName && it != StudyPlanMode.DAY }
-            ?: StudyPlanMode.LIST
+        StudyPlanMode.entries.firstOrNull { it.name == modeName } ?: StudyPlanMode.LIST
+    }
+    // 일일 플래너가 보여 줄 날짜(epochDay). 연간/주간에서 날짜를 탭하면 이 값을 바꾸고 일일 탭으로 전환합니다.
+    var dayEpoch by rememberSaveable {
+        mutableStateOf(com.example.data.model.planner.PlannerDate.today().epochDay)
+    }
+    val dayDate = remember(dayEpoch) {
+        com.example.data.model.planner.PlannerDate.fromEpochDay(dayEpoch)
     }
     val openDayPlanner: (com.example.data.model.planner.PlannerDate) -> Unit = { date ->
         val external = onOpenDayPlanner
         if (external != null) {
             external(date)
         } else {
-            com.example.ui.AllServicesActivityLauncher.launchDayPlanner(hostContext, date.epochDay)
+            dayEpoch = date.epochDay
+            modeName = StudyPlanMode.DAY.name
         }
     }
 
@@ -194,13 +199,7 @@ internal fun StudyPlanPane(
                         } else {
                             Color.Transparent
                         },
-                        onClick = {
-                            if (mode == StudyPlanMode.DAY) {
-                                openDayPlanner(com.example.data.model.planner.PlannerDate.today())
-                            } else {
-                                modeName = mode.name
-                            }
-                        },
+                        onClick = { modeName = mode.name },
                         modifier = Modifier
                             .weight(1f)
                             .heightIn(min = 48.dp)
@@ -239,7 +238,8 @@ internal fun StudyPlanPane(
                 contentHorizontalPadding = contentHorizontalPadding,
                 onOpenSubjectManagement = onOpenSubjectManagement,
                 onOpenProgressManagement = onOpenProgressManagement,
-                onOpenStudyRecords = onOpenStudyRecords
+                onOpenStudyRecords = onOpenStudyRecords,
+                onOpenDailyPlan = { openDayPlanner(com.example.data.model.planner.PlannerDate.today()) }
             )
             StudyPlanMode.YEAR -> YearPlannerPane(
                 contentHorizontalPadding = contentHorizontalPadding,
@@ -251,7 +251,11 @@ internal fun StudyPlanPane(
                 onOpenDayPlanner = openDayPlanner,
                 onOpenStandalone = onOpenWeeklyRoutine
             )
-            StudyPlanMode.DAY -> Unit
+            StudyPlanMode.DAY -> DayPlannerPane(
+                date = dayDate,
+                onDateChange = { dayEpoch = it.epochDay },
+                contentHorizontalPadding = contentHorizontalPadding
+            )
         }
     }
 }
@@ -268,7 +272,8 @@ internal fun StudyPlanListPane(
     contentHorizontalPadding: Dp = 0.dp,
     onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,
     onOpenProgressManagement: (() -> Unit)? = null,
-    onOpenStudyRecords: (() -> Unit)? = null
+    onOpenStudyRecords: (() -> Unit)? = null,
+    onOpenDailyPlan: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -370,8 +375,12 @@ internal fun StudyPlanListPane(
                     }
                     Button(
                         onClick = {
-                            editingPlan = null
-                            showPlanEditor = true
+                            if (onOpenDailyPlan != null) {
+                                onOpenDailyPlan()
+                            } else {
+                                editingPlan = null
+                                showPlanEditor = true
+                            }
                         },
                         shape = CircleShape,
                         modifier = Modifier

@@ -38,9 +38,6 @@ class StudyPlanActivity : ComponentActivity() {
                     },
                     onOpenWeeklyRoutine = {
                         AllServicesActivityLauncher.launchWeeklyRoutine(this)
-                    },
-                    onOpenDayPlanner = { date ->
-                        AllServicesActivityLauncher.launchDayPlanner(this, date.epochDay)
                     }
                 )
             }

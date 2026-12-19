@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -38,8 +39,10 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
@@ -55,6 +58,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
@@ -74,10 +78,12 @@ import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
 import com.example.data.model.planner.DayPlan
 import com.example.data.model.planner.PlannerDate
+import com.example.data.model.progress.MaterialType
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.features.planner.DayPlannerViewModel
 import com.example.ui.theme.ClothTier
@@ -85,18 +91,47 @@ import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import java.util.Locale
 
-/** 노트 앱의 종이 페이지처럼 테마와 무관하게 고정된 용지 색상 (템플릿 SVG 기준) */
-private object PaperColors {
-    val page = Color(0xFFFFFFFF)
-    val ink = Color(0xFF5D5E5B)
-    val text = Color(0xFF2B2C2A)
-    val hint = Color(0xFFB9BBB7)
-    val line = Color(0xFFD4D5D2)
-    val strongLine = Color(0xFFAEB1AD)
-    val headerBg = Color(0xFFF2F2F0)
-    val labelBg = Color(0xFFFAFAF9)
-    val boxStroke = Color(0xFFC5C7C3)
-}
+/** 노트 앱의 종이 페이지 색상 (라이트/다크 모드 자동 대응) */
+internal data class PaperPalette(
+    val isDark: Boolean,
+    val page: Color,
+    val ink: Color,
+    val text: Color,
+    val hint: Color,
+    val line: Color,
+    val strongLine: Color,
+    val headerBg: Color,
+    val labelBg: Color,
+    val boxStroke: Color
+)
+
+internal val LightPaperPalette = PaperPalette(
+    isDark = false,
+    page = Color(0xFFFFFFFF),
+    ink = Color(0xFF5D5E5B),
+    text = Color(0xFF2B2C2A),
+    hint = Color(0xFFB9BBB7),
+    line = Color(0xFFD4D5D2),
+    strongLine = Color(0xFFAEB1AD),
+    headerBg = Color(0xFFF2F2F0),
+    labelBg = Color(0xFFFAFAF9),
+    boxStroke = Color(0xFFC5C7C3)
+)
+
+internal val DarkPaperPalette = PaperPalette(
+    isDark = true,
+    page = Color(0xFF1A1B1E),
+    ink = Color(0xFFA7ABB2),
+    text = Color(0xFFECEEF2),
+    hint = Color(0xFF636872),
+    line = Color(0xFF2F3238),
+    strongLine = Color(0xFF474C56),
+    headerBg = Color(0xFF23252A),
+    labelBg = Color(0xFF1F2126),
+    boxStroke = Color(0xFF525864)
+)
+
+internal val LocalPaperPalette = compositionLocalOf { LightPaperPalette }
 
 /** 과목 순서: 국어, 수학, 영어, 탐구1, 탐구2 (격자 문자 '0'..'4'와 대응) */
 private val SubjectColors = listOf(
@@ -127,14 +162,42 @@ internal fun DayPlannerPane(
     contentHorizontalPadding: Dp = 0.dp
 ) {
     val context = LocalContext.current
-    val repository = remember(context) { AppContainer.get(context).dailyPlanRepository }
+    val appContainer = remember(context) { AppContainer.get(context) }
+    val repository = appContainer.dailyPlanRepository
+    val subjectRepository = appContainer.subjectRepository
+    val progressRepository = appContainer.progressRepository
     val viewModel: DayPlannerViewModel = viewModel(
         key = "day_planner",
         factory = DayPlannerViewModel.Factory(repository)
     )
     val lifecycleOwner = LocalLifecycleOwner.current
 
+    LaunchedEffect(subjectRepository) {
+        subjectRepository.ensureDefault2015CsatSubjects()
+    }
     LaunchedEffect(date) { viewModel.setDate(date) }
+
+    val allSubjects by subjectRepository.allSubjects.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allMaterials by progressRepository.materials.collectAsStateWithLifecycle()
+    val subjectOptions = remember(allSubjects) {
+        allSubjects
+            .filter { it.isActive && it.effectiveName.isNotBlank() }
+            .map { DayPlannerSubjectOption(id = it.id, name = it.effectiveName.trim()) }
+    }
+    val materialOptions = remember(allMaterials) {
+        allMaterials
+            .filter { it.title.isNotBlank() }
+            .map {
+                DayPlannerMaterialOption(
+                    id = it.id,
+                    title = it.title.trim(),
+                    isLecture = it.materialType == MaterialType.COURSE,
+                    institution = it.institution,
+                    instructor = it.instructor,
+                    subjectIds = it.selectedSubjectIds
+                )
+            }
+    }
     DisposableEffect(lifecycleOwner, viewModel) {
         val observer = LifecycleEventObserver { _, event ->
             if (event == Lifecycle.Event.ON_PAUSE || event == Lifecycle.Event.ON_STOP) {
@@ -160,6 +223,10 @@ internal fun DayPlannerPane(
         tr("탐구2", "Elective 2")
     )
 
+    val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val paperPalette = if (isDarkTheme) DarkPaperPalette else LightPaperPalette
+
+    CompositionLocalProvider(LocalPaperPalette provides paperPalette) {
     BoxWithConstraints(modifier = modifier.fillMaxWidth().testTag("day_planner_pane")) {
         val isWide = maxWidth - contentHorizontalPadding * 2 >= WideBreakpoint
         Column(
@@ -181,7 +248,7 @@ internal fun DayPlannerPane(
                 shape = RoundedCornerShape(28.dp),
                 clothShape = ClothLiftShape.RoundedRect(28.dp),
                 lift = ClothTier.LIFT_CARD,
-                containerColor = PaperColors.page,
+                containerColor = paperPalette.page,
                 verticalArrangement = Arrangement.Top,
                 modifier = Modifier
                     .fillMaxWidth()
@@ -196,6 +263,8 @@ internal fun DayPlannerPane(
                     brush = brush,
                     onBrushChange = { brush = it },
                     subjectNames = subjectNames,
+                    subjectOptions = subjectOptions,
+                    materialOptions = materialOptions,
                     viewModel = viewModel
                 )
             }
@@ -203,6 +272,7 @@ internal fun DayPlannerPane(
             // 소프트 키보드가 올라오면 그만큼 스크롤 가능 높이를 늘려 하단 입력칸이 가려지지 않게 합니다.
             Spacer(modifier = Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.ime))
         }
+    }
     }
 }
 
@@ -287,10 +357,15 @@ private fun DayPaper(
     brush: Int,
     onBrushChange: (Int) -> Unit,
     subjectNames: List<String>,
+    subjectOptions: List<DayPlannerSubjectOption>,
+    materialOptions: List<DayPlannerMaterialOption>,
     viewModel: DayPlannerViewModel
 ) {
     val isKo = isKoreanLocale()
+    val colors = LocalPaperPalette.current
     val pad = if (isWide) 22.dp else 14.dp
+    // 외부 카드 곡률(28dp)과 내부 패딩을 고려해 자연스럽게 어울리는 모서리 반경
+    val headerShape = RoundedCornerShape(if (isWide) 16.dp else 14.dp)
     val studyText = formatStudyTime(plan.studyMinutes, isKo)
     val dateText = String.format(
         Locale.US, "%04d.%02d.%02d (%s)",
@@ -300,7 +375,13 @@ private fun DayPaper(
 
     val header: @Composable () -> Unit = {
         if (isWide) {
-            Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSizeHeader)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(IntrinsicSize.Min)
+                    .heightIn(min = HeaderMinHeight)
+                    .clip(headerShape)
+            ) {
                 HeaderCell("DATE", Modifier.weight(1f)) { PaperText(dateText, 15.sp) }
                 HeaderDivider()
                 HeaderCell("D-DAY", Modifier.weight(1f)) {
@@ -316,10 +397,23 @@ private fun DayPaper(
                 HeaderCell("STUDY TIME", Modifier.weight(1f)) { PaperText(studyText, 15.sp) }
             }
         } else {
-            Column(modifier = Modifier.fillMaxWidth()) {
-                HeaderCell("DATE", Modifier.fillMaxWidth()) { PaperText(dateText, 15.sp) }
-                Spacer(Modifier.height(1.dp))
-                Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSizeHeader)) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(headerShape)
+            ) {
+                HeaderCell(
+                    label = "DATE",
+                    modifier = Modifier.fillMaxWidth().heightIn(min = HeaderMinHeight),
+                    fillHeight = false
+                ) { PaperText(dateText, 15.sp) }
+                Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.line))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .heightIn(min = HeaderMinHeight)
+                ) {
                     HeaderCell("D-DAY", Modifier.weight(1f)) {
                         PaperField(
                             value = plan.ddayText,
@@ -336,22 +430,15 @@ private fun DayPaper(
         }
     }
 
-    val playlist: @Composable () -> Unit = {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            SectionLabel("♪ PLAYLIST")
-            PaperField(
-                value = plan.playlist,
-                onValueChange = viewModel::setPlaylist,
-                placeholder = tr("오늘의 플레이리스트", "Today's playlist"),
-                enabled = enabled,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp).testTag("day_planner_playlist")
-            )
-            PaperLine()
-        }
-    }
-
     val tasks: @Composable () -> Unit = {
-        TaskTable(plan = plan, enabled = enabled, viewModel = viewModel, rowHeight = if (isWide) 44.dp else 52.dp)
+        TaskTable(
+            plan = plan,
+            enabled = enabled,
+            subjectOptions = subjectOptions,
+            materialOptions = materialOptions,
+            viewModel = viewModel,
+            rowHeight = if (isWide) 44.dp else 52.dp
+        )
     }
 
     val tracker: @Composable () -> Unit = {
@@ -427,7 +514,6 @@ private fun DayPaper(
                     modifier = Modifier.weight(0.61f),
                     verticalArrangement = Arrangement.spacedBy(18.dp)
                 ) {
-                    playlist()
                     tasks()
                 }
                 Column(modifier = Modifier.weight(0.39f)) { tracker() }
@@ -440,7 +526,6 @@ private fun DayPaper(
                 Box(modifier = Modifier.weight(0.39f)) { memo() }
             }
         } else {
-            playlist()
             tasks()
             tracker()
             resolution()
@@ -449,34 +534,42 @@ private fun DayPaper(
     }
 }
 
-private val IntrinsicSizeHeader = 68.dp
+private val HeaderMinHeight = 76.dp
 
 @Composable
-private fun HeaderCell(label: String, modifier: Modifier, content: @Composable () -> Unit) {
+private fun HeaderCell(
+    label: String,
+    modifier: Modifier,
+    fillHeight: Boolean = true,
+    content: @Composable () -> Unit
+) {
+    val colors = LocalPaperPalette.current
     Column(
         modifier = modifier
-            .fillMaxHeight()
-            .background(PaperColors.headerBg)
-            .padding(horizontal = 14.dp, vertical = 10.dp)
+            .then(if (fillHeight) Modifier.fillMaxHeight() else Modifier)
+            .background(colors.headerBg)
+            .padding(horizontal = 14.dp, vertical = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Text(text = label, fontSize = 11.sp, color = PaperColors.ink)
-        Spacer(Modifier.height(6.dp))
+        Text(text = label, fontSize = 11.sp, color = colors.ink)
         content()
     }
 }
 
 @Composable
 private fun HeaderDivider() {
-    Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(PaperColors.line))
+    val colors = LocalPaperPalette.current
+    Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(colors.line))
 }
 
 @Composable
 private fun SectionLabel(text: String) {
+    val colors = LocalPaperPalette.current
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = text,
             fontSize = 12.sp,
-            color = PaperColors.ink,
+            color = colors.ink,
             modifier = Modifier.padding(start = 2.dp, bottom = 8.dp)
         )
         PaperLine(strong = true)
@@ -485,17 +578,19 @@ private fun SectionLabel(text: String) {
 
 @Composable
 private fun PaperLine(strong: Boolean = false) {
+    val colors = LocalPaperPalette.current
     Box(
         modifier = Modifier
             .fillMaxWidth()
             .height(1.dp)
-            .background(if (strong) PaperColors.strongLine else PaperColors.line)
+            .background(if (strong) colors.strongLine else colors.line)
     )
 }
 
 @Composable
 private fun PaperText(text: String, size: TextUnit) {
-    Text(text = text, fontSize = size, color = PaperColors.text, maxLines = 1)
+    val colors = LocalPaperPalette.current
+    Text(text = text, fontSize = size, color = colors.text, maxLines = 1)
 }
 
 @Composable
@@ -509,6 +604,7 @@ private fun PaperField(
     fontSize: TextUnit = 14.sp,
     enabled: Boolean = true
 ) {
+    val colors = LocalPaperPalette.current
     BasicTextField(
         value = value,
         onValueChange = onValueChange,
@@ -517,18 +613,18 @@ private fun PaperField(
         singleLine = singleLine,
         minLines = if (singleLine) 1 else minLines,
         textStyle = TextStyle(
-            color = PaperColors.text,
+            color = colors.text,
             fontSize = fontSize,
             lineHeight = fontSize * 1.5f
         ),
-        cursorBrush = SolidColor(PaperColors.text),
+        cursorBrush = SolidColor(colors.text),
         decorationBox = { inner ->
             Box(
                 contentAlignment = if (singleLine) Alignment.CenterStart else Alignment.TopStart,
                 modifier = Modifier.fillMaxWidth()
             ) {
                 if (value.isEmpty() && placeholder.isNotEmpty()) {
-                    Text(text = placeholder, fontSize = fontSize, color = PaperColors.hint, maxLines = 1)
+                    Text(text = placeholder, fontSize = fontSize, color = colors.hint, maxLines = 1)
                 }
                 inner()
             }
@@ -542,8 +638,10 @@ private fun PaperCheckBox(
     checked: Boolean,
     label: String,
     onCheckedChange: (Boolean) -> Unit,
-    tint: Color = PaperColors.ink
+    tint: Color = Color.Unspecified
 ) {
+    val colors = LocalPaperPalette.current
+    val resolvedTint = if (tint == Color.Unspecified) colors.ink else tint
     Box(
         modifier = Modifier
             .minimumInteractiveComponentSize()
@@ -559,15 +657,15 @@ private fun PaperCheckBox(
             modifier = Modifier
                 .size(18.dp)
                 .clip(RoundedCornerShape(3.dp))
-                .background(if (checked) tint.copy(alpha = 0.14f) else Color.Transparent)
-                .border(1.dp, if (checked) tint else PaperColors.boxStroke, RoundedCornerShape(3.dp)),
+                .background(if (checked) resolvedTint.copy(alpha = 0.16f) else Color.Transparent)
+                .border(1.dp, if (checked) resolvedTint else colors.boxStroke, RoundedCornerShape(3.dp)),
             contentAlignment = Alignment.Center
         ) {
             if (checked) {
                 Icon(
                     imageVector = Icons.Default.Check,
                     contentDescription = null,
-                    tint = tint,
+                    tint = resolvedTint,
                     modifier = Modifier.size(14.dp)
                 )
             }
@@ -579,9 +677,14 @@ private fun PaperCheckBox(
 private fun TaskTable(
     plan: DayPlan,
     enabled: Boolean,
+    subjectOptions: List<DayPlannerSubjectOption>,
+    materialOptions: List<DayPlannerMaterialOption>,
     viewModel: DayPlannerViewModel,
     rowHeight: Dp
 ) {
+    val colors = LocalPaperPalette.current
+    val lectureLabel = tr("강좌", "Course")
+    val bookLabel = tr("교재", "Book")
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_tasks")) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
@@ -589,32 +692,56 @@ private fun TaskTable(
             Text(
                 text = "CATEGORY",
                 fontSize = 11.5.sp,
-                color = PaperColors.ink,
+                color = colors.ink,
                 modifier = Modifier.weight(0.3f).padding(start = 2.dp)
             )
             Text(
                 text = "TASK",
                 fontSize = 11.5.sp,
-                color = PaperColors.ink,
+                color = colors.ink,
                 modifier = Modifier.weight(0.7f).padding(start = 10.dp)
             )
         }
         PaperLine(strong = true)
         plan.tasks.forEachIndexed { index, item ->
+            val categorySuggestions = remember(item.category, subjectOptions) {
+                filterSubjectSuggestions(item.category, subjectOptions)
+            }
+            val taskSuggestions = remember(
+                item.task,
+                item.category,
+                subjectOptions,
+                materialOptions,
+                lectureLabel,
+                bookLabel
+            ) {
+                filterMaterialSuggestions(
+                    query = item.task,
+                    categoryText = item.category,
+                    subjects = subjectOptions,
+                    materials = materialOptions,
+                    lectureLabel = lectureLabel,
+                    bookLabel = bookLabel
+                )
+            }
             Row(
                 modifier = Modifier.fillMaxWidth().height(rowHeight),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                PaperField(
+                AutocompletePaperField(
                     value = item.category,
                     onValueChange = { v -> viewModel.updateTask(index) { it.copy(category = v) } },
+                    suggestions = categorySuggestions,
+                    popupTagPrefix = "day_planner_category_$index",
                     enabled = enabled,
                     modifier = Modifier.weight(0.3f).padding(horizontal = 2.dp).testTag("day_planner_category_$index")
                 )
-                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(PaperColors.line))
-                PaperField(
+                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(colors.line))
+                AutocompletePaperField(
                     value = item.task,
                     onValueChange = { v -> viewModel.updateTask(index) { it.copy(task = v) } },
+                    suggestions = taskSuggestions,
+                    popupTagPrefix = "day_planner_task_$index",
                     enabled = enabled,
                     modifier = Modifier.weight(0.7f).padding(start = 10.dp, end = 2.dp).testTag("day_planner_task_$index")
                 )
@@ -681,6 +808,7 @@ private fun TimeTracker(
         }
     }
 
+    val colors = LocalPaperPalette.current
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_time_tracker")) {
         // 과목 브러시 (자동 체크: 해당 과목을 한 칸이라도 칠했으면 ✓)
         FlowRow(
@@ -701,7 +829,7 @@ private fun TimeTracker(
             }
             BrushChip(
                 label = tr("지우개", "Eraser"),
-                color = PaperColors.ink,
+                color = colors.ink,
                 selected = brush == ERASER_BRUSH,
                 used = false,
                 onClick = { onBrushChange(ERASER_BRUSH) },
@@ -716,8 +844,8 @@ private fun TimeTracker(
                 .onSizeChanged { widthPx = it.width }
                 .drawBehind {
                     val cellW = (size.width - labelPx) / cols
-                    drawRect(PaperColors.headerBg, Offset.Zero, Size(size.width, rowPx))
-                    drawRect(PaperColors.labelBg, Offset(0f, rowPx), Size(labelPx, size.height - rowPx))
+                    drawRect(colors.headerBg, Offset.Zero, Size(size.width, rowPx))
+                    drawRect(colors.labelBg, Offset(0f, rowPx), Size(labelPx, size.height - rowPx))
                     val g = gridNow
                     for (i in 0 until DayPlan.GRID_SIZE) {
                         val ch = g.getOrNull(i) ?: continue
@@ -726,7 +854,7 @@ private fun TimeTracker(
                         val r = i / cols
                         val c = i % cols
                         drawRect(
-                            color = SubjectColors[s].copy(alpha = 0.85f),
+                            color = SubjectColors[s].copy(alpha = if (colors.isDark) 0.78f else 0.85f),
                             topLeft = Offset(labelPx + c * cellW + 0.5f, rowPx * (r + 1) + 0.5f),
                             size = Size(cellW - 1f, rowPx - 1f)
                         )
@@ -735,7 +863,7 @@ private fun TimeTracker(
                         val y = (rowPx * k).coerceAtMost(size.height - 0.5f)
                         val strong = k == 0 || k == 1 || k == 1 + 8 || k == 1 + 20 || k == rows + 1
                         drawLine(
-                            color = if (strong) PaperColors.strongLine else PaperColors.line,
+                            color = if (strong) colors.strongLine else colors.line,
                             start = Offset(0f, y),
                             end = Offset(size.width, y),
                             strokeWidth = if (strong) 1.2f else 0.8f
@@ -744,7 +872,7 @@ private fun TimeTracker(
                     for (c in 0..cols) {
                         val x = if (c == 0) labelPx else labelPx + c * cellW
                         drawLine(
-                            color = if (c == 0) PaperColors.strongLine else PaperColors.line,
+                            color = if (c == 0) colors.strongLine else colors.line,
                             start = Offset(x.coerceAtMost(size.width - 0.5f), 0f),
                             end = Offset(x.coerceAtMost(size.width - 0.5f), size.height),
                             strokeWidth = if (c == 0) 1.2f else 0.8f
@@ -807,14 +935,14 @@ private fun TimeTracker(
         Text(
             text = tr("칸을 탭하거나 가로로 끌어 칠합니다", "Tap a cell or drag across a row to fill"),
             fontSize = 11.sp,
-            color = PaperColors.hint,
+            color = colors.hint,
             modifier = Modifier.padding(top = 8.dp)
         )
         if (plan.timeGrid.any { it != DayPlan.EMPTY_CELL }) {
             Text(
                 text = tr("시간표 모두 지우기", "Clear time table"),
                 fontSize = 12.sp,
-                color = PaperColors.ink,
+                color = colors.ink,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .heightIn(min = 44.dp)
@@ -828,12 +956,13 @@ private fun TimeTracker(
 
 @Composable
 private fun GridLabel(text: String, modifier: Modifier, bold: Boolean = false) {
+    val colors = LocalPaperPalette.current
     Box(modifier = modifier.fillMaxHeight(), contentAlignment = Alignment.Center) {
         Text(
             text = text,
             fontSize = 10.5.sp,
             fontWeight = if (bold) FontWeight.Medium else FontWeight.Normal,
-            color = PaperColors.ink,
+            color = colors.ink,
             textAlign = TextAlign.Center
         )
     }
@@ -848,14 +977,20 @@ private fun BrushChip(
     onClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val colors = LocalPaperPalette.current
     val shape = RoundedCornerShape(999.dp)
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 40.dp)
             .clip(shape)
-            .background(if (selected) color.copy(alpha = 0.18f) else Color.Transparent)
-            .border(1.dp, if (selected) color else PaperColors.boxStroke, shape)
+            .background(
+                if (selected) {
+                    color.copy(alpha = if (colors.isDark) 0.28f else 0.22f)
+                } else {
+                    colors.headerBg
+                }
+            )
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { stateDescription = if (selected) "selected" else "not selected" }
             .padding(horizontal = 12.dp),
@@ -863,7 +998,7 @@ private fun BrushChip(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
-        Text(text = label, fontSize = 12.5.sp, color = PaperColors.text)
+        Text(text = label, fontSize = 12.5.sp, color = colors.text)
         if (used) {
             Icon(
                 imageVector = Icons.Default.Check,
