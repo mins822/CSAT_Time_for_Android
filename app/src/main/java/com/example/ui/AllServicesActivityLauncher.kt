@@ -27,6 +27,7 @@ import com.mins822.csattime.schedulenotification.ScheduleNotificationActivity
 import com.mins822.csattime.search.SearchActivity
 import com.mins822.csattime.sound.SoundLibraryActivity
 import com.mins822.csattime.stopwatch.StopwatchActivity
+import com.mins822.csattime.studyapps.StudyAppsActivity
 import com.mins822.csattime.studyplan.StudyPlanActivity
 import com.mins822.csattime.studyrecord.StudyRecordActivity
 import com.mins822.csattime.subject.SubjectManagementActivity
@@ -309,12 +310,15 @@ object AllServicesActivityLauncher {
         context.startActivity(studyRecordIntent(context))
     }
 
+    fun studyAppsIntent(context: Context): Intent =
+        Intent(context, StudyAppsActivity::class.java)
+
+    fun launchStudyApps(context: Context) {
+        context.startActivity(studyAppsIntent(context))
+    }
+
     fun launchConnectedAppsSettings(context: Context) {
-        launchAllServices(
-            context = context,
-            destinationKey = com.example.ui.screens.AllServicesDestination.Settings.serialize(),
-            settingsScrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_STUDY_APPS
-        )
+        launchStudyApps(context)
     }
 
     fun progressManagementIntent(
@@ -458,6 +462,24 @@ object AllServicesActivityLauncher {
             addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
             putExtra(TimerWakeLockService.EXTRA_OPEN_TAB, tabIndex)
         }
+
+    fun mainAllServicesDestinationIntent(
+        context: Context,
+        destinationKey: String?
+    ): Intent = Intent(context, MainActivity::class.java).apply {
+        addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+        putExtra(TimerWakeLockService.EXTRA_OPEN_TAB, NavigationViewModel.ALL_SERVICES_TAB_INDEX)
+        if (!destinationKey.isNullOrBlank()) {
+            putExtra(EXTRA_ALL_SERVICES_DESTINATION, destinationKey)
+        }
+    }
+
+    fun launchMainAllServicesDestination(
+        context: Context,
+        destinationKey: String?
+    ) {
+        context.startActivity(mainAllServicesDestinationIntent(context, destinationKey))
+    }
 
     fun launchMainReservationTab(context: Context) {
         context.startActivity(mainTabIntent(context, NavigationViewModel.RESERVATION_TAB_INDEX))

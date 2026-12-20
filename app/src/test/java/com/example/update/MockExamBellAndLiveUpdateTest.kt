@@ -141,6 +141,14 @@ class MockExamBellAndLiveUpdateTest {
         assertEquals(1800, half.progressMax)
         assertEquals(2, half.segmentLengths.size)
 
+        val tiny = CsatLiveUpdateBuilder.buildGoalProgressSpec(
+            elapsedSeconds = 3L,
+            targetSeconds = 3600L,
+            ambientPalette = palette
+        )
+        assertEquals(3, tiny.progressCurrent)
+        assertEquals(3600, tiny.progressMax)
+
         val overtimeSpec = CsatLiveUpdateBuilder.buildGoalProgressSpec(
             elapsedSeconds = 2400L,
             targetSeconds = 1800L,

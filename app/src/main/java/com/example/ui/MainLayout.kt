@@ -146,6 +146,15 @@ fun MainLayout(
                 }
             }
 
+            val pendingAllServicesDest by viewModel.pendingAllServicesDestination.collectAsStateWithLifecycle()
+            LaunchedEffect(pendingAllServicesDest, navigationViewModel) {
+                val destKey = viewModel.consumePendingAllServicesDestination()
+                if (destKey != null) {
+                    navigationViewModel.selectTab(NavigationViewModel.ALL_SERVICES_TAB_INDEX)
+                    navigationViewModel.setAllServicesDestination(destKey)
+                }
+            }
+
             LaunchedEffect(navigationViewModel, viewModel) {
                 com.example.domain.alarm.TimerCoordinator.bellTabFocusFlow.collect {
                     navigateToTab(NavigationViewModel.BELL_TAB_INDEX)

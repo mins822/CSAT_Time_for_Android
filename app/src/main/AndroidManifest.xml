@@ -195,6 +195,12 @@
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
             android:hardwareAccelerated="true" />
+        <activity
+            android:name="com.mins822.csattime.studyapps.StudyAppsActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.App.Starting"
+            android:hardwareAccelerated="true" />
 
         <!-- 일정 관리 (5) -->
         <activity

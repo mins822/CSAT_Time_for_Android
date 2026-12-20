@@ -24,6 +24,7 @@ import com.mins822.csattime.schedulenotification.ScheduleNotificationActivity
 import com.mins822.csattime.search.SearchActivity
 import com.mins822.csattime.sound.SoundLibraryActivity
 import com.mins822.csattime.stopwatch.StopwatchActivity
+import com.mins822.csattime.studyapps.StudyAppsActivity
 import com.mins822.csattime.studyplan.StudyPlanActivity
 import com.mins822.csattime.studyrecord.StudyRecordActivity
 import com.mins822.csattime.subject.SubjectManagementActivity
@@ -55,6 +56,7 @@ enum class FeatureEntry(val target: Class<out Activity>) {
     STUDY_RECORD(StudyRecordActivity::class.java),
     PROGRESS_MANAGEMENT(ProgressManagementActivity::class.java),
     SUBJECT_MANAGEMENT(SubjectManagementActivity::class.java),
+    STUDY_APPS(StudyAppsActivity::class.java),
 
     // 일정 관리 (5)
     EXAM_SCHEDULE(ExamScheduleActivity::class.java),

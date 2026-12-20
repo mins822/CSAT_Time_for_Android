@@ -21,6 +21,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CalendarMonth
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.ViewWeek
@@ -596,6 +597,7 @@ fun StudyRecordStandaloneScreen(
     onBack: () -> Unit,
     onOpenSubjectManagement: (String?) -> Unit,
     onOpenProgressManagement: () -> Unit,
+    onAfterSave: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val cardShape = remember { RoundedCornerShape(40.dp) }
@@ -624,8 +626,41 @@ fun StudyRecordStandaloneScreen(
                 cardShape = cardShape,
                 contentHorizontalPadding = horizontalPadding,
                 onOpenSubjectManagement = onOpenSubjectManagement,
-                onOpenProgressManagement = onOpenProgressManagement
+                onOpenProgressManagement = onOpenProgressManagement,
+                onAfterSave = onAfterSave
             )
+            Spacer(modifier = Modifier.height(36.dp))
+        }
+    }
+}
+
+@Composable
+fun StudyAppsStandaloneScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    val cardShape = remember { RoundedCornerShape(40.dp) }
+    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
+    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_study_apps_screen")) {
+        val scrollState = rememberScrollState()
+        BindScrollToClothTracker(scrollState.isScrollInProgress)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .fadingVerticalScrollEdges(scrollState)
+                .verticalScroll(scrollState)
+                .padding(horizontal = horizontalPadding, vertical = 12.dp)
+        ) {
+            TopSafeZoneSpacer()
+            AllServicesSubDetailHeader(
+                title = tr("학습 앱 연결 관리", "Connected Study Apps"),
+                subtitle = tr("학습 시작 시 바로 열 앱 등록 및 관리", "Register and manage apps launched for study plans"),
+                icon = Icons.Default.Apps,
+                showBackButton = true,
+                onBack = onBack
+            )
+            Spacer(modifier = Modifier.height(18.dp))
+            StudyAppsSettingsDetailPane(cardShape = cardShape)
             Spacer(modifier = Modifier.height(36.dp))
         }
     }

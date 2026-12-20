@@ -62,7 +62,10 @@ data class DayTask(
     val category: String = "",
     val task: String = "",
     val done: Boolean = false,
-    val entries: List<DayTaskEntry> = emptyList()
+    val entries: List<DayTaskEntry> = emptyList(),
+    val chipColorHexes: Map<String, String> = emptyMap(),
+    val chipColorTokenIds: Map<String, String> = emptyMap(),
+    val chipColorUserFixed: Set<String> = emptySet()
 ) {
     val isBlank: Boolean get() = category.isBlank() && task.isBlank() && !done && entries.isEmpty()
 }
@@ -76,8 +79,10 @@ data class StudyChip(
     val chipIndex: Int,
     val label: String,
     val categoryName: String = "",
-    val colorHex: String = "#6E9FD6",
-    val entry: DayTaskEntry? = null
+    val colorHex: String = "#3578C7",
+    val entry: DayTaskEntry? = null,
+    val colorTokenId: String? = null,
+    val isUserFixedColor: Boolean = false
 )
 
 /**
@@ -89,11 +94,13 @@ data class StudyBlock(
     val chipIndex: Int,
     val label: String,
     val categoryName: String = "",
-    val colorHex: String = "#6E9FD6",
+    val colorHex: String = "#3578C7",
     val startCell: Int,
     val lengthCells: Int,
     val done: Boolean = false,
-    val entry: DayTaskEntry? = null
+    val entry: DayTaskEntry? = null,
+    val colorTokenId: String? = null,
+    val isUserFixedColor: Boolean = false
 ) {
     val chipKey: String get() = "${taskId}::${chipIndex}"
     val endCellExclusive: Int get() = (startCell + lengthCells).coerceAtMost(DayPlan.GRID_SIZE)
@@ -109,7 +116,9 @@ data class StudyBlock(
         label = label,
         categoryName = categoryName,
         colorHex = colorHex,
-        entry = entry
+        entry = entry,
+        colorTokenId = colorTokenId,
+        isUserFixedColor = isUserFixedColor
     )
 }
 
@@ -270,6 +279,19 @@ data class DayPlan(
                     t.entries.forEach { entry -> entriesArr.put(encodeTaskEntry(entry)) }
                     obj.put("e", entriesArr)
                 }
+                if (t.chipColorHexes.isNotEmpty()) {
+                    val cMap = JSONObject()
+                    t.chipColorHexes.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) cMap.put(k, v) }
+                    if (cMap.length() > 0) obj.put("cMap", cMap)
+                }
+                if (t.chipColorTokenIds.isNotEmpty()) {
+                    val tMap = JSONObject()
+                    t.chipColorTokenIds.forEach { (k, v) -> if (k.isNotBlank() && v.isNotBlank()) tMap.put(k, v) }
+                    if (tMap.length() > 0) obj.put("tMap", tMap)
+                }
+                if (t.chipColorUserFixed.isNotEmpty()) {
+                    obj.put("uSet", JSONArray(t.chipColorUserFixed.filter { it.isNotBlank() }))
+                }
                 arr.put(obj)
             }
             return arr.toString()
@@ -286,12 +308,52 @@ data class DayPlan(
                     } else {
                         emptyList()
                     }
+                    val cMapObj = o.optJSONObject("cMap")
+                    val cMap = if (cMapObj != null) {
+                        buildMap {
+                            val keys = cMapObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                val v = cMapObj.optString(k, "")
+                                if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                            }
+                        }
+                    } else {
+                        emptyMap()
+                    }
+                    val tMapObj = o.optJSONObject("tMap")
+                    val tMap = if (tMapObj != null) {
+                        buildMap {
+                            val keys = tMapObj.keys()
+                            while (keys.hasNext()) {
+                                val k = keys.next()
+                                val v = tMapObj.optString(k, "")
+                                if (k.isNotBlank() && v.isNotBlank()) put(k, v)
+                            }
+                        }
+                    } else {
+                        emptyMap()
+                    }
+                    val uSetArr = o.optJSONArray("uSet")
+                    val uSet = if (uSetArr != null) {
+                        buildSet {
+                            for (idx in 0 until uSetArr.length()) {
+                                val key = uSetArr.optString(idx, "")
+                                if (key.isNotBlank()) add(key)
+                            }
+                        }
+                    } else {
+                        emptySet()
+                    }
                     DayTask(
                         id = o.optString("i", ""),
                         category = o.optString("c", ""),
                         task = o.optString("t", ""),
                         done = o.optBoolean("d", false),
-                        entries = entries
+                        entries = entries,
+                        chipColorHexes = cMap,
+                        chipColorTokenIds = tMap,
+                        chipColorUserFixed = uSet
                     )
                 }
             }.getOrDefault(emptyList())
@@ -315,6 +377,8 @@ data class DayPlan(
                     .put("start", b.startCell)
                     .put("len", b.lengthCells)
                     .put("done", b.done)
+                b.colorTokenId?.takeIf { it.isNotBlank() }?.let { obj.put("colTok", it) }
+                if (b.isUserFixedColor) obj.put("colFix", true)
                 b.entry?.let { obj.put("e", encodeTaskEntry(it)) }
                 arr.put(obj)
             }
@@ -341,11 +405,13 @@ data class DayPlan(
                                 chipIndex = o.optInt("chipIndex", 0),
                                 label = o.optString("label", ""),
                                 categoryName = o.optString("cat", ""),
-                                colorHex = o.optString("col", "#6E9FD6"),
+                                colorHex = o.optString("col", "#3578C7"),
                                 startCell = start,
                                 lengthCells = safeLen,
                                 done = o.optBoolean("done", false),
-                                entry = entryObj?.let(::decodeTaskEntry)
+                                entry = entryObj?.let(::decodeTaskEntry),
+                                colorTokenId = o.optString("colTok", "").takeIf { it.isNotBlank() },
+                                isUserFixedColor = o.optBoolean("colFix", false)
                             )
                         )
                     }

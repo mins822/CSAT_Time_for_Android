@@ -28,8 +28,11 @@ import com.example.data.local.AppContainer
 import com.example.domain.alarm.StudySessionState
 import com.example.domain.alarm.StudySessionStatus
 import com.example.domain.alarm.TimerCoordinator
+import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.EntryIntents
 import com.example.ui.FeatureEntry
+import com.example.ui.screens.AllServicesDestination
+import com.example.ui.screens.LearningManagementItemId
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
@@ -163,6 +166,9 @@ class TimerWakeLockService : Service() {
         const val EXTRA_IS_STOPWATCH_MODE = "extra_is_stopwatch_mode"
         const val EXTRA_IS_STUDY_MODE = "extra_is_study_mode"
         const val EXTRA_STUDY_STATUS = "extra_study_status"
+        const val EXTRA_STUDY_ACTION = "extra_study_action"
+        const val STUDY_ACTION_FINISH = "FINISH"
+        const val STUDY_ACTION_CANCEL_PREP = "CANCEL_PREP"
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_FORCE_RELEASE = "extra_force_release"
 
@@ -973,12 +979,18 @@ class TimerWakeLockService : Service() {
         postOrStartNotification(forcePost = forcePost)
     }
 
+    private fun studyRecordMainDestinationIntent(studyAction: String? = null): Intent {
+        val destKey = AllServicesDestination.Learning(LearningManagementItemId.STUDY_RECORD).serialize()
+        return AllServicesActivityLauncher.mainAllServicesDestinationIntent(this, destKey).apply {
+            if (!studyAction.isNullOrBlank()) {
+                putExtra(EXTRA_STUDY_ACTION, studyAction)
+            }
+        }
+    }
+
     private fun openStudyRecordScreen() {
         runCatching {
-            val intent = EntryIntents.intent(this, FeatureEntry.STUDY_RECORD).apply {
-                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-            }
-            startActivity(intent)
+            startActivity(studyRecordMainDestinationIntent())
         }
     }
 
@@ -1003,10 +1015,11 @@ class TimerWakeLockService : Service() {
             entry = FeatureEntry.STOPWATCH,
             requestCode = 41034
         )
-        cachedPendingOpenStudyRecord = EntryIntents.pending(
-            context = this,
-            entry = FeatureEntry.STUDY_RECORD,
-            requestCode = 41035
+        cachedPendingOpenStudyRecord = PendingIntent.getActivity(
+            this,
+            41035,
+            studyRecordMainDestinationIntent(),
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         cachedPendingTogglePause = PendingIntent.getService(
             this,
@@ -1048,20 +1061,16 @@ class TimerWakeLockService : Service() {
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        cachedPendingStudyCancelPrep = PendingIntent.getService(
+        cachedPendingStudyCancelPrep = PendingIntent.getActivity(
             this,
             41038,
-            Intent(this, TimerWakeLockService::class.java).apply {
-                action = ACTION_STUDY_CANCEL_PREP
-            },
+            studyRecordMainDestinationIntent(STUDY_ACTION_CANCEL_PREP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
-        cachedPendingStudyFinish = PendingIntent.getService(
+        cachedPendingStudyFinish = PendingIntent.getActivity(
             this,
             41039,
-            Intent(this, TimerWakeLockService::class.java).apply {
-                action = ACTION_STUDY_FINISH
-            },
+            studyRecordMainDestinationIntent(STUDY_ACTION_FINISH),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
         cachedIconNotification = Icon.createWithResource(this, R.drawable.ic_notification)
@@ -1880,13 +1889,21 @@ class TimerWakeLockService : Service() {
                 val effectiveProgress = currentProgressCurrent.coerceIn(0, effectiveMax)
 
                 // Android 16 (SDK 36.0 & 36.1 동일 확장) 및 Android 17 (SDK 37+) 통일:
-                // Notification.ProgressStyle 프로그레스 바 적용 (개별 선택 세터 예외 시에도 프로그레스 바 적용 보장)
+                // Notification.ProgressStyle 프로그레스 바 적용
+                // - 학습 기록 모드: 단일 연속 구간 + setStyledByProgress(true)로 OS 최소 구간 폭 왜곡(3초/1시간 -> 1/10)을 원천 차단
                 try {
                     val style = Notification.ProgressStyle()
-                    val segments = buildAndroid16ProgressSegments()
+                    val segments = if (currentIsStudyMode) {
+                        listOf(
+                            Notification.ProgressStyle.Segment(effectiveMax)
+                                .setColor(currentAccentColor)
+                        )
+                    } else {
+                        buildAndroid16ProgressSegments()
+                    }
                     val maxFromSegments = segments.sumOf { it.length }.coerceAtLeast(1)
                     val clampedProgress = effectiveProgress.coerceIn(0, maxFromSegments)
-                    runCatching { style.setStyledByProgress(false) }
+                    runCatching { style.setStyledByProgress(currentIsStudyMode) }
                     runCatching { style.setProgressIndeterminate(false) }
                     if (segments.isNotEmpty()) {
                         runCatching { style.setProgressSegments(segments) }
@@ -1907,13 +1924,17 @@ class TimerWakeLockService : Service() {
                         try {
                             val styleObj = progressClass.getDeclaredConstructor().newInstance() as Notification.Style
                             TimerNotificationReflectionCache.setStyledByProgressMethod?.let {
-                                runCatching { it.invoke(styleObj, false) }
+                                runCatching { it.invoke(styleObj, currentIsStudyMode) }
                             }
                             TimerNotificationReflectionCache.setProgressIndeterminateMethod?.let {
                                 runCatching { it.invoke(styleObj, false) }
                             }
                             TimerNotificationReflectionCache.setProgressSegmentsMethod?.let {
-                                val segments = buildReflectiveProgressSegments()
+                                val segments = if (currentIsStudyMode) {
+                                    listOfNotNull(createSegment(effectiveMax, currentAccentColor))
+                                } else {
+                                    buildReflectiveProgressSegments()
+                                }
                                 if (segments.isNotEmpty()) {
                                     runCatching { it.invoke(styleObj, segments) }
                                 }

@@ -39,9 +39,11 @@ import com.example.ui.graphics.VulkanFramePacingController
 import com.example.ui.graphics.VulkanRenderEngine
 import com.example.ui.theme.MyApplicationTheme
 import com.example.ui.viewmodel.SoundViewModel
+import androidx.lifecycle.lifecycleScope
 import com.example.update.PlayAppUpdateController
 import com.example.utils.tr
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
 
@@ -330,6 +332,39 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleInternalTabIntent(intent: android.content.Intent?) {
+        val studyAction = intent?.getStringExtra(com.example.alarm.TimerWakeLockService.EXTRA_STUDY_ACTION)
+        if (!studyAction.isNullOrBlank()) {
+            intent.removeExtra(com.example.alarm.TimerWakeLockService.EXTRA_STUDY_ACTION)
+            lifecycleScope.launch {
+                val container = com.example.data.local.AppContainer.get(applicationContext)
+                container.ensureAsync(
+                    com.example.data.local.AppContainer.Need.LEARNING,
+                    com.example.data.local.AppContainer.Need.TIMER_SESSION
+                )
+                val controller = container.studySessionController
+                when (studyAction) {
+                    com.example.alarm.TimerWakeLockService.STUDY_ACTION_FINISH -> {
+                        controller.finishSessionToPendingResult()
+                        com.example.alarm.TimerWakeLockService.syncStudySessionLiveState(
+                            applicationContext,
+                            controller.state.value
+                        )
+                    }
+                    com.example.alarm.TimerWakeLockService.STUDY_ACTION_CANCEL_PREP -> {
+                        controller.cancelPreparedSession()
+                        com.example.alarm.TimerWakeLockService.syncStudySessionLiveState(
+                            applicationContext,
+                            controller.state.value
+                        )
+                    }
+                }
+            }
+        }
+        val destKey = intent?.getStringExtra(com.example.ui.AllServicesActivityLauncher.EXTRA_ALL_SERVICES_DESTINATION)
+        if (!destKey.isNullOrBlank()) {
+            viewModel.requestAllServicesDestination(destKey)
+            return
+        }
         val openTab = intent?.getIntExtra(com.example.alarm.TimerWakeLockService.EXTRA_OPEN_TAB, -1) ?: -1
         if (openTab in 0..5) {
             viewModel.selectTab(openTab)

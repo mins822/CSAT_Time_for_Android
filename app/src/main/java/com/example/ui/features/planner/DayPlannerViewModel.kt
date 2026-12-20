@@ -17,6 +17,7 @@ import com.example.data.model.planner.StudyChip
 import com.example.data.model.planner.eraseCells
 import com.example.data.model.planner.newTaskId
 import com.example.data.model.planner.paintCellsWithChip
+import com.example.data.model.planner.persistResolvedChipColors
 import com.example.data.model.planner.reconcileBlocksWithTasks
 import com.example.data.repository.DailyPlanRepository
 import kotlinx.coroutines.CoroutineScope
@@ -102,7 +103,7 @@ class DayPlannerViewModel(
             val rawUpdated = transform(tasks[taskIndex])
             val ensured = if (rawUpdated.id.isBlank()) rawUpdated.copy(id = newTaskId()) else rawUpdated
             val nextTasks = tasks.toMutableList().also { it[taskIndex] = ensured }
-            copy(tasks = nextTasks).reconcileBlocksWithTasks()
+            copy(tasks = nextTasks).reconcileBlocksWithTasks().persistResolvedChipColors()
         }
     }
 

@@ -2,20 +2,21 @@ package com.example.ui.screens
 
 import androidx.compose.ui.graphics.Color
 import com.example.data.model.planner.DayPlan
-import com.example.data.model.planner.STUDY_CHIP_PALETTE_HEX
 import com.example.data.model.planner.resolvePlannerSubjectColorHex
 import com.example.data.model.routine.RoutineType
 import com.example.data.model.routine.WeeklyRoutineItem
+import com.example.ui.theme.UnifiedServiceColors
 
 internal const val YEAR_SUBJECT_DELIMITER = " | "
 
 internal val DAY_PLANNER_SUBJECT_COLORS: List<Pair<Color, String>> = listOf(
-    Color(0xFFE57F7F) to STUDY_CHIP_PALETTE_HEX[0], // 국어
-    Color(0xFF6E9FD6) to STUDY_CHIP_PALETTE_HEX[1], // 수학
-    Color(0xFF7DBB8F) to STUDY_CHIP_PALETTE_HEX[2], // 영어
-    Color(0xFFE3B05A) to STUDY_CHIP_PALETTE_HEX[3], // 탐구1 (과탐)
-    Color(0xFFA68BD3) to STUDY_CHIP_PALETTE_HEX[4], // 탐구2 (사탐)
-    Color(0xFF5EAFA8) to STUDY_CHIP_PALETTE_HEX[5]  // 제2외국어/한문
+    UnifiedServiceColors.parseColor(UnifiedServiceColors.SUBJECT_KOREAN_HEX) to UnifiedServiceColors.SUBJECT_KOREAN_HEX,                 // 국어 (노란)
+    UnifiedServiceColors.parseColor(UnifiedServiceColors.SUBJECT_MATH_HEX) to UnifiedServiceColors.SUBJECT_MATH_HEX,                     // 수학 (초록)
+    UnifiedServiceColors.parseColor(UnifiedServiceColors.SUBJECT_ENGLISH_HEX) to UnifiedServiceColors.SUBJECT_ENGLISH_HEX,               // 영어 (주황)
+    UnifiedServiceColors.parseColor(UnifiedServiceColors.SUBJECT_KOREAN_HISTORY_HEX) to UnifiedServiceColors.SUBJECT_KOREAN_HISTORY_HEX, // 한국사 (보라)
+    UnifiedServiceColors.parseColor(UnifiedServiceColors.SUBJECT_SCIENCE_HEX) to UnifiedServiceColors.SUBJECT_SCIENCE_HEX,               // 과학탐구 (파란)
+    UnifiedServiceColors.parseColor(UnifiedServiceColors.SUBJECT_SOCIAL_HEX) to UnifiedServiceColors.SUBJECT_SOCIAL_HEX,                 // 사회탐구 (갈색)
+    UnifiedServiceColors.parseColor(UnifiedServiceColors.SUBJECT_FOREIGN_HEX) to UnifiedServiceColors.SUBJECT_FOREIGN_HEX                // 제2외국어 (붉은)
 )
 
 internal fun parseHexColorOrNull(raw: String): Color? {

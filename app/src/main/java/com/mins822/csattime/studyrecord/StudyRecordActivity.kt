@@ -32,6 +32,15 @@ class StudyRecordActivity : ComponentActivity() {
                     },
                     onOpenProgressManagement = {
                         AllServicesActivityLauncher.launchProgressManagement(this)
+                    },
+                    onAfterSave = {
+                        AllServicesActivityLauncher.launchMainAllServicesDestination(
+                            context = this,
+                            destinationKey = com.example.ui.screens.AllServicesDestination
+                                .Learning(com.example.ui.screens.LearningManagementItemId.STUDY_RECORD)
+                                .serialize()
+                        )
+                        finish()
                     }
                 )
             }

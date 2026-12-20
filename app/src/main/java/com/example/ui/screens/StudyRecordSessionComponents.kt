@@ -56,6 +56,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -76,6 +77,8 @@ import com.example.domain.alarm.MockExamArea
 import com.example.domain.alarm.StudySessionState
 import com.example.domain.alarm.StudySessionStatus
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.theme.TaskColorPool
+import com.example.ui.theme.UnifiedServiceColors
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 
@@ -92,7 +95,9 @@ internal fun DayBlockPlanCard(
     cardShape: Shape
 ) {
     val isKo = isKoreanLocale()
-    val blockColor = parseHexColorOrNull(block.colorHex) ?: MaterialTheme.colorScheme.primary
+    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
+    val themedHex = TaskColorPool.resolveTokenHex(block.colorTokenId, block.colorHex, isDark)
+    val blockColor = UnifiedServiceColors.parseColor(themedHex, MaterialTheme.colorScheme.primary)
     val isActiveSessionBlock = sessionState.blockId == block.id && sessionState.isLiveUpdateVisible
     val statusText = when {
         isActiveSessionBlock && sessionState.status == StudySessionStatus.RUNNING -> tr("진행 중", "Running")
@@ -120,21 +125,10 @@ internal fun DayBlockPlanCard(
         onClick = onToggleSelect,
         shape = RoundedCornerShape(24.dp),
         clothShape = ClothLiftShape.RoundedRect(24.dp),
-        lift = if (isSelected || isPrepared) 0.72f else 0.54f,
-        isSelected = isSelected || isPrepared,
+        lift = if (isSelected || isPrepared) 0.4f else 0.1f,
+        isSelected = false,
         modifier = Modifier
             .fillMaxWidth()
-            .then(
-                if (isSelected || isPrepared) {
-                    Modifier.border(
-                        width = 1.5.dp,
-                        color = MaterialTheme.colorScheme.primary,
-                        shape = RoundedCornerShape(24.dp)
-                    )
-                } else {
-                    Modifier
-                }
-            )
             .testTag("study_plan_block_card_${block.id}")
     ) {
         Row(
@@ -706,28 +700,39 @@ internal fun StudyAppPickerDialog(
                         }
                     }
                 }
-
+            }
+        },
+        confirmButton = {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 OutlinedButton(
                     onClick = onOpenConnectedAppsSettings,
                     shape = CircleShape,
+                    contentPadding = PaddingValues(horizontal = 14.dp, vertical = 8.dp),
                     modifier = Modifier
-                        .fillMaxWidth()
                         .heightIn(min = 48.dp)
                         .testTag("study_app_picker_manage_btn")
                 ) {
-                    Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(18.dp))
+                    Icon(Icons.Default.Apps, contentDescription = null, modifier = Modifier.size(16.dp))
                     Spacer(modifier = Modifier.width(6.dp))
-                    Text(tr("앱 연결 관리", "Manage Connected Apps"))
+                    Text(
+                        text = tr("앱 연결 관리", "Manage Apps"),
+                        maxLines = 1,
+                        softWrap = false
+                    )
                 }
-            }
-        },
-        confirmButton = {},
-        dismissButton = {
-            TextButton(
-                onClick = onDismiss,
-                modifier = Modifier.heightIn(min = 48.dp)
-            ) {
-                Text(tr("닫기", "Close"))
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(
+                        text = tr("닫기", "Close"),
+                        maxLines = 1,
+                        softWrap = false
+                    )
+                }
             }
         },
         shape = RoundedCornerShape(28.dp)

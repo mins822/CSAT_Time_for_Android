@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
@@ -33,6 +34,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -45,6 +47,9 @@ import com.example.data.model.planner.PlannerItem
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.theme.ClothTier
+import com.example.ui.theme.TaskChipColorResolver
+import com.example.ui.theme.TaskColorNode
+import com.example.ui.theme.UnifiedServiceColors
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 
@@ -212,6 +217,22 @@ internal fun YearPlannerMonthColumn(
                                 }
                                 if (subjectChips.isNotEmpty()) {
                                     val fallbackColor = MaterialTheme.colorScheme.primary
+                                    val surfaceColor = MaterialTheme.colorScheme.surface
+                                    val isDark = surfaceColor.luminance() < 0.5f
+                                    val resolvedChipColors = remember(subjectChips, isDark) {
+                                        val keys = subjectChips.indices.map { idx -> "yr_$idx" }
+                                        val neighbors = TaskChipColorResolver.buildLinearNeighborMap(keys)
+                                        val nodes = subjectChips.mapIndexed { idx, label ->
+                                            val key = keys[idx]
+                                            TaskColorNode(
+                                                taskId = key,
+                                                subject = label,
+                                                neighborIds = neighbors[key].orEmpty()
+                                            )
+                                        }
+                                        val assigned = TaskChipColorResolver.assignColors(nodes, darkTheme = isDark)
+                                        keys.map { key -> assigned[key]?.colorHex }
+                                    }
                                     Row(
                                         modifier = Modifier
                                             .fillMaxWidth()
@@ -227,22 +248,43 @@ internal fun YearPlannerMonthColumn(
                                                 modifier = Modifier.size(12.dp)
                                             )
                                         }
-                                        subjectChips.forEach { chip ->
-                                            val chipColor = subjectColorForName(chip, fallbackColor)
+                                        subjectChips.forEachIndexed { idx, chip ->
+                                            val chipHex = resolvedChipColors.getOrNull(idx)
+                                            val chipColor = if (!chipHex.isNullOrBlank()) {
+                                                UnifiedServiceColors.parseColor(chipHex, fallbackColor)
+                                            } else {
+                                                subjectColorForName(chip, fallbackColor)
+                                            }
                                             Surface(
                                                 shape = RoundedCornerShape(999.dp),
-                                                color = chipColor.copy(alpha = 0.16f)
-                                            ) {
-                                                Text(
-                                                    text = chip,
-                                                    style = MaterialTheme.typography.labelSmall.copy(
-                                                        fontWeight = FontWeight.SemiBold,
-                                                        fontSize = 11.sp
-                                                    ),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    maxLines = 1,
-                                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                                color = UnifiedServiceColors.softContainer(
+                                                    surface = surfaceColor,
+                                                    accent = chipColor,
+                                                    darkTheme = isDark,
+                                                    selected = false
                                                 )
+                                            ) {
+                                                Row(
+                                                    verticalAlignment = Alignment.CenterVertically,
+                                                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                ) {
+                                                    Box(
+                                                        modifier = Modifier
+                                                            .size(6.dp)
+                                                            .clip(CircleShape)
+                                                            .background(chipColor)
+                                                    )
+                                                    Text(
+                                                        text = chip,
+                                                        style = MaterialTheme.typography.labelSmall.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            fontSize = 11.sp
+                                                        ),
+                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        maxLines = 1
+                                                    )
+                                                }
                                             }
                                         }
                                     }

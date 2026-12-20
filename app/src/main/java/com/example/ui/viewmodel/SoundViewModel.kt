@@ -185,6 +185,9 @@ class SoundViewModel(
     private val _externalTabNavigationEvent = MutableSharedFlow<Int>(extraBufferCapacity = 1)
     val externalTabNavigationEvent: SharedFlow<Int> = _externalTabNavigationEvent.asSharedFlow()
 
+    private val _pendingAllServicesDestination = MutableStateFlow<String?>(null)
+    val pendingAllServicesDestination: StateFlow<String?> = _pendingAllServicesDestination.asStateFlow()
+
     private val _isSelectionMode = MutableStateFlow(false)
     val isSelectionMode: StateFlow<Boolean> = _isSelectionMode.asStateFlow()
 
@@ -816,6 +819,17 @@ class SoundViewModel(
         val sanitized = if (index in 0..5) index else 1
         onNavigationTabChanged(sanitized)
         _externalTabNavigationEvent.tryEmit(sanitized)
+    }
+
+    fun requestAllServicesDestination(destinationKey: String?) {
+        _pendingAllServicesDestination.value = destinationKey
+        selectTab(com.example.ui.viewmodel.NavigationViewModel.ALL_SERVICES_TAB_INDEX)
+    }
+
+    fun consumePendingAllServicesDestination(): String? {
+        val current = _pendingAllServicesDestination.value
+        _pendingAllServicesDestination.value = null
+        return current
     }
 
     fun onNavigationTabChanged(index: Int) {

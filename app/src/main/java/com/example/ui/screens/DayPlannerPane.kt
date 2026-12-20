@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,6 +66,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
@@ -98,6 +100,8 @@ import com.example.data.model.planner.StudyChip
 import com.example.data.model.planner.deriveStudyChips
 import com.example.data.model.progress.MaterialType
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.theme.TaskColorPool
+import com.example.ui.theme.UnifiedServiceColors
 import com.example.ui.features.planner.DayPlannerViewModel
 import com.example.ui.theme.ClothTier
 import com.example.utils.isKoreanLocale
@@ -1113,7 +1117,10 @@ private fun TimeTracker(
     val rowPx = with(density) { rowHeight.toPx() }
     var widthPx by remember { mutableIntStateOf(0) }
 
-    val chips = remember(plan.tasks) { plan.deriveStudyChips() }
+    val colors = LocalPaperPalette.current
+    val chips = remember(plan.tasks, plan.blocks, colors.isDark) {
+        plan.deriveStudyChips(darkTheme = colors.isDark)
+    }
     val selectedChip = remember(chips, selectedChipKey) {
         chips.firstOrNull { it.chipKey == selectedChipKey }
     }
@@ -1149,7 +1156,6 @@ private fun TimeTracker(
             b.chipKey == chipKey && index in b.startCell until b.endCellExclusive
         }
 
-    val colors = LocalPaperPalette.current
     val fallbackBrushColor = MaterialTheme.colorScheme.primary
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_time_tracker")) {
         if (chips.isEmpty()) {
@@ -1170,7 +1176,12 @@ private fun TimeTracker(
             ) {
                 chips.forEachIndexed { i, chip ->
                     val minutes = plan.minutesForChip(chip.chipKey)
-                    val chipColor = parseHexColorOrNull(chip.colorHex) ?: fallbackBrushColor
+                    val themedHex = TaskColorPool.resolveTokenHex(
+                        tokenId = chip.colorTokenId,
+                        fallbackHex = chip.colorHex,
+                        darkTheme = colors.isDark
+                    )
+                    val chipColor = UnifiedServiceColors.parseColor(themedHex, fallbackBrushColor)
                     val isSelected = selectedChip?.chipKey == chip.chipKey
                     BrushChip(
                         label = chip.label,
@@ -1196,16 +1207,21 @@ private fun TimeTracker(
                     drawRect(colors.headerBg, Offset.Zero, Size(size.width, rowPx))
                     drawRect(colors.labelBg, Offset(0f, rowPx), Size(labelPx, size.height - rowPx))
                     blocksNow.forEach { block ->
-                        val blockColor = (parseHexColorOrNull(block.colorHex) ?: fallbackBrushColor)
-                            .copy(alpha = if (colors.isDark) 0.78f else 0.85f)
+                        val themedHex = TaskColorPool.resolveTokenHex(
+                            tokenId = block.colorTokenId,
+                            fallbackHex = block.colorHex,
+                            darkTheme = colors.isDark
+                        )
+                        val blockColor = UnifiedServiceColors.parseColor(themedHex, fallbackBrushColor)
+                            .copy(alpha = if (colors.isDark) 0.80f else 0.88f)
                         for (idx in block.startCell until block.endCellExclusive) {
                             if (idx !in 0 until DayPlan.GRID_SIZE) continue
                             val r = idx / cols
                             val c = idx % cols
                             drawRect(
                                 color = blockColor,
-                                topLeft = Offset(labelPx + c * cellW + 0.5f, rowPx * (r + 1) + 0.5f),
-                                size = Size(cellW - 1f, rowPx - 1f)
+                                topLeft = Offset(labelPx + c * cellW + 0.9f, rowPx * (r + 1) + 0.9f),
+                                size = Size((cellW - 1.8f).coerceAtLeast(1f), (rowPx - 1.8f).coerceAtLeast(1f))
                             )
                         }
                     }
@@ -1356,18 +1372,23 @@ private fun BrushChip(
 ) {
     val colors = LocalPaperPalette.current
     val shape = RoundedCornerShape(999.dp)
+    val baseSurface = MaterialTheme.colorScheme.surface
+    val containerColor = lerp(
+        start = if (selected) baseSurface else colors.headerBg,
+        stop = color,
+        fraction = when {
+            colors.isDark && selected -> 0.28f
+            colors.isDark -> 0.16f
+            selected -> 0.18f
+            else -> 0.10f
+        }
+    )
     Row(
         modifier = modifier
             .minimumInteractiveComponentSize()
             .heightIn(min = 40.dp)
             .clip(shape)
-            .background(
-                if (selected) {
-                    color.copy(alpha = if (colors.isDark) 0.28f else 0.22f)
-                } else {
-                    colors.headerBg
-                }
-            )
+            .background(containerColor)
             .clickable(role = Role.RadioButton, onClick = onClick)
             .semantics { stateDescription = if (selected) "selected" else "not selected" }
             .padding(horizontal = 12.dp),
@@ -1375,7 +1396,12 @@ private fun BrushChip(
         horizontalArrangement = Arrangement.spacedBy(6.dp)
     ) {
         Box(modifier = Modifier.size(10.dp).clip(CircleShape).background(color))
-        Text(text = label, fontSize = 12.5.sp, color = colors.text)
+        Text(
+            text = label,
+            fontSize = 12.5.sp,
+            fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
+            color = colors.text
+        )
         if (used) {
             Icon(
                 imageVector = Icons.Default.Check,

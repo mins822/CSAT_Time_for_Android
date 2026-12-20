@@ -1,47 +1,27 @@
 package com.example.data.model.planner
 
+import com.example.ui.theme.TaskChipColorResolver
+import com.example.ui.theme.TaskColorNode
+import com.example.ui.theme.UnifiedServiceColors
 import java.util.UUID
 
-internal val STUDY_CHIP_PALETTE_HEX = listOf(
-    "#E57F7F", // 국어
-    "#6E9FD6", // 수학
-    "#7DBB8F", // 영어
-    "#E3B05A", // 탐구1 (과탐)
-    "#A68BD3", // 탐구2 (사탐)
-    "#5EAFA8"  // 제2외국어/한문
-)
+internal val STUDY_CHIP_PALETTE_HEX: List<String>
+    get() = UnifiedServiceColors.DEFAULT_SUBJECT_PALETTE_HEX
 
 internal fun newTaskId(): String = "task_" + UUID.randomUUID().toString().replace("-", "").take(8)
 internal fun newBlockId(): String = "blk_" + UUID.randomUUID().toString().replace("-", "").take(8)
 
-fun resolvePlannerSubjectColorHex(name: String): String {
-    val n = name.trim()
-    return when {
-        n.contains("국어") || n.contains("화법") || n.contains("독서") || n.contains("언어와 매체") || n.contains("문학") ||
-            n.contains("Korean", ignoreCase = true) -> "#E57F7F"
-        n.contains("수학") || n.contains("미적분") || n.contains("기하") || n.contains("확률") || n.contains("대수") ||
-            n.contains("Math", ignoreCase = true) -> "#6E9FD6"
-        n.contains("영어") || n.contains("English", ignoreCase = true) -> "#7DBB8F"
-        n.contains("탐구1") || n.contains("물리") || n.contains("화학") || n.contains("생명") || n.contains("지구") ||
-            n.contains("Elective 1", ignoreCase = true) -> "#E3B05A"
-        n.contains("탐구2") || n.contains("한국사") || n.contains("윤리") || n.contains("지리") || n.contains("동아시아") ||
-            n.contains("세계사") || n.contains("사회") || n.contains("정치") || n.contains("경제") ||
-            n.contains("Elective 2", ignoreCase = true) -> "#A68BD3"
-        n.contains("제2외국어") || n.contains("한문") || n.contains("중국어") || n.contains("일본어") ||
-            n.contains("프랑스어") || n.contains("독일어") || n.contains("스페인어") || n.contains("러시아어") ||
-            n.contains("아랍어") || n.contains("베트남어") || n.contains("Foreign", ignoreCase = true) ||
-            n.contains("Hanja", ignoreCase = true) -> "#5EAFA8"
-        else -> ""
-    }
-}
+fun resolvePlannerSubjectColorHex(name: String): String =
+    TaskChipColorResolver.representativeHexForSubject(name)
 
 fun resolveStudyChipColorHex(categoryName: String, label: String, fallbackIndex: Int): String {
     val fromCategory = resolvePlannerSubjectColorHex(categoryName)
     if (fromCategory.isNotEmpty()) return fromCategory
     val fromLabel = resolvePlannerSubjectColorHex(label)
     if (fromLabel.isNotEmpty()) return fromLabel
-    val idx = ((fallbackIndex % STUDY_CHIP_PALETTE_HEX.size) + STUDY_CHIP_PALETTE_HEX.size) % STUDY_CHIP_PALETTE_HEX.size
-    return STUDY_CHIP_PALETTE_HEX[idx]
+    val palette = STUDY_CHIP_PALETTE_HEX
+    val idx = ((fallbackIndex % palette.size) + palette.size) % palette.size
+    return palette[idx]
 }
 
 private fun splitCommaLocal(raw: String): List<String> =
@@ -50,14 +30,31 @@ private fun splitCommaLocal(raw: String): List<String> =
 private fun normTokenLocal(raw: String): String =
     raw.trim().lowercase().replace(Regex("[\\s·•.,_/\\-()]+"), "")
 
+private data class StudyChipDraft(
+    val chipKey: String,
+    val taskId: String,
+    val chipIndex: Int,
+    val label: String,
+    val categoryName: String,
+    val entry: DayTaskEntry?,
+    val savedColorHex: String?,
+    val savedColorTokenId: String?,
+    val isUserFixed: Boolean
+)
+
 /**
  * U1 확정: 한 줄에 CATEGORY/TASK가 있으면 TASK 쉼표 항목마다 칩 1개 생성 (CATEGORY는 과목·색상용).
  * 연계 강좌+교재는 이미 TASK 내에서 1개 토큰 + 1개 `DayTaskEntry(isCombinedCourseBook=true)`로 취급.
  * TASK가 비어 있고 CATEGORY만 있으면 CATEGORY 쉼표 항목마다 칩을 생성합니다.
+ *
+ * 색상은 [TaskChipColorResolver]의 OKLCH 1,157 후보 풀 + DSATUR 인접 그래프 색칠 알고리즘으로 배정합니다.
  */
-fun DayPlan.deriveStudyChips(): List<StudyChip> {
-    val result = mutableListOf<StudyChip>()
-    var fallbackPaletteIdx = 0
+fun DayPlan.deriveStudyChips(
+    darkTheme: Boolean = false,
+    estimatedRowCapacity: Int = 3
+): List<StudyChip> {
+    val drafts = mutableListOf<StudyChipDraft>()
+    val blockByChipKey = blocks.associateBy { it.chipKey }
 
     tasks.forEachIndexed { rowIdx, task ->
         val taskId = task.id.ifBlank { "row_$rowIdx" }
@@ -79,37 +76,120 @@ fun DayPlan.deriveStudyChips(): List<StudyChip> {
                     catTokens.size == taskTokens.size -> catTokens[chipIdx]
                     else -> catTokens.getOrNull(chipIdx) ?: catTokens.first()
                 }
-                val colorHex = resolveStudyChipColorHex(categoryName, token, fallbackPaletteIdx++)
-                result.add(
-                    StudyChip(
-                        chipKey = "${taskId}::${chipIdx}",
+                val chipKey = "${taskId}::${chipIdx}"
+                val idxKey = chipIdx.toString()
+                val existingBlock = blockByChipKey[chipKey]
+                val savedHex = task.chipColorHexes[idxKey] ?: existingBlock?.colorHex
+                val savedTokenId = task.chipColorTokenIds[idxKey] ?: existingBlock?.colorTokenId
+                val isFixed = (idxKey in task.chipColorUserFixed) || (existingBlock?.isUserFixedColor == true)
+                drafts.add(
+                    StudyChipDraft(
+                        chipKey = chipKey,
                         taskId = taskId,
                         chipIndex = chipIdx,
                         label = token,
                         categoryName = categoryName,
-                        colorHex = colorHex,
-                        entry = matchedEntry
+                        entry = matchedEntry,
+                        savedColorHex = savedHex,
+                        savedColorTokenId = savedTokenId,
+                        isUserFixed = isFixed
                     )
                 )
             }
         } else {
             catTokens.forEachIndexed { chipIdx, catToken ->
-                val colorHex = resolveStudyChipColorHex(catToken, catToken, fallbackPaletteIdx++)
-                result.add(
-                    StudyChip(
-                        chipKey = "${taskId}::${chipIdx}",
+                val chipKey = "${taskId}::${chipIdx}"
+                val idxKey = chipIdx.toString()
+                val existingBlock = blockByChipKey[chipKey]
+                val savedHex = task.chipColorHexes[idxKey] ?: existingBlock?.colorHex
+                val savedTokenId = task.chipColorTokenIds[idxKey] ?: existingBlock?.colorTokenId
+                val isFixed = (idxKey in task.chipColorUserFixed) || (existingBlock?.isUserFixedColor == true)
+                drafts.add(
+                    StudyChipDraft(
+                        chipKey = chipKey,
                         taskId = taskId,
                         chipIndex = chipIdx,
                         label = catToken,
                         categoryName = catToken,
-                        colorHex = colorHex,
-                        entry = null
+                        entry = null,
+                        savedColorHex = savedHex,
+                        savedColorTokenId = savedTokenId,
+                        isUserFixed = isFixed
                     )
                 )
             }
         }
     }
-    return result
+
+    if (drafts.isEmpty()) return emptyList()
+
+    val neighborMap = TaskChipColorResolver.buildFlowNeighborMap(
+        keys = drafts.map { it.chipKey },
+        estimatedRowCapacity = estimatedRowCapacity
+    )
+    val nodes = drafts.map { draft ->
+        TaskColorNode(
+            taskId = draft.chipKey,
+            subject = draft.categoryName.ifBlank { draft.label },
+            neighborIds = neighborMap[draft.chipKey].orEmpty(),
+            savedColorHex = draft.savedColorHex,
+            savedColorId = draft.savedColorTokenId,
+            isUserFixed = draft.isUserFixed
+        )
+    }
+    val resolved = TaskChipColorResolver.assignColors(nodes = nodes, darkTheme = darkTheme)
+
+    return drafts.mapIndexed { idx, draft ->
+        val assigned = resolved[draft.chipKey]
+        val fallbackHex = resolveStudyChipColorHex(draft.categoryName, draft.label, idx)
+        StudyChip(
+            chipKey = draft.chipKey,
+            taskId = draft.taskId,
+            chipIndex = draft.chipIndex,
+            label = draft.label,
+            categoryName = draft.categoryName,
+            colorHex = assigned?.colorHex ?: fallbackHex,
+            entry = draft.entry,
+            colorTokenId = assigned?.colorTokenId,
+            isUserFixedColor = assigned?.isUserFixed ?: draft.isUserFixed
+        )
+    }
+}
+
+/**
+ * 자동 배정된 칩 색상(토큰 ID 및 HEX)을 각 [DayTask]에 보존하여 재시작/편집 시 색상 흔들림을 최소화합니다.
+ */
+fun DayPlan.persistResolvedChipColors(darkTheme: Boolean = false): DayPlan {
+    val chipsByTaskId = deriveStudyChips(darkTheme = darkTheme).groupBy { it.taskId }
+    if (chipsByTaskId.isEmpty()) return this
+    var changed = false
+    val updatedTasks = tasks.mapIndexed { idx, task ->
+        val effId = task.id.ifBlank { "row_$idx" }
+        val rowChips = chipsByTaskId[effId] ?: return@mapIndexed task
+        val nextHexes = LinkedHashMap<String, String>(rowChips.size)
+        val nextTokens = LinkedHashMap<String, String>(rowChips.size)
+        val nextFixed = LinkedHashSet<String>()
+        rowChips.forEach { chip ->
+            val key = chip.chipIndex.toString()
+            nextHexes[key] = chip.colorHex
+            chip.colorTokenId?.takeIf { it.isNotBlank() }?.let { nextTokens[key] = it }
+            if (chip.isUserFixedColor) nextFixed.add(key)
+        }
+        if (nextHexes == task.chipColorHexes &&
+            nextTokens == task.chipColorTokenIds &&
+            nextFixed == task.chipColorUserFixed
+        ) {
+            task
+        } else {
+            changed = true
+            task.copy(
+                chipColorHexes = nextHexes,
+                chipColorTokenIds = nextTokens,
+                chipColorUserFixed = nextFixed
+            )
+        }
+    }
+    return if (changed) copy(tasks = updatedTasks) else this
 }
 
 /**
@@ -239,7 +319,9 @@ private fun reconstructBlocksFromCells(
                 startCell = i,
                 lengthCells = end - i,
                 done = finalDone,
-                entry = c.entry
+                entry = c.entry,
+                colorTokenId = c.colorTokenId,
+                isUserFixedColor = c.isUserFixedColor
             )
         )
         i = end
@@ -250,9 +332,9 @@ private fun reconstructBlocksFromCells(
 /**
  * 할 일(TASK/CATEGORY) 텍스트나 연계 자료가 수정되었을 때 기존 블록의 메타데이터(라벨·과목·색상·연계 자료)를 최신화합니다.
  */
-fun DayPlan.reconcileBlocksWithTasks(): DayPlan {
+fun DayPlan.reconcileBlocksWithTasks(darkTheme: Boolean = false): DayPlan {
     if (blocks.isEmpty()) return this
-    val chipsByKey = deriveStudyChips().associateBy { it.chipKey }
+    val chipsByKey = deriveStudyChips(darkTheme = darkTheme).associateBy { it.chipKey }
     val updated = blocks.map { block ->
         val latest = chipsByKey[block.chipKey]
         if (latest != null) {
@@ -260,7 +342,9 @@ fun DayPlan.reconcileBlocksWithTasks(): DayPlan {
                 label = latest.label,
                 categoryName = latest.categoryName,
                 colorHex = latest.colorHex,
-                entry = latest.entry
+                entry = latest.entry,
+                colorTokenId = latest.colorTokenId,
+                isUserFixedColor = latest.isUserFixedColor
             )
         } else {
             block
@@ -578,7 +662,10 @@ fun executeCrossDateBlockTransfer(
             category = block.categoryName,
             task = block.label,
             done = false,
-            entries = listOfNotNull(block.entry)
+            entries = listOfNotNull(block.entry),
+            chipColorHexes = mapOf("0" to block.colorHex),
+            chipColorTokenIds = block.colorTokenId?.let { mapOf("0" to it) }.orEmpty(),
+            chipColorUserFixed = if (block.isUserFixedColor) setOf("0") else emptySet()
         )
         val blankIdx = mutableTargetTasks.indexOfFirst { it.isBlank }
         if (blankIdx >= 0) {
@@ -714,11 +801,24 @@ private fun removeMovedBlocksAndTasksFromSource(
                 }
                 val rowStillHasBlocks = remainingBlocks.any { it.taskId == effTaskId }
                 val rowAllDone = rowStillHasBlocks && remainingBlocks.filter { it.taskId == effTaskId }.all { it.done }
+                val remappedHexes = LinkedHashMap<String, String>()
+                val remappedTokens = LinkedHashMap<String, String>()
+                val remappedFixed = LinkedHashSet<String>()
+                keptOldToNewIdx.forEach { (oldIdx, newIdx) ->
+                    val oldKey = oldIdx.toString()
+                    val newKey = newIdx.toString()
+                    task.chipColorHexes[oldKey]?.let { remappedHexes[newKey] = it }
+                    task.chipColorTokenIds[oldKey]?.let { remappedTokens[newKey] = it }
+                    if (oldKey in task.chipColorUserFixed) remappedFixed.add(newKey)
+                }
                 task.copy(
                     category = newCat,
                     task = remainingTokens.joinToString(", "),
                     done = if (rowStillHasBlocks) rowAllDone else false,
-                    entries = remainingEntries
+                    entries = remainingEntries,
+                    chipColorHexes = remappedHexes,
+                    chipColorTokenIds = remappedTokens,
+                    chipColorUserFixed = remappedFixed
                 )
             }
         } else {

@@ -1,8 +1,11 @@
 package com.example.ui.screens
 
 import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -10,32 +13,47 @@ import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.MenuBook
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.EditCalendar
 import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Schedule
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Timer
+import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -59,6 +77,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.semantics.Role
@@ -71,16 +90,8 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.foundation.BorderStroke
-import androidx.compose.material.icons.filled.ChevronLeft
-import androidx.compose.material.icons.filled.ChevronRight
-import androidx.compose.material.icons.filled.DriveFileMove
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Stop
-import androidx.compose.material.icons.filled.Today
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.example.alarm.CsatLiveUpdateBuilder
 import com.example.alarm.TimerWakeLockService
@@ -931,9 +942,11 @@ internal fun StudyRecordPane(
     cardShape: Shape,
     contentHorizontalPadding: Dp = 0.dp,
     onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,
-    onOpenProgressManagement: (() -> Unit)? = null
+    onOpenProgressManagement: (() -> Unit)? = null,
+    onAfterSave: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
+    val isTablet = LocalConfiguration.current.screenWidthDp >= 600
     val scope = rememberCoroutineScope()
     val isKo = isKoreanLocale()
     val container = remember(context) { AppContainer.get(context) }
@@ -975,6 +988,7 @@ internal fun StudyRecordPane(
     var showImportDialog by remember { mutableStateOf(false) }
 
     var appPickerBlock by remember { mutableStateOf<StudyBlock?>(null) }
+    var showConnectedAppsSideSheet by remember { mutableStateOf(false) }
     var areaPickerBlock by remember { mutableStateOf<StudyBlock?>(null) }
     var pendingGoalOverlap by remember { mutableStateOf<PendingGoalOverlapState?>(null) }
     var forwardConflictAction by remember { mutableStateOf<(() -> Unit)?>(null) }
@@ -1115,6 +1129,7 @@ internal fun StudyRecordPane(
                                     context.tr("학습 기록을 저장했습니다.", "Study record saved."),
                                     Toast.LENGTH_SHORT
                                 ).show()
+                                onAfterSave?.invoke()
                             }
                         }
                     },
@@ -1789,10 +1804,105 @@ internal fun StudyRecordPane(
             },
             onOpenConnectedAppsSettings = {
                 appPickerBlock = null
-                AllServicesActivityLauncher.launchConnectedAppsSettings(context)
+                if (isTablet) {
+                    showConnectedAppsSideSheet = true
+                } else {
+                    AllServicesActivityLauncher.launchStudyApps(context)
+                }
             },
             onDismiss = { appPickerBlock = null }
         )
+    }
+
+    if (showConnectedAppsSideSheet) {
+        val closeSideSheet = {
+            showConnectedAppsSideSheet = false
+            scope.launch {
+                studyAppRepository.reloadRegisteredApps()
+            }
+            Unit
+        }
+        BackHandler(enabled = true) {
+            closeSideSheet()
+        }
+        Dialog(
+            onDismissRequest = closeSideSheet,
+            properties = DialogProperties(usePlatformDefaultWidth = false)
+        ) {
+            Box(modifier = Modifier.fillMaxSize()) {
+                Box(
+                    modifier = Modifier
+                        .matchParentSize()
+                        .clickable(
+                            interactionSource = remember { MutableInteractionSource() },
+                            indication = null,
+                            onClick = closeSideSheet
+                        )
+                )
+                Surface(
+                    modifier = Modifier
+                        .align(Alignment.CenterEnd)
+                        .fillMaxWidth(0.5f)
+                        .widthIn(min = 340.dp, max = 560.dp)
+                        .fillMaxHeight()
+                        .testTag("study_apps_tablet_side_sheet"),
+                    shape = RoundedCornerShape(topStart = 28.dp, bottomStart = 28.dp),
+                    color = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 6.dp
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(horizontal = 20.dp, vertical = 16.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(bottom = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(10.dp),
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Apps,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary
+                                )
+                                Text(
+                                    text = tr("학습 앱 연결 관리", "Manage Study Apps"),
+                                    style = MaterialTheme.typography.titleLarge,
+                                    fontWeight = FontWeight.Bold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            IconButton(
+                                onClick = closeSideSheet,
+                                modifier = Modifier.testTag("study_apps_tablet_side_sheet_close_btn")
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Default.Close,
+                                    contentDescription = tr("닫기", "Close")
+                                )
+                            }
+                        }
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxWidth()
+                                .verticalScroll(rememberScrollState())
+                        ) {
+                            StudyAppsSettingsDetailPane(cardShape = RoundedCornerShape(32.dp))
+                            Spacer(modifier = Modifier.height(24.dp))
+                        }
+                    }
+                }
+            }
+        }
     }
 
     // U5-2: 모의고사 영역 선택 팝업

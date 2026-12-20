@@ -42,6 +42,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
@@ -53,6 +54,8 @@ import com.example.data.model.planner.CrossDateImportResult
 import com.example.data.model.planner.DayPlan
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.StudyBlock
+import com.example.ui.theme.TaskColorPool
+import com.example.ui.theme.UnifiedServiceColors
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import kotlinx.coroutines.launch
@@ -278,9 +281,11 @@ internal fun CrossDateBlockImportDialog(
                         }
                     }
 
+                    val isDark = MaterialTheme.colorScheme.surface.luminance() < 0.5f
                     blocks.forEach { block ->
                         val checked = block.id in selectedIds
-                        val color = parseHexColorOrNull(block.colorHex) ?: MaterialTheme.colorScheme.primary
+                        val themedHex = TaskColorPool.resolveTokenHex(block.colorTokenId, block.colorHex, isDark)
+                        val color = UnifiedServiceColors.parseColor(themedHex, MaterialTheme.colorScheme.primary)
                         Surface(
                             shape = RoundedCornerShape(16.dp),
                             color = if (checked) {
