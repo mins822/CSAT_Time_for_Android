@@ -1,6 +1,7 @@
 package com.example.ui.screens
 
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Backup
 import androidx.compose.material.icons.filled.DeveloperMode
 import androidx.compose.material.icons.filled.Info
@@ -43,9 +44,16 @@ enum class SettingsCategoryId(
     CONVENIENCE(
         title = "편의 기능",
         enTitle = "Convenience",
-        shortDescription = "전체 검색, 제스처 검색, 최근 설정 기억, 진도 관리 레이아웃",
-        enShortDescription = "Global search, gesture search, recent settings, progress layout",
+        shortDescription = "전체 검색, 제스처 검색, 최근 설정 기억, 진도 관리, 학습 알림",
+        enShortDescription = "Global search, gesture search, recent settings, progress layout, study alerts",
         icon = Icons.Default.Tune
+    ),
+    STUDY_APPS(
+        title = "학습 앱 연결 관리",
+        enTitle = "Connected Study Apps",
+        shortDescription = "학습 시작 시 바로 열 앱 등록 및 관리",
+        enShortDescription = "Register and manage apps launched for study plans",
+        icon = Icons.Default.Apps
     ),
     DATA_MANAGEMENT(
         title = "데이터 관리",
@@ -103,11 +111,14 @@ enum class SettingsCategoryId(
         const val SEARCH_INDEX_CONVENIENCE_SEARCH = 40
         const val SEARCH_INDEX_CONVENIENCE_REMEMBER = 41
         const val SEARCH_INDEX_CONVENIENCE_PROGRESS_LAYOUT = 42
+        const val SEARCH_INDEX_CONVENIENCE_GOAL_ALERT = 43
+        const val SEARCH_INDEX_CONVENIENCE_MOCK_EXAM_LOG_RANGE = 44
         const val SEARCH_INDEX_DATA_MANAGEMENT = 50
         const val SEARCH_INDEX_PERMISSIONS = 60
         const val SEARCH_INDEX_APP_INFO_CSAT = 70
         const val SEARCH_INDEX_APP_INFO_VERSION = 71
         const val SEARCH_INDEX_DEVELOPER = 80
+        const val SEARCH_INDEX_STUDY_APPS = 90
 
         fun fromIdOrDefault(id: String?, developerModeEnabled: Boolean): SettingsCategoryId {
             return fromNullableId(id, developerModeEnabled) ?: DISPLAY
@@ -170,6 +181,7 @@ enum class SettingsCategoryId(
                 6, in 60..69 -> PERMISSIONS
                 9, in 70..79 -> APP_INFO
                 10, in 80..89 -> if (developerModeEnabled) DEVELOPER else APP_INFO
+                in 90..99 -> STUDY_APPS
                 else -> DISPLAY
             }
         }

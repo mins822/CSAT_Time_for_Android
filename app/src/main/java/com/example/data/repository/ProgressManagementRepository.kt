@@ -132,9 +132,12 @@ class ProgressManagementRepository(
                     dao.observeAllLearningMaterials(),
                     dao.observeAllLearningRecords()
                 ) { materialEntities, recordEntities ->
-                    val recordsByMaterialId = recordEntities
-                        .filter { !it.materialId.isNullOrBlank() }
-                        .groupBy { it.materialId!! }
+                    val recordsByMaterialId = LinkedHashMap<String, MutableList<LearningRecordEntity>>()
+                    recordEntities.forEach { rec ->
+                        rec.allMaterialIds.forEach { matId ->
+                            recordsByMaterialId.getOrPut(matId) { mutableListOf() }.add(rec)
+                        }
+                    }
                     LegacyProgressImporter.sanitizeMaterialLinks(
                         materialEntities.map { entity ->
                             LearningMaterialEntityCodec.toDomain(
@@ -182,9 +185,12 @@ class ProgressManagementRepository(
         if (dao != null) {
             val loaded = withContext(persistDispatcher) {
                 val materials = dao.getAllLearningMaterialsOnce()
-                val recordsByMat = dao.getAllLearningRecordsOnce()
-                    .filter { !it.materialId.isNullOrBlank() }
-                    .groupBy { it.materialId!! }
+                val recordsByMat = LinkedHashMap<String, MutableList<LearningRecordEntity>>()
+                dao.getAllLearningRecordsOnce().forEach { rec ->
+                    rec.allMaterialIds.forEach { matId ->
+                        recordsByMat.getOrPut(matId) { mutableListOf() }.add(rec)
+                    }
+                }
                 LegacyProgressImporter.sanitizeMaterialLinks(
                     materials.map { entity ->
                         LearningMaterialEntityCodec.toDomain(
@@ -1011,6 +1017,67 @@ class ProgressManagementRepository(
             } else {
                 persistInternalSync(updated)
                 changeListeners.forEach { it.onStudyLogRecorded(changed, newLog) }
+            }
+        }
+    }
+
+    /**
+     * 학습 기록 세션 종료·저장 경로 전용 시간 기록 (설계서 5.13 · U2).
+     *
+     * - 이미 세션 측에서 단일 `LearningRecordEntity`(linkedMaterialIdsCsv 포함)를 저장하므로
+     *   중복 `learning_records` 행을 생성하지 않고 각 자료의 `studyLogs`에만 시간 로그를 반영합니다.
+     */
+    fun recordSessionStudyLogs(
+        materialIds: Collection<String>,
+        durationMinutes: Int,
+        content: String,
+        memo: String = "",
+        createdAt: Long = System.currentTimeMillis(),
+        recordId: String = "log_" + UUID.randomUUID().toString().take(8),
+        logDate: String = formatLearningKstDate(createdAt)
+    ) {
+        val targetIds = materialIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+        if (targetIds.isEmpty()) return
+
+        synchronized(stateLock) {
+            val newLog = StudyLogEntry(
+                id = recordId,
+                date = logDate,
+                amountStudied = 0,
+                studyDurationMinutes = durationMinutes.coerceAtLeast(0),
+                studyContent = content.trim(),
+                memo = memo.trim(),
+                createdAt = createdAt
+            )
+            val targetSet = targetIds.toSet()
+            val changedItems = mutableListOf<LearningMaterialItem>()
+            val updated = _materials.value.map { item ->
+                if (item.id in targetSet && item.studyLogs.none { it.id == recordId }) {
+                    item.copy(
+                        studyLogs = item.studyLogs + newLog,
+                        updatedAt = createdAt
+                    ).also { changedItems.add(it) }
+                } else {
+                    item
+                }
+            }
+            if (changedItems.isEmpty()) return
+
+            _materials.value = updated
+            val dao = roomDao
+            if (dao != null) {
+                launchRoomWrite {
+                    try {
+                        dao.touchMaterialsUpdatedAt(targetIds, createdAt)
+                    } catch (_: Exception) {
+                        runCatching { reloadFromStorageAsync() }
+                    }
+                }
+            } else {
+                persistInternalSync(updated)
+                changedItems.forEach { changed ->
+                    changeListeners.forEach { it.onStudyLogRecorded(changed, newLog) }
+                }
             }
         }
     }

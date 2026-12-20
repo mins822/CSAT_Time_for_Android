@@ -25,6 +25,9 @@ interface DailyPlanDao {
     @Insert(onConflict = OnConflictStrategy.ABORT)
     suspend fun insert(entity: DailyPlanEntity): Long
 
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(entities: List<DailyPlanEntity>)
+
     @Update
     suspend fun update(entity: DailyPlanEntity)
 

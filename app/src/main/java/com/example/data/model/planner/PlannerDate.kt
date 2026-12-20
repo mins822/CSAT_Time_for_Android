@@ -58,6 +58,8 @@ data class PlannerDate(
         set(year, month - 1, day, 0, 0, 0)
     }
 
+    fun toIsoString(): String = String.format(Locale.US, "%04d-%02d-%02d", year, month, day)
+
     override fun compareTo(other: PlannerDate): Int {
         if (year != other.year) return year.compareTo(other.year)
         if (month != other.month) return month.compareTo(other.month)
@@ -67,6 +69,15 @@ data class PlannerDate(
     companion object {
         fun today(): PlannerDate {
             val cal = Calendar.getInstance()
+            return PlannerDate(
+                year = cal.get(Calendar.YEAR),
+                month = cal.get(Calendar.MONTH) + 1,
+                day = cal.get(Calendar.DAY_OF_MONTH)
+            )
+        }
+
+        fun todayKst(): PlannerDate {
+            val cal = Calendar.getInstance(java.util.TimeZone.getTimeZone("Asia/Seoul"))
             return PlannerDate(
                 year = cal.get(Calendar.YEAR),
                 month = cal.get(Calendar.MONTH) + 1,

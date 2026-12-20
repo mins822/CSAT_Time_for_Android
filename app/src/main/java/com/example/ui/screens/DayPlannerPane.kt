@@ -34,11 +34,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
-import androidx.compose.material.icons.filled.DeleteOutline
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
@@ -93,6 +94,8 @@ import com.example.data.local.AppContainer
 import com.example.data.model.planner.DayPlan
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
+import com.example.data.model.planner.StudyChip
+import com.example.data.model.planner.deriveStudyChips
 import com.example.data.model.progress.MaterialType
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.features.planner.DayPlannerViewModel
@@ -143,9 +146,6 @@ internal val DarkPaperPalette = PaperPalette(
 )
 
 internal val LocalPaperPalette = compositionLocalOf { LightPaperPalette }
-
-/** 과목 순서: 국어, 수학, 영어, 탐구1, 탐구2, 제2외국어/한문 (격자 문자 '0'..'5'와 대응) */
-private val SubjectColors = DAY_PLANNER_SUBJECT_COLORS.map { it.first }
 
 private val WideBreakpoint = 560.dp
 
@@ -233,16 +233,10 @@ internal fun DayPlannerPane(
     }
 
     val plans = viewModel.plans
+    val currentPlan = viewModel.plan
     val enabled = viewModel.isLoaded
     val today by rememberCurrentPlannerDate()
-    val subjectNames = listOf(
-        tr("국어", "Korean"),
-        tr("수학", "Math"),
-        tr("영어", "English"),
-        tr("탐구1", "Elective 1"),
-        tr("탐구2", "Elective 2"),
-        tr("제2외국어/한문", "2nd Foreign / Hanja")
-    )
+    var showImportToTodayDialog by remember { mutableStateOf(false) }
 
     val isDarkTheme = MaterialTheme.colorScheme.background.luminance() < 0.5f
     val paperPalette = if (isDarkTheme) DarkPaperPalette else LightPaperPalette
@@ -268,37 +262,64 @@ internal fun DayPlannerPane(
                     .align(Alignment.CenterHorizontally)
             )
 
-            plans.forEachIndexed { listPos, plan ->
-                key(plan.planIndex) {
-                    var brush by rememberSaveable(plan.planIndex) { mutableIntStateOf(0) }
-                    SettingsClothCard(
-                        id = "day_planner_paper_${plan.planIndex}",
-                        shape = RoundedCornerShape(28.dp),
-                        clothShape = ClothLiftShape.RoundedRect(28.dp),
-                        lift = ClothTier.LIFT_CARD,
-                        containerColor = paperPalette.page,
-                        verticalArrangement = Arrangement.Top,
+            if (date != today && enabled) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 920.dp)
+                        .align(Alignment.CenterHorizontally),
+                    horizontalArrangement = Arrangement.End
+                ) {
+                    OutlinedButton(
+                        onClick = { showImportToTodayDialog = true },
+                        enabled = currentPlan.blocks.isNotEmpty(),
+                        shape = CircleShape,
                         modifier = Modifier
-                            .fillMaxWidth()
-                            .widthIn(max = 920.dp)
-                            .align(Alignment.CenterHorizontally)
-                            .testTag("day_planner_paper_${plan.planIndex}")
+                            .heightIn(min = 48.dp)
+                            .testTag("day_planner_import_today_btn")
                     ) {
-                        DayPaper(
-                            plan = plan,
-                            sheetNumber = listPos + 1,
-                            showSheetHeader = plans.size > 1,
-                            onRemoveSheet = { viewModel.removePlan(plan.planIndex) },
-                            isWide = isWide,
-                            enabled = enabled,
-                            brush = brush,
-                            onBrushChange = { brush = it },
-                            subjectNames = subjectNames,
-                            subjectOptions = subjectOptions,
-                            materialOptions = materialOptions,
-                            viewModel = viewModel
+                        Icon(
+                            imageVector = Icons.Default.DriveFileMove,
+                            contentDescription = null,
+                            modifier = Modifier.size(18.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(
+                            text = if (currentPlan.blocks.isNotEmpty()) {
+                                tr("오늘로 가져오기 (이관 / 복사)", "Import to Today (Move / Copy)")
+                            } else {
+                                tr("가져올 시간표 블록 없음", "No Blocks to Import")
+                            }
                         )
                     }
+                }
+            }
+
+            key(currentPlan.planIndex) {
+                var selectedChipKey by rememberSaveable(currentPlan.planIndex) { mutableStateOf<String?>(null) }
+                SettingsClothCard(
+                    id = "day_planner_paper_${currentPlan.planIndex}",
+                    shape = RoundedCornerShape(28.dp),
+                    clothShape = ClothLiftShape.RoundedRect(28.dp),
+                    lift = ClothTier.LIFT_CARD,
+                    containerColor = paperPalette.page,
+                    verticalArrangement = Arrangement.Top,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .widthIn(max = 920.dp)
+                        .align(Alignment.CenterHorizontally)
+                        .testTag("day_planner_paper_${currentPlan.planIndex}")
+                ) {
+                    DayPaper(
+                        plan = currentPlan,
+                        isWide = isWide,
+                        enabled = enabled,
+                        selectedChipKey = selectedChipKey,
+                        onSelectChipKey = { selectedChipKey = it },
+                        subjectOptions = subjectOptions,
+                        materialOptions = materialOptions,
+                        viewModel = viewModel
+                    )
                 }
             }
 
@@ -329,7 +350,7 @@ internal fun DayPlannerPane(
                     scope.launch {
                         snapshot.forEach { runCatching { repository.save(it) } }
                         val orderedSubjects = snapshot
-                            .flatMap { extractOrderedSubjectsForYear(it, subjectNames) }
+                            .flatMap { extractOrderedSubjectsForYear(it) }
                             .distinct()
                         if (orderedSubjects.isEmpty()) {
                             Toast.makeText(context, emptyExportMsg, Toast.LENGTH_SHORT).show()
@@ -358,7 +379,7 @@ internal fun DayPlannerPane(
                     viewModel.flush()
                     scope.launch {
                         snapshot.forEach { runCatching { repository.save(it) } }
-                        val generated = snapshot.flatMap { buildWeeklyRoutinesFromDayPlan(it, subjectNames) }
+                        val generated = snapshot.flatMap { buildWeeklyRoutinesFromDayPlan(it) }
                         if (generated.isEmpty()) {
                             Toast.makeText(context, emptyExportMsg, Toast.LENGTH_SHORT).show()
                             return@launch
@@ -389,6 +410,27 @@ internal fun DayPlannerPane(
             Spacer(modifier = Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.ime))
         }
     }
+    }
+
+    if (showImportToTodayDialog) {
+        CrossDateBlockImportDialog(
+            sourcePlan = currentPlan,
+            targetDate = today,
+            onExecuteTransfer = { selectedIds, isMove, placementMode, conflictResolution ->
+                viewModel.importBlocksToToday(
+                    sourceDate = date,
+                    todayDate = today,
+                    selectedBlockIds = selectedIds,
+                    isMove = isMove,
+                    placementMode = placementMode,
+                    conflictResolution = conflictResolution
+                )
+            },
+            onCompleted = {
+                onDateChange(today)
+            },
+            onDismiss = { showImportToTodayDialog = false }
+        )
     }
 }
 
@@ -549,14 +591,10 @@ private fun DayPlannerToolbar(
 @Composable
 private fun DayPaper(
     plan: DayPlan,
-    sheetNumber: Int,
-    showSheetHeader: Boolean,
-    onRemoveSheet: () -> Unit,
     isWide: Boolean,
     enabled: Boolean,
-    brush: Int,
-    onBrushChange: (Int) -> Unit,
-    subjectNames: List<String>,
+    selectedChipKey: String?,
+    onSelectChipKey: (String?) -> Unit,
     subjectOptions: List<DayPlannerSubjectOption>,
     materialOptions: List<DayPlannerMaterialOption>,
     viewModel: DayPlannerViewModel
@@ -645,11 +683,12 @@ private fun DayPaper(
     val tracker: @Composable () -> Unit = {
         TimeTracker(
             plan = plan,
-            brush = brush,
-            subjectNames = subjectNames,
-            onBrushChange = onBrushChange,
-            onPaint = { indices, value -> viewModel.paintCells(pIdx, indices, value) },
-            onClear = { viewModel.clearTimeGrid(pIdx) }
+            selectedChipKey = selectedChipKey,
+            onSelectChipKey = onSelectChipKey,
+            onPaintChip = { chip, indices, erase ->
+                viewModel.paintCellsWithChip(pIdx, chip, indices, erase)
+            },
+            onClear = { viewModel.clearTimeBlocks(pIdx) }
         )
     }
 
@@ -705,35 +744,6 @@ private fun DayPaper(
             .padding(pad),
         verticalArrangement = Arrangement.spacedBy(18.dp)
     ) {
-        if (showSheetHeader) {
-            Row(
-                modifier = Modifier.fillMaxWidth().heightIn(min = 36.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Text(
-                    text = tr("플랜 $sheetNumber", "Plan $sheetNumber"),
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = colors.ink,
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(colors.headerBg)
-                        .padding(horizontal = 12.dp, vertical = 5.dp)
-                )
-                IconButton(
-                    onClick = onRemoveSheet,
-                    modifier = Modifier.size(48.dp).testTag("day_planner_remove_plan_$pIdx")
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DeleteOutline,
-                        contentDescription = tr("플랜 $sheetNumber 삭제", "Delete plan $sheetNumber"),
-                        tint = colors.ink,
-                        modifier = Modifier.size(18.dp)
-                    )
-                }
-            }
-        }
         header()
         if (isWide) {
             Row(
@@ -1081,21 +1091,21 @@ private fun TaskTable(
 }
 
 /**
- * 과목 브러시 + 24시간 × 10분 학습 시간표.
- * - 칸 탭: 선택한 과목으로 칠하기/지우기 토글
- * - 가로 드래그: 한 시간 행을 따라 연속으로 칠하기(시작 칸이 이미 같은 과목이면 지우기 모드)
- * - 세로 스크롤과 충돌하지 않도록 세로 방향 드래그에는 반응하지 않습니다.
+ * CATEGORY/TASK 칩 브러시 + 24시간 × 10분 학습 시간표.
+ * - 초기 상태는 "선택 없음"(selectedChipKey == null)이며, 칩 미선택 상태에서 칸 탭/드래그 시 안내 문구를 띄웁니다.
+ * - 칩 탭 시 선택, 같은 칩 재탭 시 선택 해제됩니다.
+ * - 같은 칩의 연속 구간이 블록 1개(학습 플랜 1개)로 저장됩니다.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun TimeTracker(
     plan: DayPlan,
-    brush: Int,
-    subjectNames: List<String>,
-    onBrushChange: (Int) -> Unit,
-    onPaint: (List<Int>, Char) -> Unit,
+    selectedChipKey: String?,
+    onSelectChipKey: (String?) -> Unit,
+    onPaintChip: (StudyChip, List<Int>, Boolean) -> Unit,
     onClear: () -> Unit
 ) {
+    val context = LocalContext.current
     val density = LocalDensity.current
     val labelWidth = 38.dp
     val rowHeight = 26.dp
@@ -1103,9 +1113,20 @@ private fun TimeTracker(
     val rowPx = with(density) { rowHeight.toPx() }
     var widthPx by remember { mutableIntStateOf(0) }
 
-    val gridNow by rememberUpdatedState(plan.timeGrid)
-    val brushNow by rememberUpdatedState(brush)
-    val paintNow by rememberUpdatedState(onPaint)
+    val chips = remember(plan.tasks) { plan.deriveStudyChips() }
+    val selectedChip = remember(chips, selectedChipKey) {
+        chips.firstOrNull { it.chipKey == selectedChipKey }
+    }
+    LaunchedEffect(chips, selectedChipKey) {
+        if (selectedChipKey != null && chips.none { it.chipKey == selectedChipKey }) {
+            onSelectChipKey(null)
+        }
+    }
+
+    val blocksNow by rememberUpdatedState(plan.blocks)
+    val selectedChipNow by rememberUpdatedState(selectedChip)
+    val paintChipNow by rememberUpdatedState(onPaintChip)
+    val selectChipMsg = tr("칩을 먼저 선택하세요", "Select a chip first")
     val cols = DayPlan.GRID_COLUMNS
     val rows = DayPlan.GRID_HOURS
 
@@ -1123,33 +1144,45 @@ private fun TimeTracker(
         return if (col < 0) -1 else row * cols + col
     }
 
-    fun valueFor(index: Int): Char {
-        val b = brushNow
-        return if (gridNow.getOrNull(index) == DayPlan.subjectChar(b)) {
-            DayPlan.EMPTY_CELL
-        } else {
-            DayPlan.subjectChar(b)
+    fun isCellOwnedByChip(index: Int, chipKey: String): Boolean =
+        blocksNow.any { b ->
+            b.chipKey == chipKey && index in b.startCell until b.endCellExclusive
         }
-    }
 
     val colors = LocalPaperPalette.current
+    val fallbackBrushColor = MaterialTheme.colorScheme.primary
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_time_tracker")) {
-        // 과목 브러시 (자동 체크: 해당 과목을 한 칸이라도 칠했으면 ✓, 같은 과목 재탭 시 지우기)
-        FlowRow(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
-            horizontalArrangement = Arrangement.spacedBy(6.dp),
-            verticalArrangement = Arrangement.spacedBy(6.dp)
-        ) {
-            subjectNames.forEachIndexed { i, name ->
-                val minutes = plan.minutesForSubject(i)
-                BrushChip(
-                    label = name,
-                    color = SubjectColors[i],
-                    selected = brush == i,
-                    used = minutes > 0,
-                    onClick = { onBrushChange(i) },
-                    modifier = Modifier.testTag("day_planner_brush_$i")
-                )
+        if (chips.isEmpty()) {
+            Text(
+                text = tr(
+                    "할 일(CATEGORY/TASK)을 입력하면 시간표에 칠할 칩이 자동으로 만들어집니다.",
+                    "Enter tasks above to generate timetable chips."
+                ),
+                fontSize = 11.5.sp,
+                color = colors.hint,
+                modifier = Modifier.padding(bottom = 10.dp)
+            )
+        } else {
+            FlowRow(
+                modifier = Modifier.fillMaxWidth().padding(bottom = 10.dp),
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                chips.forEachIndexed { i, chip ->
+                    val minutes = plan.minutesForChip(chip.chipKey)
+                    val chipColor = parseHexColorOrNull(chip.colorHex) ?: fallbackBrushColor
+                    val isSelected = selectedChip?.chipKey == chip.chipKey
+                    BrushChip(
+                        label = chip.label,
+                        color = chipColor,
+                        selected = isSelected,
+                        used = minutes > 0,
+                        onClick = {
+                            onSelectChipKey(if (isSelected) null else chip.chipKey)
+                        },
+                        modifier = Modifier.testTag("day_planner_brush_$i")
+                    )
+                }
             }
         }
 
@@ -1162,18 +1195,19 @@ private fun TimeTracker(
                     val cellW = (size.width - labelPx) / cols
                     drawRect(colors.headerBg, Offset.Zero, Size(size.width, rowPx))
                     drawRect(colors.labelBg, Offset(0f, rowPx), Size(labelPx, size.height - rowPx))
-                    val g = gridNow
-                    for (i in 0 until DayPlan.GRID_SIZE) {
-                        val ch = g.getOrNull(i) ?: continue
-                        if (ch == DayPlan.EMPTY_CELL) continue
-                        val s = (ch - '0').coerceIn(0, SubjectColors.size - 1)
-                        val r = i / cols
-                        val c = i % cols
-                        drawRect(
-                            color = SubjectColors[s].copy(alpha = if (colors.isDark) 0.78f else 0.85f),
-                            topLeft = Offset(labelPx + c * cellW + 0.5f, rowPx * (r + 1) + 0.5f),
-                            size = Size(cellW - 1f, rowPx - 1f)
-                        )
+                    blocksNow.forEach { block ->
+                        val blockColor = (parseHexColorOrNull(block.colorHex) ?: fallbackBrushColor)
+                            .copy(alpha = if (colors.isDark) 0.78f else 0.85f)
+                        for (idx in block.startCell until block.endCellExclusive) {
+                            if (idx !in 0 until DayPlan.GRID_SIZE) continue
+                            val r = idx / cols
+                            val c = idx % cols
+                            drawRect(
+                                color = blockColor,
+                                topLeft = Offset(labelPx + c * cellW + 0.5f, rowPx * (r + 1) + 0.5f),
+                                size = Size(cellW - 1f, rowPx - 1f)
+                            )
+                        }
                     }
                     for (k in 0..rows + 1) {
                         val y = (rowPx * k).coerceAtMost(size.height - 0.5f)
@@ -1198,37 +1232,61 @@ private fun TimeTracker(
                 .pointerInput(Unit) {
                     detectTapGestures { offset ->
                         val index = cellAt(offset.x, offset.y)
-                        if (index >= 0) paintNow(listOf(index), valueFor(index))
+                        if (index < 0) return@detectTapGestures
+                        val chip = selectedChipNow
+                        if (chip == null) {
+                            Toast.makeText(context, selectChipMsg, Toast.LENGTH_SHORT).show()
+                            return@detectTapGestures
+                        }
+                        val shouldErase = isCellOwnedByChip(index, chip.chipKey)
+                        paintChipNow(chip, listOf(index), shouldErase)
                     }
                 }
                 .pointerInput(Unit) {
                     var activeRow = -1
                     var lastCol = -1
-                    var paintValue = DayPlan.EMPTY_CELL
+                    var eraseMode = false
+                    var dragChip: StudyChip? = null
                     detectHorizontalDragGestures(
                         onDragStart = { offset ->
                             val index = cellAt(offset.x, offset.y)
                             if (index >= 0) {
-                                activeRow = index / cols
-                                lastCol = index % cols
-                                paintValue = valueFor(index)
-                                paintNow(listOf(index), paintValue)
+                                val chip = selectedChipNow
+                                if (chip == null) {
+                                    activeRow = -1
+                                    dragChip = null
+                                    Toast.makeText(context, selectChipMsg, Toast.LENGTH_SHORT).show()
+                                } else {
+                                    dragChip = chip
+                                    activeRow = index / cols
+                                    lastCol = index % cols
+                                    eraseMode = isCellOwnedByChip(index, chip.chipKey)
+                                    paintChipNow(chip, listOf(index), eraseMode)
+                                }
                             } else {
                                 activeRow = -1
+                                dragChip = null
                             }
                         },
                         onHorizontalDrag = { change, _ ->
-                            if (activeRow >= 0) {
+                            val chip = dragChip
+                            if (activeRow >= 0 && chip != null) {
                                 val col = colAt(change.position.x)
                                 if (col >= 0 && col != lastCol) {
                                     val range = if (col > lastCol) (lastCol + 1)..col else col until lastCol
-                                    paintNow(range.map { activeRow * cols + it }, paintValue)
+                                    paintChipNow(chip, range.map { activeRow * cols + it }, eraseMode)
                                     lastCol = col
                                 }
                             }
                         },
-                        onDragEnd = { activeRow = -1 },
-                        onDragCancel = { activeRow = -1 }
+                        onDragEnd = {
+                            activeRow = -1
+                            dragChip = null
+                        },
+                        onDragCancel = {
+                            activeRow = -1
+                            dragChip = null
+                        }
                     )
                 }
         ) {
@@ -1249,19 +1307,22 @@ private fun TimeTracker(
         }
 
         Text(
-            text = tr("칸을 탭하거나 가로로 끌어 칠합니다", "Tap a cell or drag across a row to fill"),
+            text = tr(
+                "칩을 선택한 뒤 칸을 탭하거나 가로로 끌어 칠합니다",
+                "Select a chip, then tap or drag across a row to fill"
+            ),
             fontSize = 11.sp,
             color = colors.hint,
             modifier = Modifier.padding(top = 8.dp)
         )
-        if (plan.timeGrid.any { it != DayPlan.EMPTY_CELL }) {
+        if (plan.blocks.isNotEmpty()) {
             Text(
                 text = tr("시간표 모두 지우기", "Clear time table"),
                 fontSize = 12.sp,
                 color = colors.ink,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
-                    .heightIn(min = 44.dp)
+                    .heightIn(min = 48.dp)
                     .clickable(role = Role.Button, onClick = onClear)
                     .padding(vertical = 12.dp)
                     .testTag("day_planner_clear_grid")

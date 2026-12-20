@@ -537,6 +537,39 @@ private fun SearchOverlayContent(
                         keywords = "진도 관리 전체 보기 강좌 교재 분리 상하 분리 좌우 병렬 순서 편의 기능"
                     )
                 )
+                add(
+                    SettingSearchResult(
+                        title = "학습 목표 시간 도달 시 알림 (편의 기능)",
+                        description = "학습 목표 시간 초과 시 소리·진동 알림 1회 안내 설정",
+                        category = "오디오",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_GOAL_ALERT,
+                        keywords = "학습 기록 목표 시간 도달 알림 초과 진동 소리 편의 기능"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "모의고사 학습 기록 시간 범위 (편의 기능)",
+                        description = "예비령·준비령~종료령, 본령~종료령 또는 세션 시작~종료령 선택",
+                        category = "데이터",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_MOCK_EXAM_LOG_RANGE,
+                        keywords = "모의고사 학습 기록 시간 범위 예비령 준비령 본령 종료령 타종 편의 기능"
+                    )
+                )
+                add(
+                    SettingSearchResult(
+                        title = "학습 앱 연결 관리 (설정)",
+                        description = "학습 시작 시 바로 열 외부 인강·학습 앱 등록 및 해제",
+                        category = "데이터",
+                        tabIndex = 5,
+                        action = "NAVIGATE",
+                        scrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_STUDY_APPS,
+                        keywords = "학습 앱 연결 관리 앱 열기 인강 외부 앱 등록"
+                    )
+                )
                 // 데이터 관리
                 add(
                     SettingSearchResult(
@@ -685,6 +718,9 @@ private fun SearchOverlayContent(
                 add(SettingSearchResult("Global & Gesture Search (Convenience)", "Search schedules, groups, and sounds together", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_SEARCH, "global gesture search pull convenience"))
                 add(SettingSearchResult("Remember Last Settings", "Auto-load previous settings when adding a schedule", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_REMEMBER, "remember last settings duration"))
                 add(SettingSearchResult("Progress All View Layout", "Show courses and textbooks combined, stacked, or side by side", "검색", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_PROGRESS_LAYOUT, "progress layout combined stacked side by side order course textbook convenience"))
+                add(SettingSearchResult("Alert on Study Goal Reached (Convenience)", "Notify once when reaching your planned study duration", "오디오", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_GOAL_ALERT, "study record goal reached alert notification"))
+                add(SettingSearchResult("Mock Exam Record Time Range (Convenience)", "Choose prelim-to-end, main-to-end, or start-to-end logging", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_CONVENIENCE_MOCK_EXAM_LOG_RANGE, "mock exam study record range prelim main bell"))
+                add(SettingSearchResult("Connected Study Apps (Settings)", "Register and manage external study apps for launch", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_STUDY_APPS, "connected study apps launch external app"))
                 add(SettingSearchResult("Sound Library (Data Management)", "Manage device .mp3/.wav files and presets", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT, "sound library custom audio mp3 wav"))
                 add(SettingSearchResult("Backup & Restore (Data Management)", "Backup folder, selective export, restore, and storage cleanup", "데이터", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_DATA_MANAGEMENT, "backup restore json export import cache"))
                 add(SettingSearchResult("Exact Alarm Permission", "Manage exact timing system permission", "권한", 5, "NAVIGATE", com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_PERMISSIONS, "exact alarm permission"))

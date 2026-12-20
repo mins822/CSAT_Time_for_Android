@@ -497,11 +497,13 @@ class CsatTimerBellLogicTest {
             "developer_mode_enabled" to true,
             "gestureSearchEnabled" to false
         )
-        val normalizedNoDev = com.example.data.local.BackupHelper.normalizeAppSettings(rawApp, includeDeveloperSettings = false)
-        assertNotNull(normalizedNoDev)
-        assertEquals(2, normalizedNoDev!!["themeMode"])
+        val normalizedNoDev = com.example.data.backup.settings.SettingsKeyRegistry.normalizeForTest(
+            com.example.data.repository.AppSettingsRepository.PREFS_NAME,
+            rawApp
+        )
+        assertEquals(2, normalizedNoDev["themeMode"])
         assertEquals(1.0f, normalizedNoDev["defaultVolume"])
-        assertEquals(false, normalizedNoDev["developer_mode_enabled"])
+        assertFalse(normalizedNoDev.containsKey("developer_mode_enabled"))
         assertEquals(false, normalizedNoDev["gestureSearchEnabled"])
         assertFalse(normalizedNoDev.containsKey("active_tab_index"))
         assertFalse(normalizedNoDev.containsKey("last_selected_group_id"))
@@ -513,11 +515,13 @@ class CsatTimerBellLogicTest {
             "examHallSettings" to """{"enabled":true,"volume":65}""",
             "englishAudioUri" to "content://non-portable/uri"
         )
-        val normalizedCsat = com.example.data.local.BackupHelper.normalizeCsatTimerSettings(rawCsat)
-        assertNotNull(normalizedCsat)
-        assertEquals("light", normalizedCsat!!["themePref"])
+        val normalizedCsat = com.example.data.backup.settings.SettingsKeyRegistry.normalizeForTest(
+            com.example.ui.screens.timer.CsatTimerViewModel.PREFS_NAME,
+            rawCsat
+        )
+        assertEquals("light", normalizedCsat["themePref"])
         assertEquals(0.85f, normalizedCsat["bellVolume"])
-        assertEquals(true, normalizedCsat["examHallEnabled"])
+        assertEquals("""{"enabled":true,"volume":65}""", normalizedCsat["examHallSettings"])
         assertFalse("Device-bound SAF URI must be stripped from portable backup", normalizedCsat.containsKey("englishAudioUri"))
     }
 

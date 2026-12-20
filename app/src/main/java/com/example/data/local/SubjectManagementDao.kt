@@ -12,6 +12,7 @@ import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSubjectEntity
 import com.example.data.model.subject.MigrationQuarantineEntity
 import com.example.data.model.subject.MigrationStateEntity
+import com.example.data.model.subject.StudyAppEntity
 import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.StudyPlanItemEntity
 import com.example.data.model.subject.StudyPlanItemProgress
@@ -286,6 +287,9 @@ interface SubjectManagementDao {
     @Insert(onConflict = OnConflictStrategy.IGNORE)
     suspend fun insertLearningRecordsIgnore(records: List<LearningRecordEntity>)
 
+    @Query("DELETE FROM learning_records WHERE id = :recordId")
+    suspend fun deleteLearningRecordById(recordId: String)
+
     @Query("DELETE FROM learning_records")
     suspend fun deleteAllLearningRecords()
 
@@ -337,6 +341,9 @@ interface SubjectManagementDao {
 
     @Query("DELETE FROM learning_materials WHERE id = :materialId")
     suspend fun deleteLearningMaterialById(materialId: String)
+
+    @Query("UPDATE learning_materials SET updatedAt = :updatedAt WHERE id IN (:materialIds)")
+    suspend fun touchMaterialsUpdatedAt(materialIds: List<String>, updatedAt: Long)
 
     @Query("DELETE FROM learning_materials")
     suspend fun deleteAllLearningMaterials()
@@ -482,6 +489,12 @@ interface SubjectManagementDao {
     @Query("SELECT * FROM timer_sessions WHERE status IN ('RUNNING', 'PAUSED') ORDER BY updatedAt DESC")
     suspend fun getActiveTimerSessionsOnce(): List<TimerSessionEntity>
 
+    @Query("SELECT * FROM timer_sessions WHERE sessionType = 'STUDY_PLAN' AND status IN ('PREPARED', 'RUNNING', 'PAUSED', 'ENDED_PENDING') ORDER BY updatedAt DESC")
+    fun observeActiveStudyPlanSessions(): Flow<List<TimerSessionEntity>>
+
+    @Query("SELECT * FROM timer_sessions WHERE sessionType = 'STUDY_PLAN' AND status IN ('PREPARED', 'RUNNING', 'PAUSED', 'ENDED_PENDING') ORDER BY updatedAt DESC")
+    suspend fun getActiveStudyPlanSessionsOnce(): List<TimerSessionEntity>
+
     @Query("SELECT * FROM timer_sessions WHERE id = :sessionId LIMIT 1")
     suspend fun getTimerSessionById(sessionId: String): TimerSessionEntity?
 
@@ -496,6 +509,34 @@ interface SubjectManagementDao {
 
     @Query("DELETE FROM timer_sessions")
     suspend fun deleteAllTimerSessions()
+
+    // =========================================================================
+    // StudyApp (학습 기록 연동 앱 관리)
+    // =========================================================================
+
+    @Query("SELECT * FROM study_apps ORDER BY sortOrder ASC, registeredAt ASC")
+    fun observeAllStudyApps(): Flow<List<StudyAppEntity>>
+
+    @Query("SELECT * FROM study_apps ORDER BY sortOrder ASC, registeredAt ASC")
+    suspend fun getAllStudyAppsOnce(): List<StudyAppEntity>
+
+    @Query("SELECT * FROM study_apps WHERE packageName = :packageName LIMIT 1")
+    suspend fun getStudyAppByPackage(packageName: String): StudyAppEntity?
+
+    @Query("SELECT COALESCE(MAX(sortOrder), -1) FROM study_apps")
+    suspend fun getMaxStudyAppSortOrder(): Int
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudyApp(app: StudyAppEntity)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsertStudyApps(apps: List<StudyAppEntity>)
+
+    @Query("DELETE FROM study_apps WHERE packageName = :packageName")
+    suspend fun deleteStudyAppByPackage(packageName: String)
+
+    @Query("DELETE FROM study_apps")
+    suspend fun deleteAllStudyApps()
 
     // =========================================================================
     // Atomic Transactions
@@ -738,6 +779,12 @@ interface SubjectManagementDao {
         if (links.isNotEmpty()) {
             upsertRecordSubjects(links)
         }
+    }
+
+    @Transaction
+    suspend fun deleteLearningRecordAtomic(recordId: String) {
+        deleteRecordSubjectsForRecord(recordId)
+        deleteLearningRecordById(recordId)
     }
 
     @Transaction

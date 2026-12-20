@@ -309,6 +309,14 @@ object AllServicesActivityLauncher {
         context.startActivity(studyRecordIntent(context))
     }
 
+    fun launchConnectedAppsSettings(context: Context) {
+        launchAllServices(
+            context = context,
+            destinationKey = com.example.ui.screens.AllServicesDestination.Settings.serialize(),
+            settingsScrollIndex = com.example.ui.screens.SettingsCategoryId.SEARCH_INDEX_STUDY_APPS
+        )
+    }
+
     fun progressManagementIntent(
         context: Context,
         materialId: String? = null

@@ -143,13 +143,9 @@ fun SettingsScreen(
     backupExportPath: String? = null,
     onSetBackupExportPath: () -> Unit = {},
     onExportBackup: (
-        selectedAlarms: List<SoundSchedule>,
-        selectedGroups: List<SoundGroup>,
-        selectedSounds: List<CustomSound>,
-        exportSettings: Boolean,
-        includeDeveloperSettings: Boolean,
-        includeLearningData: Boolean
-    ) -> Unit = { _, _, _, _, _, _ -> },
+        selectedDomains: Set<String>,
+        selectedItemKeysByDomain: Map<String, Set<String>?>
+    ) -> Unit = { _, _ -> },
     onImportBackup: () -> Unit = {},
     onRestoreFileSelected: (Uri) -> Unit = {},
     onImportAudioFile: () -> Unit = {},
@@ -187,6 +183,12 @@ fun SettingsScreen(
 
     val timerVm: CsatTimerViewModel = csatTimerVm ?: viewModel()
     val csatState by timerVm.uiState.collectAsStateWithLifecycle()
+    val settingsVm: com.example.ui.features.settings.SettingsViewModel = viewModel()
+    val studyGoalReachedAlertEnabled by settingsVm.studyGoalReachedAlertEnabled.collectAsStateWithLifecycle()
+    val mockExamLogRange by settingsVm.mockExamLogRange.collectAsStateWithLifecycle()
+    val registeredStudyApps by remember(localContext) {
+        com.example.data.local.AppContainer.get(localContext).studyAppRepository.registeredApps
+    }.collectAsStateWithLifecycle()
 
     LaunchedEffect(allCustomSounds) {
         timerVm.syncCustomSounds(allCustomSounds)
@@ -320,7 +322,14 @@ fun SettingsScreen(
                 progressAllDisplayMode = progressAllDisplayMode,
                 onProgressAllDisplayModeChange = onProgressAllDisplayModeChange,
                 progressPrimaryFirstType = progressPrimaryFirstType,
-                onProgressPrimaryFirstTypeChange = onProgressPrimaryFirstTypeChange
+                onProgressPrimaryFirstTypeChange = onProgressPrimaryFirstTypeChange,
+                studyGoalReachedAlertEnabled = studyGoalReachedAlertEnabled,
+                onStudyGoalReachedAlertToggle = settingsVm::setStudyGoalReachedAlertEnabled,
+                mockExamLogRange = mockExamLogRange,
+                onMockExamLogRangeChange = settingsVm::setMockExamLogRange
+            )
+            SettingsCategoryId.STUDY_APPS -> StudyAppsSettingsDetailPane(
+                cardShape = cardShape
             )
             SettingsCategoryId.DATA_MANAGEMENT -> DataManagementDetailPane(
                 cardShape = cardShape,
@@ -417,7 +426,10 @@ fun SettingsScreen(
         backupExportPath,
         displayVersion,
         isLoggingActive,
-        playUpdateUiState.status
+        playUpdateUiState.status,
+        studyGoalReachedAlertEnabled,
+        mockExamLogRange,
+        registeredStudyApps.size
     ) {
         { cat ->
             when (cat) {
@@ -458,7 +470,20 @@ fun SettingsScreen(
                         if (isKo) "기억 안 함" else "Don't remember"
                     }
                     val layoutLabel = if (isKo) progressAllDisplayMode.titleKo else progressAllDisplayMode.titleEn
-                    "$searchLabel · $memLabel · $layoutLabel"
+                    val goalAlertLabel = if (studyGoalReachedAlertEnabled) {
+                        if (isKo) "목표 알림 켜짐" else "Goal Alert On"
+                    } else {
+                        if (isKo) "목표 알림 꺼짐" else "Goal Alert Off"
+                    }
+                    "$searchLabel · $memLabel · $layoutLabel · $goalAlertLabel"
+                }
+                SettingsCategoryId.STUDY_APPS -> {
+                    val count = registeredStudyApps.size
+                    if (count == 0) {
+                        if (isKo) "연결된 앱 없음" else "No connected apps"
+                    } else {
+                        if (isKo) "연결된 앱 ${count}개" else "$count connected app(s)"
+                    }
                 }
                 SettingsCategoryId.DATA_MANAGEMENT -> {
                     val pathSummary = if (backupExportPath.isNullOrEmpty()) {
@@ -708,12 +733,8 @@ fun SettingsScreen(
 
     if (showExportDialog) {
         ExportDataDialog(
-            allSchedules = allSchedules,
-            allGroups = allGroups,
-            allCustomSounds = allCustomSounds,
-            developerModeEnabled = developerModeEnabled,
-            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning ->
-                onExportBackup(selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning)
+            onConfirm = { selectedDomains, selectedItemKeysByDomain ->
+                onExportBackup(selectedDomains, selectedItemKeysByDomain)
                 showExportDialog = false
             },
             onDismiss = { showExportDialog = false }

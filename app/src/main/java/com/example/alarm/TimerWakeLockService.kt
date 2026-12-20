@@ -9,6 +9,8 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.media.AudioManager
+import android.media.RingtoneManager
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -16,17 +18,24 @@ import android.os.IBinder
 import android.os.Looper
 import android.os.PowerManager
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.util.Log
 import androidx.core.app.NotificationCompat
 import com.example.R
+import com.example.data.local.AppContainer
+import com.example.domain.alarm.StudySessionState
+import com.example.domain.alarm.StudySessionStatus
+import com.example.domain.alarm.TimerCoordinator
 import com.example.ui.EntryIntents
 import com.example.ui.FeatureEntry
-import com.example.domain.alarm.TimerCoordinator
 import com.example.utils.AppLocale
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import com.example.utils.trSys
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
@@ -120,6 +129,12 @@ class TimerWakeLockService : Service() {
         const val ACTION_NOTIF_DISMISSED = "com.example.alarm.action.TIMER_NOTIF_DISMISSED"
         const val ACTION_START_BACKGROUND_BELL = "com.example.alarm.action.TIMER_START_BACKGROUND_BELL"
 
+        const val ACTION_STUDY_SYNC = "com.example.alarm.action.STUDY_LIVE_SYNC"
+        const val ACTION_STUDY_START = "com.example.alarm.action.STUDY_LIVE_START"
+        const val ACTION_STUDY_TOGGLE_PAUSE = "com.example.alarm.action.STUDY_LIVE_TOGGLE_PAUSE"
+        const val ACTION_STUDY_CANCEL_PREP = "com.example.alarm.action.STUDY_LIVE_CANCEL_PREP"
+        const val ACTION_STUDY_FINISH = "com.example.alarm.action.STUDY_LIVE_FINISH"
+
         const val EXTRA_BELL_SCHEDULE_ID = "extra_bell_schedule_id"
         const val EXTRA_BELL_TITLE = "extra_bell_title"
         const val EXTRA_BELL_CONFIG_JSON = "extra_bell_config_json"
@@ -146,6 +161,8 @@ class TimerWakeLockService : Service() {
         const val EXTRA_ACCENT_COLOR = "extra_accent_color"
         const val EXTRA_IS_SEC_MODE = "extra_is_sec_mode"
         const val EXTRA_IS_STOPWATCH_MODE = "extra_is_stopwatch_mode"
+        const val EXTRA_IS_STUDY_MODE = "extra_is_study_mode"
+        const val EXTRA_STUDY_STATUS = "extra_study_status"
         const val EXTRA_SESSION_ID = "extra_session_id"
         const val EXTRA_FORCE_RELEASE = "extra_force_release"
 
@@ -280,6 +297,73 @@ class TimerWakeLockService : Service() {
             }
         }
 
+        fun syncStudySessionLiveState(
+            context: Context,
+            sessionState: StudySessionState
+        ) {
+            val appCtx = context.applicationContext
+            if (!sessionState.isLiveUpdateVisible) {
+                val runningService = activeInstance
+                if (runningService != null && runningService.currentIsStudyMode && !TimerCoordinator.hasAnyActiveSession()) {
+                    release(appCtx, force = true)
+                }
+                return
+            }
+
+            val isKo = appCtx.isKoreanLocale()
+            val ambientPalette = CsatLiveUpdateBuilder.resolveAmbientPalette(appCtx)
+            val progressSpec = CsatLiveUpdateBuilder.buildGoalProgressSpec(
+                elapsedSeconds = sessionState.totalElapsedSeconds,
+                targetSeconds = sessionState.targetSeconds,
+                ambientPalette = ambientPalette
+            )
+            val texts = CsatLiveUpdateBuilder.buildStudyLiveTexts(
+                label = sessionState.label,
+                status = sessionState.status,
+                totalElapsedSeconds = sessionState.totalElapsedSeconds,
+                targetSeconds = sessionState.targetSeconds,
+                isKorean = isKo
+            )
+            val isRunning = sessionState.status == StudySessionStatus.RUNNING
+            val isPaused = sessionState.status == StudySessionStatus.PAUSED
+            val targetBaseMs = if (isRunning) {
+                System.currentTimeMillis() - (sessionState.totalElapsedSeconds * 1000L)
+            } else {
+                0L
+            }
+            val progressPct = ((progressSpec.progressCurrent * 100L) / progressSpec.progressMax.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+            val numericSessionId = (sessionState.sessionId?.hashCode()?.toLong() ?: 1L).let {
+                if (it == 0L) 1L else abs(it)
+            }
+
+            val intent = Intent(appCtx, TimerWakeLockService::class.java).apply {
+                action = ACTION_STUDY_SYNC
+                putExtra(EXTRA_SESSION_ID, numericSessionId)
+                putExtra(EXTRA_IS_STUDY_MODE, true)
+                putExtra(EXTRA_STUDY_STATUS, sessionState.status.name)
+                putExtra(EXTRA_HOLD_WAKELOCK, false)
+                putExtra(EXTRA_KEEP_CPU_WAKELOCK, isRunning)
+                putExtra(EXTRA_IS_TIMER_ACTIVE, true)
+                putExtra(EXTRA_IS_PAUSED, isPaused)
+                putExtra(EXTRA_IS_FINISHED, false)
+                putExtra(EXTRA_STAGE_LABEL, texts.title)
+                putExtra(EXTRA_REMAINING_TEXT, texts.contentText)
+                putExtra(EXTRA_SUB_TEXT, texts.subText)
+                putExtra(EXTRA_TARGET_END_EPOCH_MS, targetBaseMs)
+                putExtra(EXTRA_REMAINING_STEP_MS, sessionState.totalElapsedSeconds * 1000L)
+                putExtra(EXTRA_REMAINING_TOTAL_MS, sessionState.targetSeconds * 1000L)
+                putExtra(EXTRA_PROGRESS_PERCENT, progressPct)
+                putExtra(EXTRA_PROGRESS_CURRENT, progressSpec.progressCurrent)
+                putExtra(EXTRA_PROGRESS_MAX, progressSpec.progressMax)
+                putExtra(EXTRA_PROGRESS_SEGMENT_LENGTHS, progressSpec.segmentLengths)
+                putExtra(EXTRA_PROGRESS_SEGMENT_COLORS, progressSpec.segmentColors)
+                putExtra(EXTRA_ACCENT_COLOR, progressSpec.accentColor)
+                putExtra(EXTRA_IS_SEC_MODE, true)
+                putExtra(EXTRA_IS_STOPWATCH_MODE, false)
+            }
+            startForegroundCompat(appCtx, intent)
+        }
+
         private fun startForegroundCompat(appCtx: Context, intent: Intent) {
             runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
@@ -363,9 +447,14 @@ class TimerWakeLockService : Service() {
     private var notificationManager: NotificationManager? = null
     private var cachedPendingOpenBell: PendingIntent? = null
     private var cachedPendingOpenStopwatch: PendingIntent? = null
+    private var cachedPendingOpenStudyRecord: PendingIntent? = null
     private var cachedPendingTogglePause: PendingIntent? = null
     private var cachedPendingCancel: PendingIntent? = null
     private var cachedPendingDismissed: PendingIntent? = null
+    private var cachedPendingStudyStart: PendingIntent? = null
+    private var cachedPendingStudyTogglePause: PendingIntent? = null
+    private var cachedPendingStudyCancelPrep: PendingIntent? = null
+    private var cachedPendingStudyFinish: PendingIntent? = null
     private var cachedIconNotification: Icon? = null
     private var cachedTrackerAlarmIcon: Icon? = null
     private var cachedIconPlay: Icon? = null
@@ -399,6 +488,12 @@ class TimerWakeLockService : Service() {
     private var currentSegmentFingerprint: String = "60:60@${0xFF8B5CF6.toInt()}"
     private var currentIsSecMode: Boolean = false
     private var currentIsStopwatchMode: Boolean = false
+    @Volatile
+    private var currentIsStudyMode: Boolean = false
+    @Volatile
+    private var currentStudyStatus: StudySessionStatus = StudySessionStatus.IDLE
+    private var lastStudySyncSec: Long = -1L
+    private var lastStudySyncStatus: StudySessionStatus = StudySessionStatus.IDLE
     private var anchoredChronometerBaseMs: Long = 0L
     private var lastRenderedNotificationKey: String = ""
     private var lastScreenOffMajorStateKey: String = ""
@@ -732,6 +827,169 @@ class TimerWakeLockService : Service() {
         currentSegmentColors = intArrayOf(initialPalette.accentColor)
         initNotificationResourceCache()
         ensureNotificationChannel()
+        observeStudySessionFlows()
+    }
+
+    private fun observeStudySessionFlows() {
+        val controller = AppContainer.get(applicationContext).studySessionController
+        backgroundScope.launch {
+            controller.state.collectLatest { sessionState ->
+                if (!currentIsStudyMode) return@collectLatest
+                if (!sessionState.isLiveUpdateVisible) {
+                    if (!TimerCoordinator.hasAnyActiveSession()) {
+                        mainHandler.post {
+                            if (currentIsStudyMode && !TimerCoordinator.hasAnyActiveSession()) {
+                                stopStudyForegroundAndSelf()
+                            }
+                        }
+                    }
+                    return@collectLatest
+                }
+                val totalSec = sessionState.totalElapsedSeconds
+                val statusChanged = sessionState.status != lastStudySyncStatus
+                val overtimeCrossed = totalSec == sessionState.targetSeconds
+                val periodicDue = lastStudySyncSec < 0L || abs(totalSec - lastStudySyncSec) >= CsatLiveUpdateBuilder.MIN_PERIODIC_SYNC_SEC
+                if (statusChanged || overtimeCrossed || periodicDue) {
+                    lastStudySyncStatus = sessionState.status
+                    lastStudySyncSec = totalSec
+                    mainHandler.post {
+                        if (currentIsStudyMode) {
+                            applyStudySessionStateAndPost(sessionState, forcePost = statusChanged || overtimeCrossed)
+                        }
+                    }
+                }
+            }
+        }
+        backgroundScope.launch {
+            controller.goalReachedEvents.collect { reachedState ->
+                handleGoalReachedAlert(reachedState)
+            }
+        }
+    }
+
+    private fun handleGoalReachedAlert(reachedState: StudySessionState) {
+        val am = getSystemService(Context.AUDIO_SERVICE) as? AudioManager
+        when (am?.ringerMode) {
+            AudioManager.RINGER_MODE_NORMAL -> {
+                runCatching {
+                    val uri = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    RingtoneManager.getRingtone(applicationContext, uri)?.play()
+                }
+                vibrateOnceForGoal()
+            }
+            AudioManager.RINGER_MODE_VIBRATE -> {
+                vibrateOnceForGoal()
+            }
+            else -> {
+                // 무음 모드(RINGER_MODE_SILENT): 소리/진동 없이 알림만 조용히 1회 갱신
+            }
+        }
+        mainHandler.post {
+            if (currentIsStudyMode && reachedState.isLiveUpdateVisible) {
+                applyStudySessionStateAndPost(reachedState, forcePost = true)
+            }
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun vibrateOnceForGoal() {
+        runCatching {
+            val vibrator = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val vm = getSystemService(Context.VIBRATOR_MANAGER_SERVICE) as? VibratorManager
+                vm?.defaultVibrator
+            } else {
+                getSystemService(Context.VIBRATOR_SERVICE) as? Vibrator
+            } ?: return
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                vibrator.vibrate(VibrationEffect.createOneShot(280L, VibrationEffect.DEFAULT_AMPLITUDE))
+            } else {
+                vibrator.vibrate(280L)
+            }
+        }
+    }
+
+    private fun applyStudySessionStateAndPost(
+        sessionState: StudySessionState,
+        forcePost: Boolean
+    ) {
+        if (!sessionState.isLiveUpdateVisible) {
+            if (!TimerCoordinator.hasAnyActiveSession()) {
+                stopStudyForegroundAndSelf()
+            }
+            return
+        }
+        currentIsStudyMode = true
+        currentStudyStatus = sessionState.status
+        val isKo = isKoreanLocale()
+        val ambientPalette = CsatLiveUpdateBuilder.resolveAmbientPalette(this)
+        val progressSpec = CsatLiveUpdateBuilder.buildGoalProgressSpec(
+            elapsedSeconds = sessionState.totalElapsedSeconds,
+            targetSeconds = sessionState.targetSeconds,
+            ambientPalette = ambientPalette
+        )
+        val texts = CsatLiveUpdateBuilder.buildStudyLiveTexts(
+            label = sessionState.label,
+            status = sessionState.status,
+            totalElapsedSeconds = sessionState.totalElapsedSeconds,
+            targetSeconds = sessionState.targetSeconds,
+            isKorean = isKo
+        )
+        val isRunning = sessionState.status == StudySessionStatus.RUNNING
+        val isPaused = sessionState.status == StudySessionStatus.PAUSED
+        val targetBaseMs = if (isRunning) {
+            System.currentTimeMillis() - (sessionState.totalElapsedSeconds * 1000L)
+        } else {
+            0L
+        }
+        val progressPct = ((progressSpec.progressCurrent * 100L) / progressSpec.progressMax.coerceAtLeast(1)).toInt().coerceIn(0, 100)
+        val numericSessionId = (sessionState.sessionId?.hashCode()?.toLong() ?: 1L).let {
+            if (it == 0L) 1L else abs(it)
+        }
+        applyStateValues(
+            incomingSessionId = numericSessionId,
+            holdScreenWakeLock = false,
+            keepCpuWakeLock = isRunning,
+            isTimerActive = true,
+            isPaused = isPaused,
+            isFinished = false,
+            stageTitle = texts.title,
+            contentText = texts.contentText,
+            subText = texts.subText,
+            targetEndEpochMs = targetBaseMs,
+            remainingStepMs = sessionState.totalElapsedSeconds * 1000L,
+            remainingTotalMs = sessionState.targetSeconds * 1000L,
+            progressPercent = progressPct,
+            progressCurrent = progressSpec.progressCurrent,
+            progressMax = progressSpec.progressMax,
+            progressSegmentLengths = progressSpec.segmentLengths,
+            progressSegmentColors = progressSpec.segmentColors,
+            accentColor = progressSpec.accentColor,
+            isSecMode = true,
+            isStopwatchMode = false
+        )
+        lastStudySyncStatus = sessionState.status
+        lastStudySyncSec = sessionState.totalElapsedSeconds
+        syncWakeLocks()
+        postOrStartNotification(forcePost = forcePost)
+    }
+
+    private fun openStudyRecordScreen() {
+        runCatching {
+            val intent = EntryIntents.intent(this, FeatureEntry.STUDY_RECORD).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+            }
+            startActivity(intent)
+        }
+    }
+
+    private fun stopStudyForegroundAndSelf() {
+        currentIsStudyMode = false
+        currentStudyStatus = StudySessionStatus.IDLE
+        lastStudySyncSec = -1L
+        lastStudySyncStatus = StudySessionStatus.IDLE
+        releaseAllWakeLocks()
+        stopForegroundCompat()
+        stopSelf()
     }
 
     private fun initNotificationResourceCache() {
@@ -744,6 +1002,11 @@ class TimerWakeLockService : Service() {
             context = this,
             entry = FeatureEntry.STOPWATCH,
             requestCode = 41034
+        )
+        cachedPendingOpenStudyRecord = EntryIntents.pending(
+            context = this,
+            entry = FeatureEntry.STUDY_RECORD,
+            requestCode = 41035
         )
         cachedPendingTogglePause = PendingIntent.getService(
             this,
@@ -766,6 +1029,38 @@ class TimerWakeLockService : Service() {
             41033,
             Intent(this, TimerWakeLockService::class.java).apply {
                 action = ACTION_NOTIF_DISMISSED
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        cachedPendingStudyStart = PendingIntent.getService(
+            this,
+            41036,
+            Intent(this, TimerWakeLockService::class.java).apply {
+                action = ACTION_STUDY_START
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        cachedPendingStudyTogglePause = PendingIntent.getService(
+            this,
+            41037,
+            Intent(this, TimerWakeLockService::class.java).apply {
+                action = ACTION_STUDY_TOGGLE_PAUSE
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        cachedPendingStudyCancelPrep = PendingIntent.getService(
+            this,
+            41038,
+            Intent(this, TimerWakeLockService::class.java).apply {
+                action = ACTION_STUDY_CANCEL_PREP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
+        cachedPendingStudyFinish = PendingIntent.getService(
+            this,
+            41039,
+            Intent(this, TimerWakeLockService::class.java).apply {
+                action = ACTION_STUDY_FINISH
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -926,7 +1221,77 @@ class TimerWakeLockService : Service() {
                 return START_STICKY
             }
 
+            ACTION_STUDY_SYNC -> {
+                stopStandaloneBackgroundBellSequence(stopAudio = false)
+                currentIsStudyMode = true
+                val statusName = intent.getStringExtra(EXTRA_STUDY_STATUS)
+                currentStudyStatus = runCatching { StudySessionStatus.valueOf(statusName.orEmpty()) }
+                    .getOrDefault(StudySessionStatus.PREPARED)
+                applyIntentState(intent)
+                val latestState = AppContainer.get(applicationContext).studySessionController.state.value
+                if (latestState.isLiveUpdateVisible) {
+                    applyStudySessionStateAndPost(latestState, forcePost = true)
+                } else {
+                    syncWakeLocks()
+                    postOrStartNotification(forcePost = true)
+                }
+                return START_STICKY
+            }
+
+            ACTION_STUDY_START -> {
+                backgroundScope.launch {
+                    val controller = AppContainer.get(applicationContext).studySessionController
+                    val updated = controller.startPreparedSession()
+                    if (updated != null) {
+                        mainHandler.post { applyStudySessionStateAndPost(updated, forcePost = true) }
+                    }
+                }
+                return START_STICKY
+            }
+
+            ACTION_STUDY_TOGGLE_PAUSE -> {
+                backgroundScope.launch {
+                    val controller = AppContainer.get(applicationContext).studySessionController
+                    val updated = controller.togglePauseResume()
+                    if (updated != null) {
+                        mainHandler.post { applyStudySessionStateAndPost(updated, forcePost = true) }
+                    }
+                }
+                return START_STICKY
+            }
+
+            ACTION_STUDY_CANCEL_PREP -> {
+                backgroundScope.launch {
+                    val controller = AppContainer.get(applicationContext).studySessionController
+                    controller.cancelPreparedSession()
+                    mainHandler.post {
+                        openStudyRecordScreen()
+                        stopStudyForegroundAndSelf()
+                    }
+                }
+                return START_NOT_STICKY
+            }
+
+            ACTION_STUDY_FINISH -> {
+                backgroundScope.launch {
+                    val controller = AppContainer.get(applicationContext).studySessionController
+                    controller.finishSessionToPendingResult()
+                    mainHandler.post {
+                        openStudyRecordScreen()
+                        stopStudyForegroundAndSelf()
+                    }
+                }
+                return START_NOT_STICKY
+            }
+
             ACTION_NOTIF_DISMISSED -> {
+                val studyVisible = currentIsStudyMode &&
+                    AppContainer.get(applicationContext).studySessionController.state.value.isLiveUpdateVisible
+                if (studyVisible) {
+                    userDismissedSession = false
+                    postOrStartNotification(forcePost = true)
+                    return START_STICKY
+                }
                 userDismissedSession = true
                 if (!currentHoldScreenWakeLock && !currentKeepCpuWakeLock) {
                     releaseAllWakeLocks()
@@ -939,6 +1304,8 @@ class TimerWakeLockService : Service() {
             }
 
             ACTION_SYNC, ACTION_ACQUIRE, ACTION_UPDATE -> {
+                currentIsStudyMode = false
+                currentStudyStatus = StudySessionStatus.IDLE
                 stopStandaloneBackgroundBellSequence(stopAudio = false)
                 applyIntentState(intent)
                 syncWakeLocks()
@@ -1190,10 +1557,10 @@ class TimerWakeLockService : Service() {
             !currentIsPaused &&
             !currentIsFinished &&
             chronometerAnchor > 0L &&
-            (currentIsStopwatchMode || currentRemainingStepMs > 0L)
+            (currentIsStopwatchMode || currentIsStudyMode || currentRemainingStepMs > 0L)
         val chipText = if (activeChronometerRunning) "" else computeChipText()
 
-        val majorStateKey = "${applyLiveUpdate}|${currentIsTimerActive}|${currentIsPaused}|${currentIsFinished}|${currentIsStopwatchMode}|${safeTitle}|${safeContent}|${safeSub}|${currentAccentColor}"
+        val majorStateKey = "${applyLiveUpdate}|${currentIsTimerActive}|${currentIsPaused}|${currentIsFinished}|${currentIsStopwatchMode}|${currentIsStudyMode}|${currentStudyStatus}|${safeTitle}|${safeContent}|${safeSub}|${currentAccentColor}"
         val isMajorChange = majorStateKey != lastMajorNotificationStateKey
         val nowRt = SystemClock.elapsedRealtime()
 
@@ -1217,6 +1584,8 @@ class TimerWakeLockService : Service() {
             append(currentIsPaused).append('|')
             append(currentIsFinished).append('|')
             append(currentIsStopwatchMode).append('|')
+            append(currentIsStudyMode).append('|')
+            append(currentStudyStatus).append('|')
             append(safeTitle).append('|')
             append(safeContent).append('|')
             append(safeSub).append('|')
@@ -1285,7 +1654,11 @@ class TimerWakeLockService : Service() {
         val canPostPromoted = LiveUpdateSupport.canPostPromotedNotificationsSafely(nm)
         val hasPromotableChars = LiveUpdateSupport.hasPromotableCharacteristicsSafely(notification)
         val isFlagPromoted = isCurrentlyPromotedOngoing(this)
-        val activeChannelId = if (currentIsStopwatchMode) NotificationSpec.CHANNEL_STOPWATCH_LIVE else CHANNEL_ID
+        val activeChannelId = if (currentIsStopwatchMode || currentIsStudyMode) {
+            NotificationSpec.CHANNEL_STOPWATCH_LIVE
+        } else {
+            CHANNEL_ID
+        }
         val issues = AlarmExecutionService.verifyLiveUpdateReadiness(this, notification, activeChannelId)
         lastTimerReadinessIssues = issues
         val summary = if (issues.isEmpty()) "PASS" else "FAIL(${issues.size}: ${issues.joinToString(", ")})"
@@ -1336,10 +1709,18 @@ class TimerWakeLockService : Service() {
     }
 
     private fun computeChipText(): String {
-        val rawChipText = when {
-            currentIsFinished -> tr("완료", "Done")
-            currentIsPaused -> tr("일시정지", "Paused")
-            else -> tr("타이머", "Timer")
+        val rawChipText = if (currentIsStudyMode) {
+            when (currentStudyStatus) {
+                StudySessionStatus.PREPARED -> tr("준비", "Ready")
+                StudySessionStatus.PAUSED -> tr("일시정지", "Paused")
+                else -> tr("학습", "Study")
+            }
+        } else {
+            when {
+                currentIsFinished -> tr("완료", "Done")
+                currentIsPaused -> tr("일시정지", "Paused")
+                else -> tr("타이머", "Timer")
+            }
         }
         return rawChipText.take(7)
     }
@@ -1356,7 +1737,11 @@ class TimerWakeLockService : Service() {
         if (cachedPendingOpenBell == null) {
             initNotificationResourceCache()
         }
-        val pendingOpen = if (currentIsStopwatchMode) cachedPendingOpenStopwatch else cachedPendingOpenBell
+        val pendingOpen = when {
+            currentIsStudyMode -> cachedPendingOpenStudyRecord
+            currentIsStopwatchMode -> cachedPendingOpenStopwatch
+            else -> cachedPendingOpenBell
+        }
         val pendingTogglePause = cachedPendingTogglePause
         val pendingCancel = cachedPendingCancel
         val pendingDismissed = cachedPendingDismissed
@@ -1367,7 +1752,11 @@ class TimerWakeLockService : Service() {
         val iconPause = cachedIconPause ?: Icon.createWithResource(this, android.R.drawable.ic_media_pause)
         val iconCancel = cachedIconCancel ?: Icon.createWithResource(this, android.R.drawable.ic_menu_close_clear_cancel)
 
-        val activeChannelId = if (currentIsStopwatchMode) NotificationSpec.CHANNEL_STOPWATCH_LIVE else CHANNEL_ID
+        val activeChannelId = if (currentIsStopwatchMode || currentIsStudyMode) {
+            NotificationSpec.CHANNEL_STOPWATCH_LIVE
+        } else {
+            CHANNEL_ID
+        }
         if (Build.VERSION.SDK_INT >= 34) {
             val formattedTitle = CsatLiveUpdateBuilder.formatTitleWithChronometerSeparation(
                 title = safeTitle,
@@ -1392,36 +1781,78 @@ class TimerWakeLockService : Service() {
                 .setDeleteIntent(pendingDismissed)
 
             if (activeChronometerRunning) {
-                // OS 네이티브 Chronometer가 상태바 칩과 상단 헤더의 실시간 카운트다운을 초 단위로 자동 갱신합니다.
+                // OS 네이티브 Chronometer가 상태바 칩과 상단 헤더의 실시간 카운트다운/경과를 초 단위로 자동 갱신합니다.
                 builder.setWhen(chronometerBaseMs)
                     .setShowWhen(true)
                     .setUsesChronometer(true)
-                    .setChronometerCountDown(!currentIsStopwatchMode)
+                    .setChronometerCountDown(!currentIsStopwatchMode && !currentIsStudyMode)
             } else {
                 builder.setShowWhen(false)
                     .setUsesChronometer(false)
             }
 
             if (currentIsTimerActive) {
-                if (!currentIsFinished && pendingTogglePause != null) {
-                    val toggleIcon = if (currentIsPaused) iconPlay else iconPause
-                    val toggleLabel = if (currentIsPaused) tr("재개", "Resume") else tr("일시정지", "Pause")
-                    builder.addAction(
-                        Notification.Action.Builder(
-                            toggleIcon,
-                            toggleLabel,
-                            pendingTogglePause
-                        ).build()
-                    )
-                }
-                if (pendingCancel != null) {
-                    builder.addAction(
-                        Notification.Action.Builder(
-                            iconCancel,
-                            tr("취소", "Cancel"),
-                            pendingCancel
-                        ).build()
-                    )
+                if (currentIsStudyMode) {
+                    when (currentStudyStatus) {
+                        StudySessionStatus.PREPARED -> {
+                            cachedPendingStudyStart?.let { pStart ->
+                                builder.addAction(
+                                    Notification.Action.Builder(iconPlay, tr("시작", "Start"), pStart).build()
+                                )
+                            }
+                            cachedPendingStudyCancelPrep?.let { pCancel ->
+                                builder.addAction(
+                                    Notification.Action.Builder(iconCancel, tr("종료", "End"), pCancel).build()
+                                )
+                            }
+                        }
+                        StudySessionStatus.RUNNING -> {
+                            cachedPendingStudyTogglePause?.let { pPause ->
+                                builder.addAction(
+                                    Notification.Action.Builder(iconPause, tr("일시 정지", "Pause"), pPause).build()
+                                )
+                            }
+                            cachedPendingStudyFinish?.let { pFinish ->
+                                builder.addAction(
+                                    Notification.Action.Builder(iconCancel, tr("종료", "End"), pFinish).build()
+                                )
+                            }
+                        }
+                        StudySessionStatus.PAUSED -> {
+                            cachedPendingStudyTogglePause?.let { pResume ->
+                                builder.addAction(
+                                    Notification.Action.Builder(iconPlay, tr("계속", "Resume"), pResume).build()
+                                )
+                            }
+                            cachedPendingStudyFinish?.let { pFinish ->
+                                builder.addAction(
+                                    Notification.Action.Builder(iconCancel, tr("종료", "End"), pFinish).build()
+                                )
+                            }
+                        }
+                        else -> {}
+                    }
+                } else {
+                    if (!currentIsFinished && pendingTogglePause != null) {
+                        val toggleIcon = if (currentIsPaused) iconPlay else iconPause
+                        val toggleLabel = if (currentIsPaused) tr("재개", "Resume") else tr("일시정지", "Pause")
+                        builder.addAction(
+                            Notification.Action.Builder(
+                                toggleIcon,
+                                toggleLabel,
+                                pendingTogglePause
+                            ).build()
+                        )
+                    }
+                    if (pendingCancel != null) {
+                        builder.addAction(
+                            Notification.Action.Builder(
+                                iconCancel,
+                                tr("취소", "Cancel"),
+                                pendingCancel
+                            ).build()
+                        )
+                    }
                 }
             }
 
@@ -1535,23 +1966,53 @@ class TimerWakeLockService : Service() {
             compat.setWhen(chronometerBaseMs)
                 .setShowWhen(true)
                 .setUsesChronometer(true)
-                .setChronometerCountDown(!currentIsStopwatchMode)
+                .setChronometerCountDown(!currentIsStopwatchMode && !currentIsStudyMode)
         } else {
             compat.setShowWhen(false)
         }
 
         if (currentIsTimerActive) {
-            if (!currentIsFinished && pendingTogglePause != null) {
-                val toggleIcon = if (currentIsPaused) {
-                    android.R.drawable.ic_media_play
-                } else {
-                    android.R.drawable.ic_media_pause
+            if (currentIsStudyMode) {
+                when (currentStudyStatus) {
+                    StudySessionStatus.PREPARED -> {
+                        cachedPendingStudyStart?.let {
+                            compat.addAction(android.R.drawable.ic_media_play, tr("시작", "Start"), it)
+                        }
+                        cachedPendingStudyCancelPrep?.let {
+                            compat.addAction(android.R.drawable.ic_menu_close_clear_cancel, tr("종료", "End"), it)
+                        }
+                    }
+                    StudySessionStatus.RUNNING -> {
+                        cachedPendingStudyTogglePause?.let {
+                            compat.addAction(android.R.drawable.ic_media_pause, tr("일시 정지", "Pause"), it)
+                        }
+                        cachedPendingStudyFinish?.let {
+                            compat.addAction(android.R.drawable.ic_menu_close_clear_cancel, tr("종료", "End"), it)
+                        }
+                    }
+                    StudySessionStatus.PAUSED -> {
+                        cachedPendingStudyTogglePause?.let {
+                            compat.addAction(android.R.drawable.ic_media_play, tr("계속", "Resume"), it)
+                        }
+                        cachedPendingStudyFinish?.let {
+                            compat.addAction(android.R.drawable.ic_menu_close_clear_cancel, tr("종료", "End"), it)
+                        }
+                    }
+                    else -> {}
                 }
-                val toggleLabel = if (currentIsPaused) tr("재개", "Resume") else tr("일시정지", "Pause")
-                compat.addAction(toggleIcon, toggleLabel, pendingTogglePause)
-            }
-            if (pendingCancel != null) {
-                compat.addAction(android.R.drawable.ic_menu_close_clear_cancel, tr("취소", "Cancel"), pendingCancel)
+            } else {
+                if (!currentIsFinished && pendingTogglePause != null) {
+                    val toggleIcon = if (currentIsPaused) {
+                        android.R.drawable.ic_media_play
+                    } else {
+                        android.R.drawable.ic_media_pause
+                    }
+                    val toggleLabel = if (currentIsPaused) tr("재개", "Resume") else tr("일시정지", "Pause")
+                    compat.addAction(toggleIcon, toggleLabel, pendingTogglePause)
+                }
+                if (pendingCancel != null) {
+                    compat.addAction(android.R.drawable.ic_menu_close_clear_cancel, tr("취소", "Cancel"), pendingCancel)
+                }
             }
         }
 

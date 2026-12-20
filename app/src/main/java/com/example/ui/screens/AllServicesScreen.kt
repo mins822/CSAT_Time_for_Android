@@ -158,13 +158,9 @@ fun AllServicesScreen(
     backupExportPath: String? = null,
     onSetBackupExportPath: () -> Unit = {},
     onExportBackup: (
-        selectedAlarms: List<SoundSchedule>,
-        selectedGroups: List<SoundGroup>,
-        selectedSounds: List<CustomSound>,
-        exportSettings: Boolean,
-        includeDeveloperSettings: Boolean,
-        includeLearningData: Boolean
-    ) -> Unit = { _, _, _, _, _, _ -> },
+        selectedDomains: Set<String>,
+        selectedItemKeysByDomain: Map<String, Set<String>?>
+    ) -> Unit = { _, _ -> },
     onImportBackup: () -> Unit = {},
     onRestoreFileSelected: (Uri) -> Unit = {},
     onImportAudioFile: () -> Unit = {},

@@ -284,8 +284,7 @@ fun ReservationStandaloneScreen(
             onReorderGroups = soundViewModel::reorderGroups,
             onShiftGroupAlarms = soundViewModel::shiftGroupAlarms,
             onExportSchedules = { ids ->
-                val exportSchedules = soundViewModel.allSchedules.value.filter { s -> ids.contains(s.id) }
-                soundViewModel.exportBackup(localCtx, exportSchedules, emptyList(), emptyList()) { success ->
+                soundViewModel.exportSchedulesByIds(localCtx, ids) { success ->
                     Toast.makeText(
                         localCtx,
                         if (success) localCtx.tr("내보내기 성공!", "Export succeeded!") else localCtx.tr("내보내기 실패", "Export failed"),
@@ -294,9 +293,7 @@ fun ReservationStandaloneScreen(
                 }
             },
             onExportGroup = { groupId ->
-                val exportGroup = groups.filter { g -> g.id == groupId }
-                val exportSchedules = soundViewModel.allSchedules.value.filter { s -> s.groupId == groupId }
-                soundViewModel.exportBackup(localCtx, exportSchedules, exportGroup, emptyList()) { success ->
+                soundViewModel.exportGroupWithSchedules(localCtx, groupId) { success ->
                     Toast.makeText(
                         localCtx,
                         if (success) localCtx.tr("그룹 내보내기 성공!", "Group exported!") else localCtx.tr("내보내기 실패", "Export failed"),

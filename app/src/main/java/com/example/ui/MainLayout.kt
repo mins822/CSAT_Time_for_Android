@@ -1855,16 +1855,13 @@ private fun MainContentScreen(
             onBatchUpdateSchedules = viewModel::batchUpdateSchedules,
             onReorderGroups = viewModel::reorderGroups,
             onShiftGroupAlarms = viewModel::shiftGroupAlarms,
-            onExportSchedules = {
-                val exportSchedules = viewModel.allSchedules.value.filter { s -> it.contains(s.id) }
-                viewModel.exportBackup(localCtx, exportSchedules, emptyList(), emptyList()) { success ->
+            onExportSchedules = { ids ->
+                viewModel.exportSchedulesByIds(localCtx, ids) { success ->
                     android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("내보내기 성공!", "Export succeeded!") else localCtx.tr("내보내기 실패", "Export failed"), android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
-            onExportGroup = {
-                val exportGroup = groups.filter { g -> g.id == it }
-                val exportSchedules = viewModel.allSchedules.value.filter { s -> s.groupId == it }
-                viewModel.exportBackup(localCtx, exportSchedules, exportGroup, emptyList()) { success ->
+            onExportGroup = { groupId ->
+                viewModel.exportGroupWithSchedules(localCtx, groupId) { success ->
                     android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("그룹 내보내기 성공!", "Group exported!") else localCtx.tr("내보내기 실패", "Export failed"), android.widget.Toast.LENGTH_SHORT).show()
                 }
             },
@@ -1893,8 +1890,8 @@ private fun MainContentScreen(
             onImportAudioFile = onSelectCustomAudioFile,
             onDeleteCustomSound = { viewModel.deleteCustomSound(it) },
             onExportCustomSounds = {
-                viewModel.exportBackup(localCtx, emptyList(), emptyList(), customSounds) { success ->
-                    android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("사운드 라이브러리 내보내기 성공!", "Sound library exported!") else localCtx.tr("내보내기 실패", "Export failed"), android.widget.Toast.LENGTH_SHORT).show()
+                viewModel.exportUserCustomSounds(localCtx) { success ->
+                    android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("음원 목록 내보내기 성공!", "Sound library exported!") else localCtx.tr("내보내기 실패", "Export failed"), android.widget.Toast.LENGTH_SHORT).show()
                 }
             }
         )
@@ -1945,8 +1942,8 @@ private fun MainContentScreen(
                 onEnterAmbientOnlyMode = onEnterAmbientOnlyMode,
                 backupExportPath = backupExportPath,
                 onSetBackupExportPath = { dirPickerLauncher.launch(null) },
-                onExportBackup = { selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning ->
-                    viewModel.exportBackupSelective(localCtx, selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning) { success ->
+                onExportBackup = { selectedDomains, selectedItemKeysByDomain ->
+                    viewModel.exportBackupDomains(localCtx, selectedDomains, selectedItemKeysByDomain) { success ->
                         android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("백업 성공!", "Backup succeeded!") else localCtx.tr("백업 실패", "Backup failed"), android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
@@ -1955,8 +1952,8 @@ private fun MainContentScreen(
                 onImportAudioFile = onSelectCustomAudioFile,
                 onDeleteCustomSound = { viewModel.deleteCustomSound(it) },
                 onExportCustomSounds = {
-                    viewModel.exportBackup(localCtx, emptyList(), emptyList(), customSounds) { success ->
-                        android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("사운드 라이브러리 내보내기 성공!", "Sound library exported!") else localCtx.tr("내보내기 실패", "Export failed"), android.widget.Toast.LENGTH_SHORT).show()
+                    viewModel.exportUserCustomSounds(localCtx) { success ->
+                        android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("음원 목록 내보내기 성공!", "Sound library exported!") else localCtx.tr("내보내기 실패", "Export failed"), android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
                 managedStorageSnapshot = managedStorageSnapshot,
@@ -2059,20 +2056,15 @@ private fun MainContentScreen(
     if (showRestoreSelectionDialog && pendingRestoreUri != null) {
         RestoreSelectionDialog(
             uri = pendingRestoreUri!!,
-            developerModeEnabled = developerModeEnabled,
-            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, importLearning, restoreMode, allowMismatch ->
+            onConfirm = { selectedDomains, selectedItemKeysByDomain, options ->
                 showRestoreSelectionDialog = false
                 pendingRestoreUri?.let { uri ->
-                    viewModel.importBackupSelective(
+                    viewModel.restoreFromPreview(
                         context = localCtx,
                         uri = uri,
-                        selectedAlarms = selectedAlarms,
-                        selectedGroups = selectedGroups,
-                        selectedSounds = selectedSounds,
-                        importSettings = settings,
-                        importLearningData = importLearning,
-                        learningRestoreMode = restoreMode,
-                        allowManifestMismatch = allowMismatch
+                        selectedDomains = selectedDomains,
+                        selectedItemKeysByDomain = selectedItemKeysByDomain,
+                        options = options
                     ) { success ->
                         android.widget.Toast.makeText(localCtx, if (success) localCtx.tr("복원 성공!", "Restore succeeded!") else localCtx.tr("복원 실패", "Restore failed"), android.widget.Toast.LENGTH_SHORT).show()
                     }
@@ -2087,7 +2079,10 @@ private fun MainContentScreen(
     }
 
     backupProgress?.let { progressState ->
-        com.example.ui.components.BackupProgressDialog(state = progressState)
+        com.example.ui.components.BackupProgressDialog(
+            state = progressState,
+            onDismiss = { viewModel.dismissBackupProgress() }
+        )
     }
 }
 

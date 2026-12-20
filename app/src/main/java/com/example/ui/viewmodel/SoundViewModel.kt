@@ -71,13 +71,8 @@ import com.example.utils.trSys
 import java.util.Calendar
 import java.util.concurrent.atomic.AtomicLong
 
-data class BackupProgressState(
-    val isProcessing: Boolean = true,
-    val title: String = trSys("데이터 백업 / 복구 중", "Backing Up / Restoring Data"),
-    val statusText: String = "",
-    val progress: Float? = null,
-    val logs: List<String> = emptyList()
-)
+// BackupProgressState is replaced by com.example.data.backup.BackupProgress
+
 
 data class BulkEditParams(
     val enableState: Boolean? = null,
@@ -326,8 +321,8 @@ class SoundViewModel(
     private val _backupExportPath = MutableStateFlow(prefs.getString("backupExportPath", null))
     val backupExportPath: StateFlow<String?> = _backupExportPath.asStateFlow()
 
-    private val _backupProgress = MutableStateFlow<BackupProgressState?>(null)
-    val backupProgress: StateFlow<BackupProgressState?> = _backupProgress.asStateFlow()
+    private val _backupProgress = MutableStateFlow<com.example.data.backup.BackupProgress?>(null)
+    val backupProgress: StateFlow<com.example.data.backup.BackupProgress?> = _backupProgress.asStateFlow()
 
     // --- Realtime Timer & Stopwatch State (Application 범위 TimerRuntimeController 위임) ---
     val timerTotalSeconds: StateFlow<Long> = timerRuntimeController.state
@@ -677,7 +672,17 @@ class SoundViewModel(
                     val isControlAction = cmd.action in setOf("PAUSE", "RESUME", "RESET", "STOP", "TOGGLE_PAUSE")
                     if (!(csatActive && isControlAction)) {
                         when (cmd.action) {
-                            "START" -> startTimer(cmd.durationSeconds.coerceAtLeast(1L), cmd.label)
+                            "START" -> {
+                                val container = com.example.data.local.AppContainer.get(getApplication())
+                                if (container.studySessionController.hasActiveSession()) {
+                                    container.studySessionController.saveAndFinishForConflict()
+                                    com.example.alarm.TimerWakeLockService.syncStudySessionLiveState(
+                                        getApplication(),
+                                        container.studySessionController.state.value
+                                    )
+                                }
+                                startTimer(cmd.durationSeconds.coerceAtLeast(1L), cmd.label)
+                            }
                             "PAUSE" -> pauseTimer()
                             "RESUME" -> resumeTimer()
                             "RESET", "STOP" -> resetTimer()
@@ -1390,544 +1395,268 @@ class SoundViewModel(
         }
     }
     
-    private fun restoreSettings(
-        settings: Map<String, Any?>?,
-        csatTimerSettings: Map<String, Any?>? = null
-    ) {
-        val normalizedAppSettings = com.example.data.local.BackupHelper.normalizeAppSettings(
-            raw = settings,
-            includeDeveloperSettings = true
-        )
-        if (!normalizedAppSettings.isNullOrEmpty()) {
-            val editor = prefs.edit()
-            val floatKeys = setOf("defaultVolume", "ambientIntensity")
-            val intKeys = setOf("themeMode", "rememberGroupTimeoutMinutes", "ambientColorPalette")
-            val longKeys = setOf<String>()
-
-            normalizedAppSettings.forEach { (key, value) ->
-                if (value == null) return@forEach
-                when {
-                    key in floatKeys -> (value as? Number)?.toFloat()?.takeIf { !it.isNaN() }?.let {
-                        editor.putFloat(key, it)
-                    }
-                    key in intKeys -> (value as? Number)?.toInt()?.let {
-                        editor.putInt(key, it)
-                    }
-                    key in longKeys -> (value as? Number)?.toLong()?.let {
-                        editor.putLong(key, it)
-                    }
-                    value is Boolean -> editor.putBoolean(key, value)
-                    value is String -> editor.putString(key, value)
-                    value is Int -> editor.putInt(key, value)
-                    value is Float -> if (!value.isNaN()) editor.putFloat(key, value)
-                    value is Long -> editor.putLong(key, value)
-                    value is Double -> {
-                        if (!value.isNaN()) {
-                            val asLong = value.toLong()
-                            if (value == asLong.toDouble() && asLong in Int.MIN_VALUE..Int.MAX_VALUE) {
-                                editor.putInt(key, asLong.toInt())
-                            } else {
-                                editor.putFloat(key, value.toFloat())
-                            }
-                        }
-                    }
-                }
-            }
-            editor.apply()
-            appSettingsRepository.refreshAll()
-
-            _playbackLoggingEnabled.value = runCatching { prefs.getBoolean("playback_logging_enabled", false) }.getOrDefault(false)
-            _logCategoryStates.value = loadLogCategoryStatesFromPrefs()
-            _playbackLoggingAppend.value = runCatching { prefs.getBoolean("playback_logging_append", false) }.getOrDefault(false)
-            _autoSelectAmPmInEditor.value = runCatching { prefs.getBoolean("auto_select_am_pm_in_editor", false) }.getOrDefault(false)
-            _showBtMacInEditor.value = runCatching { prefs.getBoolean("show_bt_mac_in_editor", true) }.getOrDefault(true)
-            _testGroupPositionMode.value = runCatching { prefs.getString("test_group_position_mode", "BOTTOM") }.getOrNull() ?: "BOTTOM"
-            _isLoggingActive.value = runCatching { prefs.getBoolean("playback_logging_active", false) }.getOrDefault(false)
-            _enableHapticOnToggle.value = runCatching { prefs.getBoolean("enableHapticOnToggle", true) }.getOrDefault(true)
-            _globalSearchEnabled.value = runCatching { prefs.getBoolean("globalSearchEnabled", false) }.getOrDefault(false)
-            _gestureSearchEnabled.value = runCatching { prefs.getBoolean("gestureSearchEnabled", true) }.getOrDefault(true)
-            _ambientEnabled.value = runCatching { prefs.getBoolean("ambientEnabled", true) }.getOrDefault(true)
-            _ambientIntensity.value = runCatching { prefs.getFloat("ambientIntensity", 1.0f) }.getOrDefault(1.0f).coerceIn(0.1f, 2.0f)
-            _ambientColorPalette.value = runCatching { prefs.getInt("ambientColorPalette", 0) }.getOrDefault(0).coerceAtLeast(0)
-            _backupExportPath.value = runCatching { prefs.getString("backupExportPath", null) }.getOrNull()
-            _audioStreamUsageMode.value = AudioDeviceResolver.getAudioStreamUsageMode(application)
-            _allServicesExpandedCategories.value = loadAllServicesExpandedCategories()
-        }
-
-        val normalizedCsat = com.example.data.local.BackupHelper.normalizeCsatTimerSettings(csatTimerSettings)
-        if (!normalizedCsat.isNullOrEmpty()) {
-            val csatPrefs = application.getSharedPreferences(
-                com.example.ui.screens.timer.CsatTimerViewModel.PREFS_NAME,
-                android.content.Context.MODE_PRIVATE
-            )
-            val csatEditor = csatPrefs.edit()
-            normalizedCsat.forEach { (key, value) ->
-                when (value) {
-                    is Boolean -> csatEditor.putBoolean(key, value)
-                    is Float -> if (!value.isNaN()) csatEditor.putFloat(key, value)
-                    is Double -> if (!value.isNaN()) csatEditor.putFloat(key, value.toFloat())
-                    is Int -> csatEditor.putInt(key, value)
-                    is String -> csatEditor.putString(key, value)
-                }
-            }
-            csatEditor.apply()
-        }
+    private fun refreshSettingsStatesAfterRestore() {
+        appSettingsRepository.refreshAll()
+        _playbackLoggingEnabled.value = runCatching { prefs.getBoolean("playback_logging_enabled", false) }.getOrDefault(false)
+        _logCategoryStates.value = loadLogCategoryStatesFromPrefs()
+        _playbackLoggingAppend.value = runCatching { prefs.getBoolean("playback_logging_append", false) }.getOrDefault(false)
+        _autoSelectAmPmInEditor.value = runCatching { prefs.getBoolean("auto_select_am_pm_in_editor", false) }.getOrDefault(false)
+        _showBtMacInEditor.value = runCatching { prefs.getBoolean("show_bt_mac_in_editor", true) }.getOrDefault(true)
+        _testGroupPositionMode.value = runCatching { prefs.getString("test_group_position_mode", "BOTTOM") }.getOrNull() ?: "BOTTOM"
+        _isLoggingActive.value = runCatching { prefs.getBoolean("playback_logging_active", false) }.getOrDefault(false)
+        _enableHapticOnToggle.value = runCatching { prefs.getBoolean("enableHapticOnToggle", true) }.getOrDefault(true)
+        _globalSearchEnabled.value = runCatching { prefs.getBoolean("globalSearchEnabled", false) }.getOrDefault(false)
+        _gestureSearchEnabled.value = runCatching { prefs.getBoolean("gestureSearchEnabled", true) }.getOrDefault(true)
+        _ambientEnabled.value = runCatching { prefs.getBoolean("ambientEnabled", true) }.getOrDefault(true)
+        _ambientIntensity.value = runCatching { prefs.getFloat("ambientIntensity", 1.0f) }.getOrDefault(1.0f).coerceIn(0.1f, 2.0f)
+        _ambientColorPalette.value = runCatching { prefs.getInt("ambientColorPalette", 0) }.getOrDefault(0).coerceAtLeast(0)
+        _backupExportPath.value = runCatching { prefs.getString("backupExportPath", null) }.getOrNull()
+        _audioStreamUsageMode.value = AudioDeviceResolver.getAudioStreamUsageMode(application)
+        _allServicesExpandedCategories.value = loadAllServicesExpandedCategories()
     }
 
-    private fun updateBackupProgress(
-        title: String,
-        statusText: String,
-        progress: Float?,
-        isProcessing: Boolean = true,
-        extraLog: String? = null
-    ) {
+    fun dismissBackupProgress() {
+        _backupProgress.value = null
+    }
+
+    private fun appendBackupLog(title: String, statusText: String, progress: Float?) {
         val currentLogs = _backupProgress.value?.logs.orEmpty().toMutableList()
-        val logToAdd = extraLog ?: statusText
-        if (logToAdd.isNotEmpty() && (currentLogs.isEmpty() || currentLogs.last() != logToAdd)) {
-            currentLogs.add(logToAdd)
+        if (statusText.isNotBlank() && (currentLogs.isEmpty() || currentLogs.last() != statusText)) {
+            currentLogs.add(statusText)
         }
-        _backupProgress.value = BackupProgressState(
-            isProcessing = isProcessing,
+        _backupProgress.value = com.example.data.backup.BackupProgress(
             title = title,
             statusText = statusText,
             progress = progress,
-            logs = currentLogs
+            logs = currentLogs,
+            isFinished = false
         )
     }
 
-    fun exportBackup(context: android.content.Context, schedulesToExport: List<com.example.data.model.SoundSchedule>, groupsToExport: List<com.example.data.model.SoundGroup>, customSoundsToExport: List<com.example.data.model.CustomSound>, onResult: (Boolean) -> Unit) {
-        viewModelScope.launch {
-            _backupProgress.value = null
-            val exportingTitle = context.tr("데이터 백업 중", "Exporting Backup")
-            updateBackupProgress(exportingTitle, context.tr("백업 준비 중...", "Preparing backup..."), 0f)
-            val result = com.example.data.local.BackupHelper.exportData(
-                context = context,
-                groups = groupsToExport,
-                schedules = schedulesToExport,
-                customSounds = customSoundsToExport,
-                customUriStr = _backupExportPath.value,
-                settingsMap = null,
-                includeDeveloperSettings = false
-            ) { status, frac ->
-                updateBackupProgress(exportingTitle, status, frac)
-            }
-            if (result.success) {
-                if (result.uriMapping.isNotEmpty()) {
-                    withContext(Dispatchers.IO) {
-                        result.uriMapping.forEach { (oldUri, newRelativePath) ->
-                            if (oldUri != newRelativePath) {
-                                val matchingSound = allCustomSounds.value.find { it.uriPath == oldUri }
-                                if (matchingSound != null) {
-                                    repository.insertCustomSound(matchingSound.copy(uriPath = newRelativePath))
-                                }
-                                val matchingSchedules = allSchedules.value.filter { it.soundUri == oldUri }
-                                matchingSchedules.forEach { sched ->
-                                    repository.insertSchedule(sched.copy(soundUri = newRelativePath))
-                                }
-                            }
-                        }
-                    }
-                }
-                updateBackupProgress(exportingTitle, context.tr("백업 완료!", "Backup complete!"), 1.0f)
-            } else {
-                updateBackupProgress(
-                    context.tr("데이터 백업 실패", "Backup Failed"),
-                    context.tr("백업 처리 중 오류가 발생했습니다.", "An error occurred during backup."),
-                    0f
-                )
-            }
-            withContext(Dispatchers.Main) { onResult(result.success) }
-            delay(800)
-            _backupProgress.value = null
-        }
-    }
-
-    fun exportBackupSelective(
+    fun exportBackupDomains(
         context: android.content.Context,
-        selectedAlarms: List<com.example.data.model.SoundSchedule>,
-        selectedGroups: List<com.example.data.model.SoundGroup>,
-        selectedSounds: List<com.example.data.model.CustomSound>,
-        exportSettings: Boolean,
-        includeDeveloperSettings: Boolean,
-        includeLearningData: Boolean = true,
-        onResult: (Boolean) -> Unit
+        selectedDomains: Set<String>,
+        selectedItemKeysByDomain: Map<String, Set<String>?> = emptyMap(),
+        onResult: (Boolean) -> Unit = {}
     ) {
         viewModelScope.launch {
-            _backupProgress.value = null
             val exportingTitle = context.tr("데이터 백업 중", "Exporting Backup")
-            updateBackupProgress(exportingTitle, context.tr("백업 준비 중...", "Preparing backup..."), 0f)
-            val settingsMap = if (exportSettings) prefs.all else null
-            val csatTimerSettingsMap = if (exportSettings) {
-                application.getSharedPreferences(
-                    com.example.ui.screens.timer.CsatTimerViewModel.PREFS_NAME,
-                    android.content.Context.MODE_PRIVATE
-                ).all
-            } else {
-                null
-            }
-            val (learningBundle, writableDb) = if (includeLearningData) {
-                withContext(Dispatchers.IO) {
-                    val db = AppDatabase.getDatabase(application)
-                    val dao = db.subjectManagementDao()
-                    val bundle = com.example.data.local.LearningBackupBundle(
-                        subjects = dao.getAllSubjectsOnce(),
-                        chapters = dao.getAllChaptersOnce(),
-                        goals = dao.getAllGoalsOnce(),
-                        relations = dao.getAllRelationsOnce(),
-                        chapterProgress = dao.getAllChapterProgressOnce(),
-                        materials = dao.getAllLearningMaterialsOnce(),
-                        records = dao.getAllLearningRecordsOnce(),
-                        recordSubjects = dao.getAllRecordSubjectsOnce(),
-                        studyPlans = dao.getAllStudyPlansOnce(),
-                        studyPlanItems = dao.getAllStudyPlanItemsOnce(),
-                        migrationQuarantines = dao.getAllQuarantinesOnce(),
-                        plannerItems = db.plannerItemDao().getAllItemsOnce(),
-                        weeklyRoutines = db.weeklyRoutineDao().getAllRoutinesOnce()
-                    )
-                    val sqlDb = runCatching { db.openHelper.writableDatabase }.getOrNull()
-                    bundle to sqlDb
-                }
-            } else {
-                null to null
-            }
-            val result = com.example.data.local.BackupHelper.exportData(
+            _backupProgress.value = com.example.data.backup.BackupProgress(
+                title = exportingTitle,
+                statusText = context.tr("백업 준비 중...", "Preparing backup..."),
+                progress = null,
+                logs = emptyList(),
+                isFinished = false
+            )
+            val db = AppDatabase.getDatabase(application)
+            val result = com.example.data.backup.BackupExporter.exportToDestination(
                 context = context,
-                groups = selectedGroups,
-                schedules = selectedAlarms,
-                customSounds = selectedSounds,
-                customUriStr = _backupExportPath.value,
-                settingsMap = settingsMap,
-                csatTimerSettingsMap = csatTimerSettingsMap,
-                includeDeveloperSettings = includeDeveloperSettings,
-                learningData = learningBundle,
-                writableDatabase = writableDb
-            ) { status, frac ->
-                updateBackupProgress(exportingTitle, status, frac)
+                db = db,
+                customTreeUriStr = _backupExportPath.value,
+                selectedDomains = selectedDomains,
+                selectedItemKeysByDomain = selectedItemKeysByDomain
+            ) { msg ->
+                appendBackupLog(exportingTitle, msg, null)
             }
-            if (result.success) {
-                if (result.uriMapping.isNotEmpty()) {
-                    withContext(Dispatchers.IO) {
-                        result.uriMapping.forEach { (oldUri, newRelativePath) ->
-                            if (oldUri != newRelativePath) {
-                                val matchingSound = allCustomSounds.value.find { it.uriPath == oldUri }
-                                if (matchingSound != null) {
-                                    repository.insertCustomSound(matchingSound.copy(uriPath = newRelativePath))
-                                }
-                                val matchingSchedules = allSchedules.value.filter { it.soundUri == oldUri }
-                                matchingSchedules.forEach { sched ->
-                                    repository.insertSchedule(sched.copy(soundUri = newRelativePath))
-                                }
-                            }
-                        }
-                    }
-                }
-                updateBackupProgress(exportingTitle, context.tr("백업 완료!", "Backup complete!"), 1.0f)
-            } else {
-                updateBackupProgress(
-                    context.tr("데이터 백업 실패", "Backup Failed"),
-                    context.tr("백업 중 오류가 발생했습니다.", "An error occurred during backup."),
-                    0f
-                )
+            val finishedTitle = when (result.status) {
+                com.example.data.backup.BackupOperationStatus.SUCCESS -> context.tr("백업 완료", "Backup Complete")
+                com.example.data.backup.BackupOperationStatus.SUCCESS_WITH_WARNINGS -> context.tr("백업 완료 (경고 있음)", "Backup Complete (Warnings)")
+                com.example.data.backup.BackupOperationStatus.FAILED -> context.tr("백업 실패", "Backup Failed")
             }
-            withContext(Dispatchers.Main) { onResult(result.success) }
-            delay(800)
-            _backupProgress.value = null
+            val logs = _backupProgress.value?.logs.orEmpty()
+            _backupProgress.value = com.example.data.backup.BackupProgress(
+                title = finishedTitle,
+                statusText = result.errorMessage ?: finishedTitle,
+                progress = if (result.isSuccess) 1f else 0f,
+                logs = logs,
+                isFinished = true,
+                result = result
+            )
+            withContext(Dispatchers.Main) { onResult(result.isSuccess) }
         }
     }
 
-    fun importBackupSelective(
+    fun exportSchedulesByIds(
+        context: android.content.Context,
+        scheduleIds: Set<Long>,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        if (scheduleIds.isEmpty()) {
+            onResult(false)
+            return
+        }
+        val keys = scheduleIds.mapTo(linkedSetOf()) { it.toString() }
+        exportBackupDomains(
+            context = context,
+            selectedDomains = setOf(com.example.data.backup.domains.ReservationsDomain.ID),
+            selectedItemKeysByDomain = mapOf(com.example.data.backup.domains.ReservationsDomain.ID to keys),
+            onResult = onResult
+        )
+    }
+
+    fun exportGroupWithSchedules(
+        context: android.content.Context,
+        groupId: Long,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        val scheduleKeys = allSchedules.value
+            .filter { it.groupId == groupId }
+            .mapTo(linkedSetOf()) { it.id.toString() }
+        val domains = buildSet {
+            add(com.example.data.backup.domains.ReservationGroupsDomain.ID)
+            if (scheduleKeys.isNotEmpty()) {
+                add(com.example.data.backup.domains.ReservationsDomain.ID)
+            }
+        }
+        val itemKeys = buildMap<String, Set<String>?> {
+            put(com.example.data.backup.domains.ReservationGroupsDomain.ID, setOf(groupId.toString()))
+            if (scheduleKeys.isNotEmpty()) {
+                put(com.example.data.backup.domains.ReservationsDomain.ID, scheduleKeys)
+            }
+        }
+        exportBackupDomains(
+            context = context,
+            selectedDomains = domains,
+            selectedItemKeysByDomain = itemKeys,
+            onResult = onResult
+        )
+    }
+
+    fun exportUserCustomSounds(
+        context: android.content.Context,
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        exportBackupDomains(
+            context = context,
+            selectedDomains = setOf(com.example.data.backup.domains.SoundLibraryDomain.ID),
+            selectedItemKeysByDomain = emptyMap(),
+            onResult = onResult
+        )
+    }
+
+    fun restoreFromPreview(
         context: android.content.Context,
         uri: android.net.Uri,
-        selectedAlarms: List<com.example.data.model.SoundSchedule>?,
-        selectedGroups: List<com.example.data.model.SoundGroup>?,
-        selectedSounds: List<com.example.data.model.CustomSound>?,
-        importSettings: Boolean,
-        importLearningData: Boolean = true,
-        skipInvalidReferences: Boolean = true,
-        learningRestoreMode: com.example.data.local.LearningRestoreMode = com.example.data.local.LearningRestoreMode.REPLACE,
-        allowManifestMismatch: Boolean = false,
+        selectedDomains: Set<String>,
+        selectedItemKeysByDomain: Map<String, Set<String>?> = emptyMap(),
+        options: com.example.data.backup.RestoreOptions = com.example.data.backup.RestoreOptions(),
+        onResult: (Boolean) -> Unit = {}
+    ) {
+        viewModelScope.launch {
+            val restoringTitle = context.tr("데이터 복원 중", "Restoring Data")
+            _backupProgress.value = com.example.data.backup.BackupProgress(
+                title = restoringTitle,
+                statusText = context.tr("백업 파일 준비 중...", "Preparing restore..."),
+                progress = null,
+                logs = emptyList(),
+                isFinished = false
+            )
+            val db = AppDatabase.getDatabase(application)
+            val result = com.example.data.backup.BackupRestorer.restore(
+                context = context,
+                db = db,
+                uri = uri,
+                selectedDomains = selectedDomains,
+                selectedItemKeysByDomain = selectedItemKeysByDomain,
+                options = options
+            ) { msg ->
+                appendBackupLog(restoringTitle, msg, null)
+            }
+            if (result.isSuccess && (
+                    com.example.data.backup.domains.AppSettingsDomain.ID in result.restoredDomains ||
+                        com.example.data.backup.domains.TimerSettingsDomain.ID in result.restoredDomains
+                    )
+            ) {
+                refreshSettingsStatesAfterRestore()
+            }
+            val finishedTitle = when (result.status) {
+                com.example.data.backup.BackupOperationStatus.SUCCESS -> context.tr("복원 완료", "Restore Complete")
+                com.example.data.backup.BackupOperationStatus.SUCCESS_WITH_WARNINGS -> context.tr("복원 완료 (경고 있음)", "Restore Complete (Warnings)")
+                com.example.data.backup.BackupOperationStatus.FAILED -> context.tr("복원 실패", "Restore Failed")
+            }
+            val logs = _backupProgress.value?.logs.orEmpty()
+            _backupProgress.value = com.example.data.backup.BackupProgress(
+                title = finishedTitle,
+                statusText = result.errorMessage ?: finishedTitle,
+                progress = if (result.isSuccess) 1f else 0f,
+                logs = logs,
+                isFinished = true,
+                result = result
+            )
+            withContext(Dispatchers.Main) { onResult(result.isSuccess) }
+        }
+    }
+
+    fun importBackupSchedulesIntoGroup(
+        context: android.content.Context,
+        uri: android.net.Uri,
+        targetGroupId: Long,
         onResult: (Boolean) -> Unit
     ) {
         viewModelScope.launch {
-            _backupProgress.value = null
-            val restoringTitle = context.tr("데이터 복구 중", "Restoring Data")
-            updateBackupProgress(restoringTitle, context.tr("백업 파일 분석 중...", "Analyzing backup file..."), 0.05f)
-
-            if (importLearningData) {
-                withContext(Dispatchers.IO) {
-                    val dao = AppDatabase.getDatabase(application).subjectManagementDao()
-                    com.example.data.local.BackupHelper.savePreRestoreLearningSnapshot(application, dao)
-                }
-            }
-
-            val backupData = com.example.data.local.BackupHelper.importData(
-                context = context,
-                uri = uri,
-                selectedAlarms = selectedAlarms,
-                selectedGroups = selectedGroups,
-                selectedSounds = selectedSounds,
-                skipInvalidReferences = skipInvalidReferences,
-                allowManifestMismatch = allowManifestMismatch
-            ) { status, frac ->
-                updateBackupProgress(restoringTitle, status, frac)
-            }
-            if (backupData != null) {
-                withContext(Dispatchers.IO) {
-                    val updatedGroups = backupData.groups.filter { bg -> selectedGroups?.any { sg -> sg.id == bg.id } == true }
-                    val updatedAlarms = backupData.schedules.filter { bs -> selectedAlarms?.any { sa -> sa.id == bs.id } == true }
-                    val updatedSounds = backupData.customSounds.filter { bc -> selectedSounds?.any { ss -> ss.id == bc.id } == true }
-
-                    val groupIdMap = mutableMapOf<Long, Long>()
-                    if (updatedGroups.isNotEmpty()) {
-                        updateBackupProgress(restoringTitle, context.tr("그룹 데이터 복구 진행 중...", "Restoring groups..."), 0.40f)
-                        updatedGroups.forEach {
-                            try {
-                                val oldId = it.id
-                                val newId = repository.insertGroup(it.copy(id = 0))
-                                groupIdMap[oldId] = newId
-                                updateBackupProgress(restoringTitle, context.tr("그룹 [${it.name}] DB 복구 완료", "Restored group [${it.name}]"), 0.45f)
-                                
-                                val estStorage = PlaybackLogger.calculateEstimatedRamUsage(it)
-                                PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_GROUP", "그룹 [${it.name}] 스토리지 (DB) 사용량: $estStorage bytes")
-                                
-                                if (!it.imageUri.isNullOrEmpty() && it.imageUri.startsWith("file://")) {
-                                    try {
-                                        val file = java.io.File(java.net.URI.create(it.imageUri))
-                                        if (file.exists()) {
-                                            PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_FILE", "그룹 이미지 [${file.name}] 파일 스토리지 사용량: ${file.length()} bytes")
-                                        }
-                                    } catch (e: Exception) {}
-                                }
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                        }
-                    }
-
-                    if (updatedAlarms.isNotEmpty()) {
-                        updateBackupProgress(restoringTitle, context.tr("예약 데이터 복구 진행 중...", "Restoring schedules..."), 0.65f)
-                        updatedAlarms.forEach {
-                            try {
-                                val newGroupId = it.groupId?.let { old -> groupIdMap[old] }
-                                repository.insertSchedule(it.copy(id = 0, groupId = newGroupId))
-                                updateBackupProgress(restoringTitle, context.tr("예약 [${it.title}] DB 복구 완료", "Restored schedule [${it.title}]"), 0.70f)
-                                
-                                val estStorage = PlaybackLogger.calculateEstimatedRamUsage(it)
-                                PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_ALARM", "알람 [${it.title}] 스토리지 (DB) 사용량: $estStorage bytes")
-                                
-                                if (!it.imageUri.isNullOrEmpty() && it.imageUri.startsWith("file://")) {
-                                    try {
-                                        val file = java.io.File(java.net.URI.create(it.imageUri))
-                                        if (file.exists()) {
-                                            PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_FILE", "알람 이미지 [${file.name}] 파일 스토리지 사용량: ${file.length()} bytes")
-                                        }
-                                    } catch (e: Exception) {}
-                                }
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                        }
-                    }
-
-                    if (updatedSounds.isNotEmpty()) {
-                        updateBackupProgress(restoringTitle, context.tr("음원 목록 복구 진행 중...", "Restoring sound library..."), 0.85f)
-                        updatedSounds.forEach {
-                            try {
-                                if (!it.isBuiltIn) {
-                                    repository.insertCustomSound(it.copy(id = 0))
-                                    updateBackupProgress(restoringTitle, context.tr("음원 [${it.name}] DB 복구 완료", "Restored sound [${it.name}]"), 0.88f)
-                                    val estStorage = PlaybackLogger.calculateEstimatedRamUsage(it)
-                                    PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_SOUND", "음원 [${it.name}] 스토리지 (DB) 사용량: $estStorage bytes")
-                                    
-                                    if (it.uriPath.startsWith("file://")) {
-                                        try {
-                                            val file = java.io.File(java.net.URI.create(it.uriPath))
-                                            if (file.exists()) {
-                                                PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_FILE", "음원 파일 [${file.name}] 파일 스토리지 사용량: ${file.length()} bytes")
-                                            }
-                                        } catch (e: Exception) {}
-                                    }
-                                }
-                            } catch (e: Exception) {
-                                e.printStackTrace()
-                            }
-                        }
-                    }
-
-                    if (importSettings && (backupData.settings != null || backupData.csatTimerSettings != null)) {
-                        updateBackupProgress(restoringTitle, context.tr("설정 데이터 복구 중...", "Restoring app settings..."), 0.90f)
-                        withContext(Dispatchers.Main) {
-                            restoreSettings(backupData.settings, backupData.csatTimerSettings)
-                        }
-                        updateBackupProgress(restoringTitle, context.tr("설정 데이터 복구 완료", "App settings restored"), 0.93f)
-                    }
-
-                    val learningBundle = backupData.learningData
-                    if (importLearningData && learningBundle != null) {
-                        updateBackupProgress(restoringTitle, context.tr("학습 관리 데이터 복구 중...", "Restoring learning data..."), 0.96f)
-                        val appDb = AppDatabase.getDatabase(application)
-                        com.example.data.local.BackupHelper.restoreLearningBundleTransactional(
-                            appDb = appDb,
-                            learningBundle = learningBundle,
-                            restoreMode = learningRestoreMode
-                        )
-                        application.getSharedPreferences("learning_migration_prefs", android.content.Context.MODE_PRIVATE)
-                            .edit()
-                            .putBoolean("progress_json_v2_migrated_to_room", true)
-                            .apply()
-                        com.example.data.repository.ProgressManagementRepository.getInstance(application).reloadFromStorage()
-                        val preservedLegacyNoticeKo = if (
-                            learningRestoreMode == com.example.data.local.LearningRestoreMode.REPLACE &&
-                            (!learningBundle.hasPlannerItemsSection || !learningBundle.hasWeeklyRoutinesSection)
-                        ) {
-                            " · 기존 플래너/루틴 보존"
-                        } else {
-                            ""
-                        }
-                        val preservedLegacyNoticeEn = if (
-                            learningRestoreMode == com.example.data.local.LearningRestoreMode.REPLACE &&
-                            (!learningBundle.hasPlannerItemsSection || !learningBundle.hasWeeklyRoutinesSection)
-                        ) {
-                            " · existing planner/routine preserved"
-                        } else {
-                            ""
-                        }
-                        updateBackupProgress(
-                            restoringTitle,
-                            context.tr(
-                                "학습 관리 복구 완료 (과목 ${learningBundle.subjects.size}, 자료 ${learningBundle.materials.size}, 기록 ${learningBundle.records.size}, 계획 ${learningBundle.studyPlans.size}, 플래너 ${learningBundle.plannerItems.size}, 루틴 ${learningBundle.weeklyRoutines.size}$preservedLegacyNoticeKo)",
-                                "Learning data restored (${learningBundle.subjects.size} subjects, ${learningBundle.materials.size} materials, ${learningBundle.records.size} logs, ${learningBundle.studyPlans.size} plans, ${learningBundle.plannerItems.size} planner, ${learningBundle.weeklyRoutines.size} routines$preservedLegacyNoticeEn)"
-                            ),
-                            0.98f
-                        )
-                    }
-                }
-                updateBackupProgress(restoringTitle, context.tr("복구 작업이 성공적으로 완료되었습니다!", "Restore completed successfully!"), 1.0f)
-                delay(800)
-                _backupProgress.value = null
-                withContext(Dispatchers.Main) { onResult(true) }
-            } else {
-                updateBackupProgress(
-                    context.tr("데이터 복구 실패", "Restore Failed"),
-                    context.tr("백업 파일을 읽을 수 없습니다.", "Unable to read the backup file."),
-                    0f
-                )
-                delay(800)
-                _backupProgress.value = null
-                withContext(Dispatchers.Main) { onResult(false) }
-            }
-        }
-    }
-
-    fun importBackup(context: android.content.Context, uri: android.net.Uri, onResult: (Boolean) -> Unit) {
-        viewModelScope.launch {
-            _backupProgress.value = BackupProgressState(
-                isProcessing = true,
-                title = context.tr("데이터 복구 중", "Restoring Data"),
+            val title = context.tr("그룹에 예약 불러오기", "Importing Schedules into Group")
+            _backupProgress.value = com.example.data.backup.BackupProgress(
+                title = title,
                 statusText = context.tr("백업 파일 분석 중...", "Analyzing backup file..."),
-                progress = 0.05f
+                progress = null,
+                logs = emptyList(),
+                isFinished = false
             )
-            val backupData = com.example.data.local.BackupHelper.importData(context, uri)
-            if (backupData != null) {
-                importBackupSelective(
-                    context = context,
-                    uri = uri,
-                    selectedAlarms = backupData.schedules,
-                    selectedGroups = backupData.groups,
-                    selectedSounds = backupData.customSounds,
-                    importSettings = true,
-                    onResult = onResult
-                )
-            } else {
-                _backupProgress.value = BackupProgressState(
-                    isProcessing = true,
-                    title = context.tr("데이터 복구 실패", "Restore Failed"),
-                    statusText = context.tr("백업 파일을 읽을 수 없습니다.", "Unable to read the backup file."),
-                    progress = 0f
-                )
-                delay(800)
-                _backupProgress.value = null
-                onResult(false)
-            }
-        }
-    }
-
-    fun importBackupSchedulesIntoGroup(context: android.content.Context, uri: android.net.Uri, targetGroupId: Long, onResult: (Boolean) -> Unit) {
-        viewModelScope.launch {
-            val groupRestoreTitle = context.tr("그룹 데이터 복구 중", "Restoring Group Data")
-            _backupProgress.value = BackupProgressState(
-                isProcessing = true,
-                title = groupRestoreTitle,
-                statusText = context.tr("백업 파일 분석 중...", "Analyzing backup file..."),
-                progress = 0.05f
-            )
-            val backupData = com.example.data.local.BackupHelper.importData(context, uri) { status, frac ->
-                _backupProgress.value = BackupProgressState(
-                    isProcessing = true,
-                    title = groupRestoreTitle,
-                    statusText = status,
-                    progress = frac
-                )
-            }
-            if (backupData != null) {
-                withContext(Dispatchers.IO) {
-                    _backupProgress.value = BackupProgressState(
-                        isProcessing = true,
-                        title = groupRestoreTitle,
-                        statusText = context.tr("음원 목록 및 예약 복구 중...", "Restoring sounds and schedules..."),
-                        progress = 0.60f
+            val result = withContext(Dispatchers.IO) {
+                val handle = com.example.data.backup.BackupZip.ArchiveHandle.open(context, uri)
+                    ?: return@withContext com.example.data.backup.BackupOperationResult(
+                        isExport = false,
+                        status = com.example.data.backup.BackupOperationStatus.FAILED,
+                        errorMessage = context.tr("백업 파일을 열 수 없습니다.", "Unable to open backup file.")
                     )
-                    backupData.customSounds.forEach {
-                        if (!it.isBuiltIn) {
-                            repository.insertCustomSound(it.copy(id = 0))
-                            val estStorage = PlaybackLogger.calculateEstimatedRamUsage(it)
-                            PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_SOUND", "음원 [${it.name}] 스토리지 (DB) 사용량: $estStorage bytes")
-                            if (it.uriPath.startsWith("file://")) {
-                                try {
-                                    val file = java.io.File(java.net.URI.create(it.uriPath))
-                                    if (file.exists()) {
-                                        PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_FILE", "음원 파일 [${file.name}] 파일 스토리지 사용량: ${file.length()} bytes")
-                                    }
-                                } catch (e: Exception) {}
-                            }
+                handle.use { h ->
+                    val manifestBytes = h.readEntryBytes(com.example.data.backup.BackupFormatConstants.MANIFEST_ENTRY)
+                    val v4 = manifestBytes?.let { com.example.data.backup.JsonDataCodec.decodeManifest(it) }
+                    val legacy = if (v4 == null) com.example.data.backup.legacy.LegacyBackupReader.read(h) else null
+                    val schedEnvelope = when {
+                        v4 != null -> {
+                            val entry = v4.domains[com.example.data.backup.domains.ReservationsDomain.ID]
+                            entry?.let { e -> h.readEntryBytes(e.file)?.let { com.example.data.backup.JsonDataCodec.decodeEnvelope(it) } }
                         }
+                        legacy != null -> legacy.envelopes[com.example.data.backup.domains.ReservationsDomain.ID]
+                        else -> null
+                    } ?: return@use com.example.data.backup.BackupOperationResult(
+                        isExport = false,
+                        status = com.example.data.backup.BackupOperationStatus.FAILED,
+                        errorMessage = context.tr("백업 파일에 예약 항목이 없습니다.", "No reservations found in this backup.")
+                    )
+
+                    val schedules = com.example.data.backup.domains.DomainRowParsers.parseTypedList(
+                        schedEnvelope.data,
+                        com.example.data.backup.domains.DomainRowParsers::parseSoundSchedule
+                    )
+                    schedules.forEach { s ->
+                        repository.insertSchedule(s.copy(id = 0L, groupId = targetGroupId, imageUri = null))
                     }
-                    backupData.schedules.forEach {
-                        repository.insertSchedule(it.copy(id = 0, groupId = targetGroupId))
-                        val estStorage = PlaybackLogger.calculateEstimatedRamUsage(it)
-                        PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_ALARM", "알람 [${it.title}] 스토리지 (DB) 사용량: $estStorage bytes")
-                        if (!it.imageUri.isNullOrEmpty() && it.imageUri.startsWith("file://")) {
-                            try {
-                                val file = java.io.File(java.net.URI.create(it.imageUri))
-                                if (file.exists()) {
-                                    PlaybackLogger.logEventIfEnabled(application, "STORAGE_RESTORE_FILE", "알람 이미지 [${file.name}] 파일 스토리지 사용량: ${file.length()} bytes")
-                                }
-                            } catch (e: Exception) {}
-                        }
-                    }
+                    com.example.data.backup.BackupOperationResult(
+                        isExport = false,
+                        status = com.example.data.backup.BackupOperationStatus.SUCCESS,
+                        restoredDomains = listOf(com.example.data.backup.domains.ReservationsDomain.ID)
+                    )
                 }
-                _backupProgress.value = BackupProgressState(
-                    isProcessing = true,
-                    title = groupRestoreTitle,
-                    statusText = context.tr("복구 완료!", "Restore complete!"),
-                    progress = 1.0f
-                )
-                delay(800)
-                _backupProgress.value = null
-                withContext(Dispatchers.Main) { onResult(true) }
-            } else {
-                _backupProgress.value = BackupProgressState(
-                    isProcessing = true,
-                    title = context.tr("복구 실패", "Restore Failed"),
-                    statusText = context.tr("백업 파일을 읽지 못했습니다.", "Unable to read the backup file."),
-                    progress = 0f
-                )
-                delay(800)
-                _backupProgress.value = null
-                withContext(Dispatchers.Main) { onResult(false) }
             }
+            val finishedTitle = if (result.isSuccess) {
+                context.tr("예약 불러오기 완료", "Import Complete")
+            } else {
+                context.tr("예약 불러오기 실패", "Import Failed")
+            }
+            _backupProgress.value = com.example.data.backup.BackupProgress(
+                title = finishedTitle,
+                statusText = result.errorMessage ?: finishedTitle,
+                progress = if (result.isSuccess) 1f else 0f,
+                logs = listOf(result.errorMessage ?: finishedTitle),
+                isFinished = true,
+                result = result
+            )
+            withContext(Dispatchers.Main) { onResult(result.isSuccess) }
         }
     }
+
 
     fun saveSchedules(schedules: List<SoundSchedule>) {
         if (schedules.isEmpty()) return

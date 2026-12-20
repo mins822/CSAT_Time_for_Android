@@ -20,9 +20,14 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -47,6 +52,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.lerp
@@ -55,6 +61,8 @@ import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.example.alarm.TimerWakeLockService
+import com.example.data.local.AppContainer
 import com.example.ui.components.ClothLiftSurface
 import com.example.ui.components.LocalClothLiftConfig
 import com.example.ui.screens.timer.CsatAdaptiveMetrics
@@ -104,6 +112,17 @@ fun TimerScreen(
     val timerVm: CsatTimerViewModel = csatTimerVm ?: viewModel()
     val liveState by timerVm.uiState.collectAsStateWithLifecycle()
     val runtimeTimerState by timerVm.timerRuntimeState.collectAsStateWithLifecycle()
+    val studySessionController = remember(context) { AppContainer.get(context).studySessionController }
+    val conflictScope = rememberCoroutineScope()
+    var pendingStudyConflictAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+
+    fun runWithStudyConflictCheck(action: () -> Unit) {
+        if (studySessionController.hasActiveSession()) {
+            pendingStudyConflictAction = action
+        } else {
+            action()
+        }
+    }
 
     LaunchedEffect(isActiveTab, isStopwatchMode) {
         if (isActiveTab) {
@@ -512,7 +531,7 @@ fun TimerScreen(
                     state = state,
                     palette = palette,
                     metrics = metrics,
-                    onStart = { timerVm.startTimer() },
+                    onStart = { runWithStudyConflictCheck { timerVm.startTimer() } },
                     onTogglePauseResume = timerVm::togglePauseResume,
                     onCancel = timerVm::cancelTimer,
                     onRecordSplit = timerVm::recordStopwatchSplit,
@@ -609,18 +628,22 @@ fun TimerScreen(
                 onToggleOptionsCollapsed = timerVm::toggleTimetableOptionsCollapsed,
                 onOpenBuilder = { timerVm.openBuilder(initialStep = 2) },
                 onStartFromNodeId = { nodeId ->
-                    if (isStopwatchMode) {
-                        onSwitchToBellMode()
-                        timerVm.setStopwatchMode(false)
+                    runWithStudyConflictCheck {
+                        if (isStopwatchMode) {
+                            onSwitchToBellMode()
+                            timerVm.setStopwatchMode(false)
+                        }
+                        timerVm.startFromTimetableNodeId(nodeId)
                     }
-                    timerVm.startFromTimetableNodeId(nodeId)
                 },
                 onStartFromRowIndex = { rowIdx ->
-                    if (isStopwatchMode) {
-                        onSwitchToBellMode()
-                        timerVm.setStopwatchMode(false)
+                    runWithStudyConflictCheck {
+                        if (isStopwatchMode) {
+                            onSwitchToBellMode()
+                            timerVm.setStopwatchMode(false)
+                        }
+                        timerVm.startFromSequenceRowIndex(rowIdx)
                     }
-                    timerVm.startFromSequenceRowIndex(rowIdx)
                 },
                 onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
                 onExportSplits = {
@@ -757,11 +780,13 @@ fun TimerScreen(
             palette = palette,
             metrics = metrics,
             onJumpToNodeId = { nodeId ->
-                if (isStopwatchMode) {
-                    onSwitchToBellMode()
-                    timerVm.setStopwatchMode(false)
+                runWithStudyConflictCheck {
+                    if (isStopwatchMode) {
+                        onSwitchToBellMode()
+                        timerVm.setStopwatchMode(false)
+                    }
+                    timerVm.startFromTimetableNodeId(nodeId)
                 }
-                timerVm.startFromTimetableNodeId(nodeId)
             },
             onTogglePreviewBell = { code -> timerVm.audioController.togglePreview(code) },
             onClose = timerVm::closeInfoModal,
@@ -778,6 +803,53 @@ fun TimerScreen(
                 .statusBarsPadding()
                 .padding(top = topControlPadDp + metrics.topCircleBtnDp + 12.dp)
         )
+
+        // U7: 활성 학습 기록 세션과 타종/스톱워치 시작 간 충돌 확인
+        val conflictAction = pendingStudyConflictAction
+        if (conflictAction != null) {
+            AlertDialog(
+                onDismissRequest = { pendingStudyConflictAction = null },
+                title = {
+                    Text(
+                        text = tr("진행 중인 학습 세션 종료", "Finish Active Study Session"),
+                        fontWeight = FontWeight.Bold
+                    )
+                },
+                text = {
+                    Text(
+                        tr(
+                            "현재 진행 중인 학습 기록 세션을 저장하고 종료한 뒤 시작할까요?",
+                            "Save and finish your active study session before starting?"
+                        )
+                    )
+                },
+                confirmButton = {
+                    Button(
+                        onClick = {
+                            pendingStudyConflictAction = null
+                            conflictScope.launch {
+                                studySessionController.saveAndFinishForConflict()
+                                TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                conflictAction()
+                            }
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("study_opposite_conflict_confirm_btn")
+                    ) {
+                        Text(tr("저장 후 시작", "Save & Start"))
+                    }
+                },
+                dismissButton = {
+                    TextButton(
+                        onClick = { pendingStudyConflictAction = null },
+                        modifier = Modifier.heightIn(min = 48.dp)
+                    ) {
+                        Text(tr("취소", "Cancel"))
+                    }
+                }
+            )
+        }
         }
     }
     if (hasClothSurface) {

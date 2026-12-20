@@ -90,6 +90,7 @@ class AllServicesActivity : ComponentActivity() {
             val audioStreamUsageMode by soundViewModel.audioStreamUsageMode.collectAsStateWithLifecycle()
             val backupExportPath by soundViewModel.backupExportPath.collectAsStateWithLifecycle()
             val managedStorageSnapshot by soundViewModel.managedStorageSnapshot.collectAsStateWithLifecycle()
+            val backupProgress by soundViewModel.backupProgress.collectAsStateWithLifecycle()
 
             var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
             var showRestoreSelectionDialog by remember { mutableStateOf(false) }
@@ -199,15 +200,11 @@ class AllServicesActivity : ComponentActivity() {
                         useFloatingTopExitButton = true,
                         backupExportPath = backupExportPath,
                         onSetBackupExportPath = { dirPickerLauncher.launch(null) },
-                        onExportBackup = { selectedAlarms, selectedGroups, selectedSounds, settings, dev, includeLearning ->
-                            soundViewModel.exportBackupSelective(
+                        onExportBackup = { selectedDomains, selectedItemKeysByDomain ->
+                            soundViewModel.exportBackupDomains(
                                 localCtx,
-                                selectedAlarms,
-                                selectedGroups,
-                                selectedSounds,
-                                settings,
-                                dev,
-                                includeLearning
+                                selectedDomains,
+                                selectedItemKeysByDomain
                             ) { success ->
                                 Toast.makeText(
                                     localCtx,
@@ -222,10 +219,10 @@ class AllServicesActivity : ComponentActivity() {
                         onImportAudioFile = { audioPickerLauncher.launch("audio/*") },
                         onDeleteCustomSound = { soundViewModel.deleteCustomSound(it) },
                         onExportCustomSounds = {
-                            soundViewModel.exportBackup(localCtx, emptyList(), emptyList(), customSounds) { success ->
+                            soundViewModel.exportUserCustomSounds(localCtx) { success ->
                                 Toast.makeText(
                                     localCtx,
-                                    if (success) localCtx.tr("사운드 라이브러리 내보내기 성공!", "Sound library exported!")
+                                    if (success) localCtx.tr("음원 목록 내보내기 성공!", "Sound library exported!")
                                     else localCtx.tr("내보내기 실패", "Export failed"),
                                     Toast.LENGTH_SHORT
                                 ).show()
@@ -320,20 +317,15 @@ class AllServicesActivity : ComponentActivity() {
                     if (showRestoreSelectionDialog && pendingRestoreUri != null) {
                         RestoreSelectionDialog(
                             uri = pendingRestoreUri!!,
-                            developerModeEnabled = developerModeEnabled,
-                            onConfirm = { selectedAlarms, selectedGroups, selectedSounds, settings, importLearning, restoreMode, allowMismatch ->
+                            onConfirm = { selectedDomains, selectedItemKeysByDomain, options ->
                                 showRestoreSelectionDialog = false
                                 pendingRestoreUri?.let { uri ->
-                                    soundViewModel.importBackupSelective(
+                                    soundViewModel.restoreFromPreview(
                                         context = localCtx,
                                         uri = uri,
-                                        selectedAlarms = selectedAlarms,
-                                        selectedGroups = selectedGroups,
-                                        selectedSounds = selectedSounds,
-                                        importSettings = settings,
-                                        importLearningData = importLearning,
-                                        learningRestoreMode = restoreMode,
-                                        allowManifestMismatch = allowMismatch
+                                        selectedDomains = selectedDomains,
+                                        selectedItemKeysByDomain = selectedItemKeysByDomain,
+                                        options = options
                                     ) { success ->
                                         Toast.makeText(
                                             localCtx,
@@ -349,6 +341,13 @@ class AllServicesActivity : ComponentActivity() {
                                 showRestoreSelectionDialog = false
                                 pendingRestoreUri = null
                             }
+                        )
+                    }
+
+                    backupProgress?.let { progressState ->
+                        com.example.ui.components.BackupProgressDialog(
+                            state = progressState,
+                            onDismiss = { soundViewModel.dismissBackupProgress() }
                         )
                     }
                 }

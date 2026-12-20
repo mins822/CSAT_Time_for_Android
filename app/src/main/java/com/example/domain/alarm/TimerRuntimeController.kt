@@ -32,13 +32,16 @@ import kotlin.math.max
 enum class TimerSessionType {
     STOPWATCH,
     CSAT_SEQUENCE,
-    COUNTDOWN
+    COUNTDOWN,
+    STUDY_PLAN
 }
 
 enum class TimerSessionStatus {
     IDLE,
+    PREPARED,
     RUNNING,
     PAUSED,
+    ENDED_PENDING,
     FINISHED,
     CANCELLED
 }
@@ -370,6 +373,15 @@ class TimerRuntimeController(
         }
         syncCoordinatorRuntimeFlag()
         PlaybackLogger.logEventIfEnabled(appContext, "REALTIME_STOPWATCH_RESET", "스톱워치 리셋/취소")
+    }
+
+    suspend fun cancelNonStudyTimersForStudySession() {
+        if (_state.value.isStopwatchActive) {
+            cancelStopwatch()
+        }
+        if (_state.value.countdownRunning) {
+            resetCountdown()
+        }
     }
 
     /**

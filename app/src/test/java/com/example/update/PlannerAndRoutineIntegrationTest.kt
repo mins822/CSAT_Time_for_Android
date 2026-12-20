@@ -4,18 +4,33 @@ import android.content.Context
 import android.net.Uri
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
+import com.example.data.backup.BackupExporter
+import com.example.data.backup.BackupFormatConstants
+import com.example.data.backup.BackupManifest
+import com.example.data.backup.BackupManifestDomainEntry
+import com.example.data.backup.BackupOperationStatus
+import com.example.data.backup.BackupRestorer
+import com.example.data.backup.BackupZip
+import com.example.data.backup.JsonDataCodec
+import com.example.data.backup.RestoreMode
+import com.example.data.backup.RestoreOptions
+import com.example.data.backup.domains.PlannerWeekDomain
+import com.example.data.backup.domains.PlannerYearDomain
+import com.example.data.backup.domains.StudyPlansDomain
+import com.example.data.backup.domains.SubjectsDomain
 import com.example.data.local.AppDatabase
-import com.example.data.local.BackupHelper
 import com.example.data.local.Converters
-import com.example.data.local.LearningBackupBundle
-import com.example.data.local.LearningRestoreMode
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
 import com.example.data.model.routine.RoutineType
 import com.example.data.model.routine.WeeklyRoutineItem
+import com.example.data.model.subject.StudyPlanItemEntity
 import com.example.data.model.subject.UserSubjectEntity
 import com.example.data.repository.PlannerRepository
 import com.example.ui.features.planner.YearPlannerViewModel
+import com.google.gson.JsonArray
+import com.google.gson.JsonElement
+import com.google.gson.JsonObject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.first
@@ -180,57 +195,129 @@ class PlannerAndRoutineIntegrationTest {
         }
     }
 
+    private fun writeV4Zip(target: File, domains: Map<String, JsonElement>): File {
+        val manifestDomains = linkedMapOf<String, BackupManifestDomainEntry>()
+        val exportedAt = JsonDataCodec.nowIsoKst()
+        ZipOutputStream(FileOutputStream(target)).use { zos ->
+            domains.forEach { (domainId, data) ->
+                val count = when {
+                    data.isJsonArray -> data.asJsonArray.size()
+                    data.isJsonObject -> data.asJsonObject.entrySet().sumOf { (_, v) ->
+                        if (v.isJsonArray) v.asJsonArray.size() else 1
+                    }
+                    else -> 0
+                }
+                val entryPath = "${BackupFormatConstants.DOMAINS_DIR}$domainId.json"
+                val bytes = JsonDataCodec.encodeEnvelopeBytes(
+                    domainId = domainId,
+                    schemaVersion = 1,
+                    exportedAt = exportedAt,
+                    count = count,
+                    data = data
+                )
+                val (hash, size) = BackupZip.writeHashedEntry(zos, entryPath, bytes)
+                manifestDomains[domainId] = BackupManifestDomainEntry(
+                    schema = 1,
+                    count = count,
+                    file = entryPath,
+                    sha256 = hash,
+                    sizeBytes = size
+                )
+            }
+            val manifest = BackupManifest(
+                format = BackupFormatConstants.BACKUP_FORMAT,
+                backupFormatVersion = BackupFormatConstants.BACKUP_FORMAT_VERSION,
+                createdAtKst = JsonDataCodec.nowDisplayKst(),
+                createdAt = exportedAt,
+                appVersion = "test",
+                roomDbVersion = 23,
+                domains = manifestDomains
+            )
+            BackupZip.writeHashedEntry(
+                zos,
+                BackupFormatConstants.MANIFEST_ENTRY,
+                JsonDataCodec.toPrettyJsonBytes(manifest)
+            )
+        }
+        return target
+    }
+
+    private fun <T> toJsonArray(items: List<T>): JsonArray = JsonArray().apply {
+        items.forEach { add(JsonDataCodec.gson.toJsonTree(it)) }
+    }
+
     @Test
     fun backupRoundTrip_preservesPlannerAndRoutine_andSanitizesInvalidEntries() = runBlocking {
-        val targetZip = tempFolder.newFile("planner_roundtrip.zip")
-        val bundle = LearningBackupBundle(
-            subjects = listOf(
-                UserSubjectEntity(
-                    id = "kor_1",
-                    curriculumSubjectId = "kor_1",
-                    areaId = "KOREAN",
-                    name = "국어",
-                    sortOrder = 0
+        // 1) 정상 DB 왕복 내보내기 시 roomDbVersion == 23 및 도메인 포함 확인
+        db.subjectManagementDao().upsertSubject(
+            UserSubjectEntity(
+                id = "kor_1",
+                curriculumSubjectId = "kor_1",
+                areaId = "KOREAN",
+                name = "국어",
+                sortOrder = 0
+            )
+        )
+        db.plannerItemDao().upsertForDate(
+            PlannerItem(year = 2026, month = 11, day = 19, content = "수능 본시험", isHighlighted = true, colorHex = "#7B61FF")
+        )
+        db.weeklyRoutineDao().upsert(
+            WeeklyRoutineItem(content = "국어 실모", dayOfWeek = 1, startHour = 8, startMinute = 40, endHour = 10, endMinute = 0)
+        )
+        val exportedZip = tempFolder.newFile("planner_roundtrip_export.zip")
+        val exportResult = BackupExporter.exportToFile(
+            context = context,
+            db = db,
+            outputFile = exportedZip,
+            selectedDomains = setOf(SubjectsDomain.ID, PlannerYearDomain.ID, PlannerWeekDomain.ID)
+        )
+        assertTrue(exportResult.isSuccess)
+        val exportPreview = BackupRestorer.peekFile(exportedZip)
+        assertEquals(23, exportPreview.manifest.roomDbVersion)
+        assertEquals(1, exportPreview.domainSummaries[PlannerYearDomain.ID]?.itemCount)
+        assertEquals(1, exportPreview.domainSummaries[PlannerWeekDomain.ID]?.itemCount)
+
+        // 2) 잘못된 날짜/월/요일, 중복 날짜, 역전 시간이 포함된 v4 ZIP 복원 정제 검증
+        val dirtyZip = writeV4Zip(
+            tempFolder.newFile("planner_dirty.zip"),
+            mapOf(
+                PlannerYearDomain.ID to toJsonArray(
+                    listOf(
+                        PlannerItem(id = 1, year = 2026, month = 11, day = 19, content = "수능 본시험", isHighlighted = true, colorHex = "#7B61FF"),
+                        PlannerItem(id = 2, year = 2026, month = 2, day = 30, content = "잘못된 날짜"),
+                        PlannerItem(id = 3, year = 2026, month = 13, day = 1, content = "잘못된 월"),
+                        PlannerItem(id = 4, year = 2026, month = 11, day = 19, content = "중복 날짜 최신", isHighlighted = false)
+                    )
+                ),
+                PlannerWeekDomain.ID to toJsonArray(
+                    listOf(
+                        WeeklyRoutineItem(id = 1, content = "국어 실모", dayOfWeek = 1, startHour = 8, startMinute = 40, endHour = 10, endMinute = 0),
+                        WeeklyRoutineItem(id = 2, content = "잘못된 요일", dayOfWeek = 8, startHour = 9, startMinute = 0, endHour = 10, endMinute = 0),
+                        WeeklyRoutineItem(id = 3, content = "역전 시간 보정", dayOfWeek = 2, startHour = 14, startMinute = 0, endHour = 13, endMinute = 0)
+                    )
                 )
-            ),
-            plannerItems = listOf(
-                PlannerItem(id = 1, year = 2026, month = 11, day = 19, content = "수능 본시험", isHighlighted = true, colorHex = "#7B61FF"),
-                PlannerItem(id = 2, year = 2026, month = 2, day = 30, content = "잘못된 날짜"),
-                PlannerItem(id = 3, year = 2026, month = 13, day = 1, content = "잘못된 월"),
-                PlannerItem(id = 4, year = 2026, month = 11, day = 19, content = "중복 날짜 최신", isHighlighted = false)
-            ),
-            weeklyRoutines = listOf(
-                WeeklyRoutineItem(id = 1, content = "국어 실모", dayOfWeek = 1, startHour = 8, startMinute = 40, endHour = 10, endMinute = 0),
-                WeeklyRoutineItem(id = 2, content = "잘못된 요일", dayOfWeek = 8, startHour = 9, startMinute = 0, endHour = 10, endMinute = 0),
-                WeeklyRoutineItem(id = 3, content = "역전 시간 보정", dayOfWeek = 2, startHour = 14, startMinute = 0, endHour = 13, endMinute = 0)
             )
         )
 
-        val exportResult = BackupHelper.exportData(
+        val restoreResult = BackupRestorer.restoreFromFile(
             context = context,
-            groups = emptyList(),
-            schedules = emptyList(),
-            customSounds = emptyList(),
-            customUriStr = Uri.fromFile(targetZip).toString(),
-            learningData = bundle
+            db = db,
+            file = dirtyZip,
+            selectedDomains = setOf(PlannerYearDomain.ID, PlannerWeekDomain.ID),
+            options = RestoreOptions(mode = RestoreMode.REPLACE),
+            skipSafetyBackup = true
         )
-        assertTrue(exportResult.success)
-
-        val peeked = BackupHelper.peekBackupData(context, Uri.fromFile(targetZip))
-        assertNotNull(peeked)
-        assertEquals(20, peeked!!.manifest?.roomDbVersion)
-        val restored = peeked.learningData
-        assertNotNull(restored)
-        assertTrue(restored!!.hasPlannerItemsSection)
-        assertTrue(restored.hasWeeklyRoutinesSection)
+        assertTrue(restoreResult.isSuccess)
 
         // 잘못된 날짜/월 제거 + 날짜 중복 후자 우선
-        assertEquals(1, restored.plannerItems.size)
-        assertEquals("중복 날짜 최신", restored.plannerItems.first().content)
+        val restoredPlans = db.plannerItemDao().getAllItemsOnce()
+        assertEquals(1, restoredPlans.size)
+        assertEquals("중복 날짜 최신", restoredPlans.first().content)
 
         // 잘못된 요일 제거 + 종료<=시작 시간 자동 보정
-        assertEquals(2, restored.weeklyRoutines.size)
-        val corrected = restored.weeklyRoutines.first { it.content == "역전 시간 보정" }
+        val restoredRoutines = db.weeklyRoutineDao().getAllRoutinesOnce()
+        assertEquals(2, restoredRoutines.size)
+        val corrected = restoredRoutines.first { it.content == "역전 시간 보정" }
         assertTrue(corrected.endHour * 60 + corrected.endMinute > corrected.startHour * 60 + corrected.startMinute)
     }
 
@@ -255,13 +342,21 @@ class PlannerAndRoutineIntegrationTest {
             zos.closeEntry()
         }
 
-        val peeked = BackupHelper.peekBackupData(context, Uri.fromFile(legacyZip))
-        val legacyBundle = peeked?.learningData
-        assertNotNull(legacyBundle)
-        assertFalse(legacyBundle!!.hasPlannerItemsSection)
-        assertFalse(legacyBundle.hasWeeklyRoutinesSection)
+        val peeked = BackupRestorer.peekFile(legacyZip)
+        assertTrue(peeked.isLegacy)
+        assertTrue(SubjectsDomain.ID in peeked.manifest.domains)
+        assertFalse(PlannerYearDomain.ID in peeked.manifest.domains)
+        assertFalse(PlannerWeekDomain.ID in peeked.manifest.domains)
 
-        BackupHelper.restoreLearningBundleTransactional(db, legacyBundle, LearningRestoreMode.REPLACE)
+        val restoreResult = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = legacyZip,
+            selectedDomains = setOf(SubjectsDomain.ID),
+            options = RestoreOptions(mode = RestoreMode.REPLACE),
+            skipSafetyBackup = true
+        )
+        assertTrue(restoreResult.isSuccess)
 
         // 과목은 복원되고, 구버전 백업에 없던 플래너·루틴은 삭제되지 않고 유지되어야 함
         assertEquals(1, db.subjectManagementDao().getAllSubjectsOnce().size)
@@ -274,15 +369,26 @@ class PlannerAndRoutineIntegrationTest {
         db.plannerItemDao().upsertForDate(
             PlannerItem(year = 2026, month = 5, day = 1, content = "기존 5월 일정")
         )
-        val mergeBundle = LearningBackupBundle(
-            plannerItems = listOf(
-                PlannerItem(id = 1L, year = 2026, month = 11, day = 19, content = "병합된 11월 일정")
-            ),
-            hasPlannerItemsSection = true,
-            hasWeeklyRoutinesSection = false
+        val mergeZip = writeV4Zip(
+            tempFolder.newFile("planner_merge.zip"),
+            mapOf(
+                PlannerYearDomain.ID to toJsonArray(
+                    listOf(
+                        PlannerItem(id = 1L, year = 2026, month = 11, day = 19, content = "병합된 11월 일정")
+                    )
+                )
+            )
         )
 
-        BackupHelper.restoreLearningBundleTransactional(db, mergeBundle, LearningRestoreMode.MERGE)
+        val result = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = mergeZip,
+            selectedDomains = setOf(PlannerYearDomain.ID),
+            options = RestoreOptions(mode = RestoreMode.MERGE),
+            skipSafetyBackup = true
+        )
+        assertTrue(result.isSuccess)
 
         val all = db.plannerItemDao().getAllItemsOnce()
         assertEquals(2, all.size)
@@ -309,38 +415,57 @@ class PlannerAndRoutineIntegrationTest {
         )
 
         // 외래 키 위반(존재하지 않는 planId)이 포함된 번들로 교체 복원 시도 -> 트랜잭션 전체 롤백 기대
-        val failingBundle = LearningBackupBundle(
-            subjects = listOf(
-                UserSubjectEntity(
-                    id = "new_sub",
-                    curriculumSubjectId = "new_sub",
-                    areaId = "KOREAN",
-                    name = "새 국어",
-                    sortOrder = 0
-                )
-            ),
-            studyPlanItems = listOf(
-                com.example.data.model.subject.StudyPlanItemEntity(
-                    id = "broken_item",
-                    planId = "non_existent_plan",
-                    sortOrder = 0
-                )
-            ),
-            plannerItems = listOf(
-                PlannerItem(year = 2026, month = 12, day = 1, content = "롤백되어야 할 일정")
-            ),
-            weeklyRoutines = emptyList(),
-            hasPlannerItemsSection = true,
-            hasWeeklyRoutinesSection = true
+        val failingZip = writeV4Zip(
+            tempFolder.newFile("planner_fk_fail.zip"),
+            mapOf(
+                SubjectsDomain.ID to JsonObject().apply {
+                    add(
+                        SubjectsDomain.TABLE_SUBJECTS,
+                        toJsonArray(
+                            listOf(
+                                UserSubjectEntity(
+                                    id = "new_sub",
+                                    curriculumSubjectId = "new_sub",
+                                    areaId = "KOREAN",
+                                    name = "새 국어",
+                                    sortOrder = 0
+                                )
+                            )
+                        )
+                    )
+                },
+                StudyPlansDomain.ID to JsonObject().apply {
+                    add(
+                        StudyPlansDomain.TABLE_PLAN_ITEMS,
+                        toJsonArray(
+                            listOf(
+                                StudyPlanItemEntity(
+                                    id = "broken_item",
+                                    planId = "non_existent_plan",
+                                    sortOrder = 0
+                                )
+                            )
+                        )
+                    )
+                },
+                PlannerYearDomain.ID to toJsonArray(
+                    listOf(
+                        PlannerItem(year = 2026, month = 12, day = 1, content = "롤백되어야 할 일정")
+                    )
+                ),
+                PlannerWeekDomain.ID to JsonArray()
+            )
         )
 
-        var threw = false
-        try {
-            BackupHelper.restoreLearningBundleTransactional(db, failingBundle, LearningRestoreMode.REPLACE)
-        } catch (_: android.database.sqlite.SQLiteConstraintException) {
-            threw = true
-        }
-        assertTrue("Expected foreign key constraint failure to abort transaction", threw)
+        val result = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = failingZip,
+            selectedDomains = setOf(SubjectsDomain.ID, StudyPlansDomain.ID, PlannerYearDomain.ID, PlannerWeekDomain.ID),
+            options = RestoreOptions(mode = RestoreMode.REPLACE),
+            skipSafetyBackup = true
+        )
+        assertEquals(BackupOperationStatus.FAILED, result.status)
 
         // 기존 과목·플래너·루틴이 모두 그대로 보존되어야 함
         assertEquals(listOf("existing_sub"), db.subjectManagementDao().getAllSubjectsOnce().map { it.id })

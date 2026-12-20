@@ -8,6 +8,7 @@ import android.text.Spanned
 import android.text.style.ForegroundColorSpan
 import android.text.style.RelativeSizeSpan
 import android.text.style.ScaleXSpan
+import com.example.domain.alarm.StudySessionStatus
 import com.example.ui.screens.timer.CsatEmbeddedData
 import com.example.ui.screens.timer.CsatPreset
 import com.example.ui.screens.timer.CsatPresetStep
@@ -253,6 +254,87 @@ object CsatLiveUpdateBuilder {
             progressCurrent = cycleElapsed,
             progressMax = totalUnits,
             syncIntervalSec = MIN_PERIODIC_SYNC_SEC
+        )
+    }
+
+    /**
+     * 학습 기록(STUDY_PLAN) 전용 목표 달성 프로그레스 바 (0% ~ 100%, 목표 초과 시 100% 고정).
+     */
+    fun buildGoalProgressSpec(
+        elapsedSeconds: Long,
+        targetSeconds: Long,
+        ambientPalette: CsatLiveAmbientPalette
+    ): CsatLiveProgressSpec {
+        val safeTarget = targetSeconds.coerceIn(60L, 86_400L).toInt()
+        val clampedElapsed = elapsedSeconds.coerceIn(0L, safeTarget.toLong()).toInt()
+        val baseLengths = intArrayOf(safeTarget)
+        val baseColors = intArrayOf(ambientPalette.accentColor)
+        val (finalLengths, finalColors) = applyElapsedNeutralGray(
+            baseLengths = baseLengths,
+            baseColors = baseColors,
+            elapsedUnits = clampedElapsed,
+            totalUnits = safeTarget,
+            elapsedGrayColor = ambientPalette.elapsedGrayColor
+        )
+        return CsatLiveProgressSpec(
+            segmentLengths = finalLengths,
+            segmentColors = finalColors,
+            accentColor = ambientPalette.accentColor,
+            progressCurrent = clampedElapsed,
+            progressMax = safeTarget,
+            syncIntervalSec = MIN_PERIODIC_SYNC_SEC
+        )
+    }
+
+    fun formatStudyClock(seconds: Long): String {
+        val safe = seconds.coerceAtLeast(0L)
+        val h = safe / 3600L
+        val m = (safe % 3600L) / 60L
+        val s = safe % 60L
+        return if (h > 0L) {
+            String.format(java.util.Locale.US, "%d:%02d:%02d", h, m, s)
+        } else {
+            String.format(java.util.Locale.US, "%02d:%02d", m, s)
+        }
+    }
+
+    fun buildStudyLiveTexts(
+        label: String,
+        status: StudySessionStatus,
+        totalElapsedSeconds: Long,
+        targetSeconds: Long,
+        isKorean: Boolean
+    ): CsatLiveNotificationTexts {
+        val safeTitle = label.trim().ifEmpty { if (isKorean) "학습 기록" else "Study Record" }
+        val safeTarget = targetSeconds.coerceAtLeast(60L)
+        val safeElapsed = totalElapsedSeconds.coerceAtLeast(0L)
+        val overtime = (safeElapsed - safeTarget).coerceAtLeast(0L)
+
+        val contentText = if (overtime > 0L) {
+            if (isKorean) {
+                "목표 초과 +${formatStudyClock(overtime)} · 목표 ${formatStudyClock(safeTarget)}"
+            } else {
+                "Overtime +${formatStudyClock(overtime)} · Goal ${formatStudyClock(safeTarget)}"
+            }
+        } else {
+            "${formatStudyClock(safeElapsed)} / ${formatStudyClock(safeTarget)}"
+        }
+
+        val subText = when (status) {
+            StudySessionStatus.PREPARED -> if (isKorean) "준비 완료" else "Ready"
+            StudySessionStatus.RUNNING -> if (overtime > 0L) {
+                if (isKorean) "목표 초과 진행 중" else "Overtime running"
+            } else {
+                if (isKorean) "학습 진행 중" else "Studying"
+            }
+            StudySessionStatus.PAUSED -> if (isKorean) "일시 정지" else "Paused"
+            StudySessionStatus.ENDED_PENDING, StudySessionStatus.IDLE -> if (isKorean) "완료" else "Done"
+        }
+
+        return CsatLiveNotificationTexts(
+            title = safeTitle,
+            contentText = contentText,
+            subText = subText
         )
     }
 

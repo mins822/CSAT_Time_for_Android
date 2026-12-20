@@ -304,12 +304,23 @@ data class LearningRecordEntity(
     val memo: String? = null,
     val sourceType: String = LearningRecordSourceType.MATERIAL_LOG.name,
     val planId: String? = null,
-    val planItemId: String? = null
+    val planItemId: String? = null,
+    val linkedMaterialIdsCsv: String = ""
 ) {
     val allSubjectIds: Set<String>
         get() = buildSet {
             subjectId?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
             linkedSubjectIdsCsv
+                .split(",")
+                .map { it.trim() }
+                .filter { it.isNotEmpty() }
+                .forEach(::add)
+        }
+
+    val allMaterialIds: Set<String>
+        get() = buildSet {
+            materialId?.trim()?.takeIf { it.isNotEmpty() }?.let(::add)
+            linkedMaterialIdsCsv
                 .split(",")
                 .map { it.trim() }
                 .filter { it.isNotEmpty() }
@@ -462,7 +473,30 @@ data class TimerSessionEntity(
     val planItemId: String? = null,
     val subjectId: String? = null,
     val materialId: String? = null,
-    val chapterId: String? = null
+    val chapterId: String? = null,
+    val targetSeconds: Long? = null,
+    val baselineSeconds: Long? = null,
+    val launchPackage: String? = null,
+    val label: String? = null,
+    val linkedMaterialIdsCsv: String? = null,
+    val linkedSubjectIdsCsv: String? = null,
+    val dateKey: String? = null,
+    val isMockExam: Boolean = false
+)
+
+/**
+ * L. 학습 기록 연동 실행 앱 (설정 > 학습 앱 연결 관리)
+ */
+@Entity(
+    tableName = "study_apps",
+    indices = [Index(value = ["sortOrder"])]
+)
+data class StudyAppEntity(
+    @PrimaryKey
+    val packageName: String,
+    val labelSnapshot: String,
+    val sortOrder: Int = 0,
+    val registeredAt: Long = System.currentTimeMillis()
 )
 
 fun formatLearningKstDate(timestampMs: Long): String {

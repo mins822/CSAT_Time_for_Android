@@ -101,6 +101,9 @@ interface SoundDao {
     @Query("DELETE FROM sound_schedules WHERE groupId = :groupId")
     suspend fun deleteSchedulesByGroup(groupId: Long)
 
+    @Query("DELETE FROM sound_schedules")
+    suspend fun deleteAllSchedules()
+
 
     // --- Sound Groups ---
     @Query("SELECT * FROM sound_groups ORDER BY sortOrder ASC, name ASC")
@@ -114,6 +117,12 @@ interface SoundDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertGroup(group: SoundGroup): Long
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertGroups(groups: List<SoundGroup>): List<Long>
+
+    @Query("DELETE FROM sound_groups")
+    suspend fun deleteAllGroups()
 
     @Update
     suspend fun updateGroup(group: SoundGroup)
@@ -150,4 +159,7 @@ interface SoundDao {
 
     @Delete
     suspend fun deleteCustomSound(sound: CustomSound)
+
+    @Query("DELETE FROM custom_sounds WHERE id IN (:ids)")
+    suspend fun deleteCustomSoundsByIds(ids: List<Long>)
 }

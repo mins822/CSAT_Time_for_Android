@@ -97,7 +97,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_18_19,
                 AppDatabase.MIGRATION_19_20,
                 AppDatabase.MIGRATION_20_21,
-                AppDatabase.MIGRATION_21_22
+                AppDatabase.MIGRATION_21_22,
+                AppDatabase.MIGRATION_22_23
             )
             .allowMainThreadQueries()
             .build()
@@ -191,7 +192,7 @@ class AppDatabaseMigrationTest {
 
         // MIGRATION_17_18 + MIGRATION_18_19 실행
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
             .allowMainThreadQueries()
             .build()
 
@@ -289,7 +290,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
             .allowMainThreadQueries()
             .build()
 
@@ -357,7 +358,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22)
+            .addMigrations(AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
             .allowMainThreadQueries()
             .build()
 
@@ -410,7 +411,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22)
+            .addMigrations(AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
             .allowMainThreadQueries()
             .build()
 
@@ -505,6 +506,114 @@ class AppDatabaseMigrationTest {
             val json = org.json.JSONObject(file.readText(Charsets.UTF_8))
             assertEquals(1, json.getInt("formatVersion"))
             assertEquals(ver, json.getJSONObject("database").getInt("version"))
+        }
+    }
+
+    @Test
+    fun migrate22To23_clearsLegacyTimeGridAddsTimeBlocksStudyAppsAndTimerSessionColumns() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = tempFolder.newFile("migration_v22_v23.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(22) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                createV16Schema(db)
+                AppDatabase.MIGRATION_16_17.migrate(db)
+                AppDatabase.MIGRATION_17_18.migrate(db)
+                AppDatabase.MIGRATION_18_19.migrate(db)
+                AppDatabase.MIGRATION_19_20.migrate(db)
+                AppDatabase.MIGRATION_20_21.migrate(db)
+                AppDatabase.MIGRATION_21_22.migrate(db)
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(callback)
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val v22Db = helper.writableDatabase
+
+        // v22 일일 플랜: 기존 timeGrid 문자열과 id 없는 tasksJson 삽입
+        v22Db.execSQL(
+            """
+            INSERT INTO `daily_plans` (`id`, `year`, `month`, `day`, `planIndex`, `ddayText`, `playlist`, `tasksJson`, `timeGrid`, `resolutionsJson`, `memo`, `updatedAt`)
+            VALUES (7, 2026, 12, 20, 0, 'D-100', '', '[{"c":"국어","t":"비문학 독서","d":false},{"c":"","t":"","d":false}]', '00001111', '[]', '기존 메모', 1766200000000)
+            """.trimIndent()
+        )
+        // v22 timer_sessions 행
+        v22Db.execSQL(
+            """
+            INSERT INTO `timer_sessions` (`id`, `sessionType`, `status`, `startedAtEpochMs`, `startedAtElapsedMs`, `accumulatedMs`, `updatedAt`, `planId`, `planItemId`, `subjectId`, `materialId`, `chapterId`)
+            VALUES ('sw_v22_1', 'STOPWATCH', 'PAUSED', 1000, 500, 60000, 2000, NULL, NULL, 'sub_1', NULL, NULL)
+            """.trimIndent()
+        )
+        v22Db.close()
+        helper.close()
+
+        val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(AppDatabase.MIGRATION_22_23)
+            .allowMainThreadQueries()
+            .build()
+
+        try {
+            val dailyEntity = roomDb.dailyPlanDao().getForDate(2026, 12, 20)
+            assertTrue(dailyEntity != null)
+            assertEquals("", dailyEntity?.timeGrid)
+            assertEquals("[]", dailyEntity?.timeBlocksJson)
+            assertEquals("기존 메모", dailyEntity?.memo)
+
+            val parsedTasks = com.example.data.model.planner.DayPlan.decodeTasks(dailyEntity!!.tasksJson)
+            assertEquals("task_7_0", parsedTasks[0].id)
+            assertEquals("", parsedTasks[1].id)
+
+            // study_apps 신규 테이블 CRUD
+            val dao = roomDb.subjectManagementDao()
+            dao.upsertStudyApp(
+                com.example.data.model.subject.StudyAppEntity(
+                    packageName = "com.example.reader",
+                    labelSnapshot = "PDF 리더",
+                    sortOrder = 0,
+                    registeredAt = 1000L
+                )
+            )
+            val apps = dao.getAllStudyAppsOnce()
+            assertEquals(1, apps.size)
+            assertEquals("PDF 리더", apps.first().labelSnapshot)
+
+            // timer_sessions 신규 컬럼 복구 확인
+            val existingSw = dao.getTimerSessionById("sw_v22_1")
+            assertEquals("STOPWATCH", existingSw?.sessionType)
+            assertEquals(false, existingSw?.isMockExam)
+
+            dao.upsertTimerSession(
+                com.example.data.model.subject.TimerSessionEntity(
+                    id = "study_v23_1",
+                    sessionType = "STUDY_PLAN",
+                    status = "PREPARED",
+                    startedAtEpochMs = 0L,
+                    startedAtElapsedMs = 0L,
+                    accumulatedMs = 0L,
+                    updatedAt = 3000L,
+                    planId = "daily:2026-12-20",
+                    planItemId = "blk_1",
+                    targetSeconds = 3600L,
+                    baselineSeconds = 600L,
+                    launchPackage = "com.example.reader",
+                    label = "비문학 독서",
+                    linkedMaterialIdsCsv = "mat_1,mat_2",
+                    linkedSubjectIdsCsv = "sub_1",
+                    dateKey = "2026-12-20",
+                    isMockExam = false
+                )
+            )
+            val activeStudySessions = dao.getActiveStudyPlanSessionsOnce()
+            assertEquals(1, activeStudySessions.size)
+            assertEquals("mat_1,mat_2", activeStudySessions.first().linkedMaterialIdsCsv)
+            assertEquals("2026-12-20", activeStudySessions.first().dateKey)
+        } finally {
+            roomDb.close()
         }
     }
 

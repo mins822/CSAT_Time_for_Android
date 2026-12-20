@@ -1,7 +1,8 @@
 package com.example
 
 import androidx.lifecycle.SavedStateHandle
-import com.example.data.local.BackupHelper
+import com.example.data.backup.settings.SettingsKeyRegistry
+import com.example.data.repository.AppSettingsRepository
 import com.example.ui.screens.AllServicesDestination
 import com.example.ui.screens.ExamOperationItemId
 import com.example.ui.screens.LearningManagementItemId
@@ -168,8 +169,8 @@ class AllServicesNavigationTest {
     @Test
     fun settingsCategoryModel_hasSevenCategoriesAndMapsLegacyAndSearchIndices() {
         val allVisible = SettingsCategoryId.visibleCategories(developerModeEnabled = true)
-        assertEquals(7, allVisible.size)
-        assertEquals(6, SettingsCategoryId.visibleCategories(developerModeEnabled = false).size)
+        assertEquals(8, allVisible.size)
+        assertEquals(7, SettingsCategoryId.visibleCategories(developerModeEnabled = false).size)
 
         assertNull(SettingsCategoryId.fromNullableId("BELL_PLAYBACK", developerModeEnabled = true))
         assertNull(SettingsCategoryId.fromNullableId("AUDIO", developerModeEnabled = true))
@@ -254,26 +255,15 @@ class AllServicesNavigationTest {
     }
 
     @Test
-    fun backupHelper_preservesAllServicesExpandedStateAcrossSettingsRestore() {
-        val partialRestored = BackupHelper.normalizeAppSettings(
-            mapOf("all_services_expanded_categories" to "LEARNING_MANAGEMENT,SCHEDULE_MANAGEMENT")
+    fun settingsKeyRegistry_excludesTransientAllServicesExpandedStateFromBackup() {
+        val restored = SettingsKeyRegistry.normalizeForTest(
+            AppSettingsRepository.PREFS_NAME,
+            mapOf(
+                "all_services_expanded_categories" to "LEARNING_MANAGEMENT,SCHEDULE_MANAGEMENT",
+                "themeMode" to 1
+            )
         )
-        assertEquals(
-            "LEARNING_MANAGEMENT,SCHEDULE_MANAGEMENT",
-            partialRestored?.get("all_services_expanded_categories")
-        )
-
-        val legacyRestored = BackupHelper.normalizeAppSettings(
-            mapOf("all_services_expanded_categories" to "SETTINGS,BELL_MANAGEMENT")
-        )
-        assertEquals(
-            "EXAM_OPERATION",
-            legacyRestored?.get("all_services_expanded_categories")
-        )
-
-        val allCollapsedRestored = BackupHelper.normalizeAppSettings(
-            mapOf("all_services_expanded_categories" to "")
-        )
-        assertEquals("", allCollapsedRestored?.get("all_services_expanded_categories"))
+        assertFalse(restored.containsKey("all_services_expanded_categories"))
+        assertEquals(1, restored["themeMode"])
     }
 }

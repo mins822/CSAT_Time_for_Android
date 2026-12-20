@@ -107,11 +107,11 @@ fun SoundLibraryStandaloneScreen(
             onImportAudioFile = { audioPickerLauncher.launch("audio/*") },
             onDeleteCustomSound = { soundViewModel.deleteCustomSound(it) },
             onExportCustomSounds = {
-                soundViewModel.exportBackup(localCtx, emptyList(), emptyList(), customSounds) { success ->
+                soundViewModel.exportUserCustomSounds(localCtx) { success ->
                     Toast.makeText(
                         localCtx,
                         if (success) {
-                            localCtx.tr("사운드 라이브러리 내보내기 성공!", "Sound library exported!")
+                            localCtx.tr("음원 목록 내보내기 성공!", "Sound library exported!")
                         } else {
                             localCtx.tr("내보내기 실패", "Export failed")
                         },

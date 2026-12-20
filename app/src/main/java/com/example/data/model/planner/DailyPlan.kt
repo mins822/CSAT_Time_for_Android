@@ -7,10 +7,10 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * 일일 플래너(Day Planner) 날짜별 다중 플랜 저장 모델.
+ * 일일 플래너(Day Planner) 날짜별 저장 모델.
  *
- * - 날짜 + 플랜 순번(`year`,`month`,`day`,`planIndex`) 유일 인덱스로 같은 날짜에 여러 장의 일일 플랜을 보관합니다.
- * - 가변 길이 목록(할 일, 다짐)은 JSON 문자열로, 학습 시간 격자는 144자 문자열로 저장합니다.
+ * - v23+: 시간표는 과목 인덱스 격자(`timeGrid`, 폐기) 대신 [timeBlocksJson]의 블록 리스트로 저장합니다.
+ * - 하루 1장(`planIndex = 0`)을 기본으로 사용합니다.
  */
 @Entity(
     tableName = "daily_plans",
@@ -27,6 +27,7 @@ data class DailyPlanEntity(
     val playlist: String = "",
     val tasksJson: String = "[]",
     val timeGrid: String = "",
+    val timeBlocksJson: String = "[]",
     val resolutionsJson: String = "[]",
     val memo: String = "",
     val updatedAt: Long = 0L
@@ -34,10 +35,6 @@ data class DailyPlanEntity(
 
 /**
  * 일일 플랜 할 일(TASK) 칸에 담긴 개별 항목의 데이터 레벨 구조화 정보.
- *
- * 진도 관리에서는 시리즈·시즌을 한 자료 안에 묶어 관리하지만,
- * 일일 플랜에서는 시즌 단위(`seasonId`, `seasonName`)와 연계 강좌·교재
- * (`materialId`, `linkedMaterialId`, `isCombinedCourseBook`)를 개별 엔트리로 분리해 보관합니다.
  */
 data class DayTaskEntry(
     val materialId: String = "",
@@ -54,15 +51,66 @@ data class DayTaskEntry(
     val allLinkedMaterialIds: List<String>
         get() = (listOfNotNull(linkedMaterialId?.takeIf { it.isNotBlank() }) +
             linkedMaterialIds.filter { it.isNotBlank() }).distinct()
+
+    /** 주 자료 + 모든 연계 자료 ID 집합 */
+    val allMaterialIds: List<String>
+        get() = (listOfNotNull(materialId.takeIf { it.isNotBlank() }) + allLinkedMaterialIds).distinct()
 }
 
 data class DayTask(
+    val id: String = "",
     val category: String = "",
     val task: String = "",
     val done: Boolean = false,
     val entries: List<DayTaskEntry> = emptyList()
 ) {
     val isBlank: Boolean get() = category.isBlank() && task.isBlank() && !done && entries.isEmpty()
+}
+
+/**
+ * 일일 플래너 CATEGORY/TASK에서 파생된 시간표 칠하기용 칩 (U1: TASK 항목마다 생성, 연계 강좌+교재는 1개).
+ */
+data class StudyChip(
+    val chipKey: String,
+    val taskId: String,
+    val chipIndex: Int,
+    val label: String,
+    val categoryName: String = "",
+    val colorHex: String = "#6E9FD6",
+    val entry: DayTaskEntry? = null
+)
+
+/**
+ * 시간표(05:00~다음 날 05:00, 10분 단위 0..143)에 배정된 연속 학습 블록 = 학습 플랜 1개.
+ */
+data class StudyBlock(
+    val id: String,
+    val taskId: String,
+    val chipIndex: Int,
+    val label: String,
+    val categoryName: String = "",
+    val colorHex: String = "#6E9FD6",
+    val startCell: Int,
+    val lengthCells: Int,
+    val done: Boolean = false,
+    val entry: DayTaskEntry? = null
+) {
+    val chipKey: String get() = "${taskId}::${chipIndex}"
+    val endCellExclusive: Int get() = (startCell + lengthCells).coerceAtMost(DayPlan.GRID_SIZE)
+    val targetMinutes: Int get() = lengthCells.coerceAtLeast(1) * DayPlan.MINUTES_PER_CELL
+    val targetSeconds: Long get() = targetMinutes * 60L
+
+    fun containsCell(cell: Int): Boolean = cell in startCell until endCellExclusive
+
+    fun toStudyChip(): StudyChip = StudyChip(
+        chipKey = chipKey,
+        taskId = taskId,
+        chipIndex = chipIndex,
+        label = label,
+        categoryName = categoryName,
+        colorHex = colorHex,
+        entry = entry
+    )
 }
 
 data class DayResolution(
@@ -74,9 +122,6 @@ data class DayResolution(
 
 /**
  * 화면/뷰모델이 다루는 일일 플래너 도메인 모델.
- *
- * 학습 시간 격자(`timeGrid`)는 [GRID_START_HOUR]시부터 24시간을 10분 단위 144칸으로 나눈 문자열이며,
- * 칸 하나가 [EMPTY_CELL]이면 비어 있고 `'0'..'5'`이면 해당 과목 인덱스로 칠해진 칸입니다.
  */
 data class DayPlan(
     val date: PlannerDate,
@@ -84,7 +129,7 @@ data class DayPlan(
     val ddayText: String = "",
     val playlist: String = "",
     val tasks: List<DayTask> = List(TASK_ROWS) { DayTask() },
-    val timeGrid: String = EMPTY_GRID,
+    val blocks: List<StudyBlock> = emptyList(),
     val resolutions: List<DayResolution> = List(RESOLUTION_ROWS) { DayResolution() },
     val memo: String = ""
 ) {
@@ -94,28 +139,20 @@ data class DayPlan(
             memo.isBlank() &&
             tasks.all { it.isBlank } &&
             resolutions.all { it.isBlank } &&
-            timeGrid.all { it == EMPTY_CELL }
+            blocks.isEmpty()
 
-    /** 칠해진 칸 수 × 10분 */
+    /** 배정된 블록 칸 수 합계 × 10분 */
     val studyMinutes: Int
-        get() = timeGrid.count { it != EMPTY_CELL } * MINUTES_PER_CELL
+        get() = blocks.sumOf { it.lengthCells.coerceAtLeast(0) } * MINUTES_PER_CELL
 
-    fun minutesForSubject(subjectIndex: Int): Int {
-        val ch = subjectChar(subjectIndex)
-        return timeGrid.count { it == ch } * MINUTES_PER_CELL
-    }
+    fun minutesForChip(chipKey: String): Int =
+        blocks.filter { it.chipKey == chipKey }.sumOf { it.lengthCells.coerceAtLeast(0) } * MINUTES_PER_CELL
 
-    fun withCells(indices: Collection<Int>, value: Char): DayPlan {
-        if (indices.isEmpty()) return this
-        val chars = timeGrid.toCharArray()
-        var changed = false
-        indices.forEach { i ->
-            if (i in chars.indices && chars[i] != value) {
-                chars[i] = value
-                changed = true
-            }
-        }
-        return if (changed) copy(timeGrid = String(chars)) else this
+    fun minutesForCategory(categoryName: String): Int {
+        val target = categoryName.trim()
+        if (target.isEmpty()) return 0
+        return blocks.filter { it.categoryName.equals(target, ignoreCase = true) }
+            .sumOf { it.lengthCells.coerceAtLeast(0) } * MINUTES_PER_CELL
     }
 
     fun toEntity(id: Long = 0L, now: Long = System.currentTimeMillis()): DailyPlanEntity =
@@ -128,7 +165,8 @@ data class DayPlan(
             ddayText = ddayText,
             playlist = playlist,
             tasksJson = encodeTasks(tasks),
-            timeGrid = normalizeGrid(timeGrid),
+            timeGrid = "",
+            timeBlocksJson = encodeBlocks(blocks),
             resolutionsJson = encodeResolutions(resolutions),
             memo = memo,
             updatedAt = now
@@ -142,13 +180,8 @@ data class DayPlan(
         const val GRID_SIZE = GRID_HOURS * GRID_COLUMNS
         const val GRID_START_HOUR = 5
         const val MINUTES_PER_CELL = 10
-        const val SUBJECT_COUNT = 6
-        const val EMPTY_CELL = '.'
-        val EMPTY_GRID: String = EMPTY_CELL.toString().repeat(GRID_SIZE)
 
         fun blank(date: PlannerDate, planIndex: Int = 0): DayPlan = DayPlan(date = date, planIndex = planIndex)
-
-        fun subjectChar(subjectIndex: Int): Char = ('0' + subjectIndex.coerceIn(0, SUBJECT_COUNT - 1))
 
         /** 격자 행(0..23)의 12시간제 표시값: 5,6,…,12,1,…,12,1,…,4 */
         fun hourLabel(row: Int): Int {
@@ -157,11 +190,22 @@ data class DayPlan(
             return if (h == 0) 12 else h
         }
 
-        fun normalizeGrid(raw: String): String = when {
-            raw.length == GRID_SIZE -> raw
-            raw.length > GRID_SIZE -> raw.substring(0, GRID_SIZE)
-            else -> raw + EMPTY_CELL.toString().repeat(GRID_SIZE - raw.length)
+        /** 셀 인덱스(0..143) -> 24시간 기준 시:분 포맷("HH:mm"), end=true이고 144이면 "다음날 05:00" 또는 "05:00" */
+        fun formatCellTime(cellIndex: Int): String {
+            val safe = cellIndex.coerceIn(0, GRID_SIZE)
+            val totalMinutes = (GRID_START_HOUR * 60 + safe * MINUTES_PER_CELL) % (24 * 60)
+            val h = totalMinutes / 60
+            val m = totalMinutes % 60
+            return String.format(java.util.Locale.US, "%02d:%02d", h, m)
         }
+
+        fun formatBlockTimeRange(startCell: Int, lengthCells: Int): String {
+            val end = (startCell + lengthCells.coerceAtLeast(1)).coerceAtMost(GRID_SIZE)
+            return "${formatCellTime(startCell)} ~ ${formatCellTime(end)}"
+        }
+
+        fun formatBlockTimeRange(block: StudyBlock): String =
+            formatBlockTimeRange(block.startCell, block.lengthCells)
 
         fun fromEntity(entity: DailyPlanEntity): DayPlan = DayPlan(
             date = PlannerDate(entity.year, entity.month, entity.day),
@@ -169,10 +213,47 @@ data class DayPlan(
             ddayText = entity.ddayText,
             playlist = entity.playlist,
             tasks = decodeTasks(entity.tasksJson),
-            timeGrid = normalizeGrid(entity.timeGrid),
+            blocks = decodeBlocks(entity.timeBlocksJson),
             resolutions = decodeResolutions(entity.resolutionsJson),
             memo = entity.memo
         )
+
+        fun encodeTaskEntry(entry: DayTaskEntry): JSONObject = JSONObject().apply {
+            put("mid", entry.materialId)
+            put("sn", entry.seasonName)
+            put("dt", entry.displayTitle)
+            put("mt", entry.materialType)
+            put("cb", entry.isCombinedCourseBook)
+            val allLinked = entry.allLinkedMaterialIds
+            allLinked.firstOrNull()?.let { put("lmid", it) }
+            if (allLinked.size > 1) {
+                put("lmids", JSONArray(allLinked))
+            }
+            entry.seasonId?.takeIf { it.isNotBlank() }?.let { put("sid", it) }
+            entry.linkedSeasonId?.takeIf { it.isNotBlank() }?.let { put("lsid", it) }
+        }
+
+        fun decodeTaskEntry(eo: JSONObject): DayTaskEntry {
+            val primaryLinkedId = eo.optString("lmid", "").takeIf { it.isNotBlank() }
+            val multiLinkedArr = eo.optJSONArray("lmids")
+            val linkedIds = if (multiLinkedArr != null) {
+                List(multiLinkedArr.length()) { j -> multiLinkedArr.optString(j, "") }
+                    .filter { it.isNotBlank() }
+            } else {
+                listOfNotNull(primaryLinkedId)
+            }
+            return DayTaskEntry(
+                materialId = eo.optString("mid", ""),
+                linkedMaterialId = primaryLinkedId ?: linkedIds.firstOrNull(),
+                linkedMaterialIds = linkedIds,
+                seasonId = eo.optString("sid", "").takeIf { it.isNotBlank() },
+                linkedSeasonId = eo.optString("lsid", "").takeIf { it.isNotBlank() },
+                seasonName = eo.optString("sn", ""),
+                displayTitle = eo.optString("dt", ""),
+                materialType = eo.optString("mt", ""),
+                isCombinedCourseBook = eo.optBoolean("cb", false)
+            )
+        }
 
         fun encodeTasks(tasks: List<DayTask>): String {
             val arr = JSONArray()
@@ -181,24 +262,12 @@ data class DayPlan(
                     .put("c", t.category)
                     .put("t", t.task)
                     .put("d", t.done)
+                if (t.id.isNotBlank()) {
+                    obj.put("i", t.id)
+                }
                 if (t.entries.isNotEmpty()) {
                     val entriesArr = JSONArray()
-                    t.entries.forEach { entry ->
-                        val entryObj = JSONObject()
-                            .put("mid", entry.materialId)
-                            .put("sn", entry.seasonName)
-                            .put("dt", entry.displayTitle)
-                            .put("mt", entry.materialType)
-                            .put("cb", entry.isCombinedCourseBook)
-                        val allLinked = entry.allLinkedMaterialIds
-                        allLinked.firstOrNull()?.let { entryObj.put("lmid", it) }
-                        if (allLinked.size > 1) {
-                            entryObj.put("lmids", JSONArray(allLinked))
-                        }
-                        entry.seasonId?.takeIf { it.isNotBlank() }?.let { entryObj.put("sid", it) }
-                        entry.linkedSeasonId?.takeIf { it.isNotBlank() }?.let { entryObj.put("lsid", it) }
-                        entriesArr.put(entryObj)
-                    }
+                    t.entries.forEach { entry -> entriesArr.put(encodeTaskEntry(entry)) }
                     obj.put("e", entriesArr)
                 }
                 arr.put(obj)
@@ -213,32 +282,12 @@ data class DayPlan(
                     val o = arr.getJSONObject(i)
                     val entriesArr = o.optJSONArray("e")
                     val entries = if (entriesArr != null) {
-                        List(entriesArr.length()) { idx ->
-                            val eo = entriesArr.getJSONObject(idx)
-                            val primaryLinkedId = eo.optString("lmid", "").takeIf { it.isNotBlank() }
-                            val multiLinkedArr = eo.optJSONArray("lmids")
-                            val linkedIds = if (multiLinkedArr != null) {
-                                List(multiLinkedArr.length()) { j -> multiLinkedArr.optString(j, "") }
-                                    .filter { it.isNotBlank() }
-                            } else {
-                                listOfNotNull(primaryLinkedId)
-                            }
-                            DayTaskEntry(
-                                materialId = eo.optString("mid", ""),
-                                linkedMaterialId = primaryLinkedId ?: linkedIds.firstOrNull(),
-                                linkedMaterialIds = linkedIds,
-                                seasonId = eo.optString("sid", "").takeIf { it.isNotBlank() },
-                                linkedSeasonId = eo.optString("lsid", "").takeIf { it.isNotBlank() },
-                                seasonName = eo.optString("sn", ""),
-                                displayTitle = eo.optString("dt", ""),
-                                materialType = eo.optString("mt", ""),
-                                isCombinedCourseBook = eo.optBoolean("cb", false)
-                            )
-                        }
+                        List(entriesArr.length()) { idx -> decodeTaskEntry(entriesArr.getJSONObject(idx)) }
                     } else {
                         emptyList()
                     }
                     DayTask(
+                        id = o.optString("i", ""),
                         category = o.optString("c", ""),
                         task = o.optString("t", ""),
                         done = o.optBoolean("d", false),
@@ -251,6 +300,57 @@ data class DayPlan(
             } else {
                 parsed + List(TASK_ROWS - parsed.size) { DayTask() }
             }
+        }
+
+        fun encodeBlocks(blocks: List<StudyBlock>): String {
+            val arr = JSONArray()
+            blocks.forEach { b ->
+                val obj = JSONObject()
+                    .put("id", b.id)
+                    .put("taskId", b.taskId)
+                    .put("chipIndex", b.chipIndex)
+                    .put("label", b.label)
+                    .put("cat", b.categoryName)
+                    .put("col", b.colorHex)
+                    .put("start", b.startCell)
+                    .put("len", b.lengthCells)
+                    .put("done", b.done)
+                b.entry?.let { obj.put("e", encodeTaskEntry(it)) }
+                arr.put(obj)
+            }
+            return arr.toString()
+        }
+
+        fun decodeBlocks(json: String): List<StudyBlock> {
+            if (json.isBlank()) return emptyList()
+            return runCatching {
+                val arr = JSONArray(json)
+                buildList {
+                    for (i in 0 until arr.length()) {
+                        val o = arr.optJSONObject(i) ?: continue
+                        val id = o.optString("id", "").trim()
+                        val start = o.optInt("start", -1)
+                        val len = o.optInt("len", 0)
+                        if (id.isEmpty() || start !in 0 until GRID_SIZE || len <= 0) continue
+                        val safeLen = len.coerceAtMost(GRID_SIZE - start)
+                        val entryObj = o.optJSONObject("e")
+                        add(
+                            StudyBlock(
+                                id = id,
+                                taskId = o.optString("taskId", ""),
+                                chipIndex = o.optInt("chipIndex", 0),
+                                label = o.optString("label", ""),
+                                categoryName = o.optString("cat", ""),
+                                colorHex = o.optString("col", "#6E9FD6"),
+                                startCell = start,
+                                lengthCells = safeLen,
+                                done = o.optBoolean("done", false),
+                                entry = entryObj?.let(::decodeTaskEntry)
+                            )
+                        )
+                    }
+                }.sortedBy { it.startCell }
+            }.getOrDefault(emptyList())
         }
 
         fun encodeResolutions(items: List<DayResolution>): String {

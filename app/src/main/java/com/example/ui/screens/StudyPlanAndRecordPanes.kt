@@ -71,18 +71,47 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.material.icons.filled.ChevronLeft
+import androidx.compose.material.icons.filled.ChevronRight
+import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Today
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.alarm.CsatLiveUpdateBuilder
+import com.example.alarm.TimerWakeLockService
+import com.example.data.local.AppContainer
+import com.example.data.model.planner.DayPlan
+import com.example.data.model.planner.GoalEditPlanResult
+import com.example.data.model.planner.GoalOverlapAction
+import com.example.data.model.planner.PlannerDate
+import com.example.data.model.planner.StudyBlock
+import com.example.data.model.planner.evaluateGoalEdit
+import com.example.data.model.planner.kstMinutesToGridCell
 import com.example.data.model.progress.LearningMaterialItem
+import com.example.data.model.progress.MaterialType
 import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.SubjectChapterEntity
 import com.example.data.model.subject.UserSubjectEntity
 import com.example.data.repository.SubjectManagementRepository
+import com.example.domain.alarm.MockExamArea
+import com.example.domain.alarm.StudySessionStatus
+import com.example.domain.alarm.TimerCoordinator
+import com.example.domain.alarm.detectMockExamAreaFromBlock
+import com.example.domain.alarm.isMockExamStudyBlock
 import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.theme.ClothTier
+import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
+import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
@@ -93,7 +122,7 @@ private enum class StudyPlanFilterMode(val ko: String, val en: String) {
     COMPLETED("완료", "Completed")
 }
 
-private fun formatStudyDurationSeconds(seconds: Long, isKo: Boolean): String {
+internal fun formatStudyDurationSeconds(seconds: Long, isKo: Boolean): String {
     val totalMinutes = (seconds.coerceAtLeast(0L) / 60L).toInt()
     val hours = totalMinutes / 60
     val mins = totalMinutes % 60
@@ -112,7 +141,7 @@ private fun formatStudyDurationSeconds(seconds: Long, isKo: Boolean): String {
     }
 }
 
-private fun formatKstDateLabel(millis: Long): String {
+internal fun formatKstDateLabel(millis: Long): String {
     val sdf = SimpleDateFormat("yyyy-MM-dd", Locale.KOREA)
     sdf.timeZone = TimeZone.getTimeZone("Asia/Seoul")
     return sdf.format(Date(millis))
@@ -884,12 +913,19 @@ private fun StudyPlanEditorDialog(
     )
 }
 
+private data class PendingGoalOverlapState(
+    val block: StudyBlock,
+    val requestedMinutes: Int,
+    val eval: GoalEditPlanResult
+)
+
 /**
- * 학습 관리 > 학습 기록(STUDY_RECORD) 화면:
- * - Room learning_records + record_subjects 기반 통합 타임라인
- * - 복수 과목 연결 기록도 record.id 기준으로 중복 합산 없이 총 시간·건수 집계
+ * 학습 관리 > 학습 기록(STUDY_RECORD) 개편 화면:
+ * - 초기 진입: 오늘의 시간표 블록(플랜) 목록 + 일일 학습 현황 카드 표시 (플랜 자동 선택 없음)
+ * - 일일 현황 카드 탭 -> 전체 학습 타임라인 상세 뷰 전환
+ * - 플랜 선택 후 [준비] -> 준비 영역(목표 시간 편집[U8], 누적 시간, [앱 열기] 또는 [모의고사 타종으로 시작])
+ * - Live Update(PREPARED/RUNNING/PAUSED) -> 결과 화면(ENDED_PENDING) -> 저장/취소
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudyRecordPane(
     cardShape: Shape,
@@ -899,7 +935,19 @@ internal fun StudyRecordPane(
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    val repository = remember(context) { SubjectManagementRepository.getInstance(context) }
+    val isKo = isKoreanLocale()
+    val container = remember(context) { AppContainer.get(context) }
+
+    LaunchedEffect(Unit) {
+        container.ensureAsync(AppContainer.Need.LEARNING, AppContainer.Need.TIMER_SESSION)
+    }
+
+    val repository = container.subjectRepository
+    val dailyPlanRepository = container.dailyPlanRepository
+    val studyAppRepository = container.studyAppRepository
+    val studySessionController = container.studySessionController
+    val timerRuntimeController = container.timerRuntimeController
+    val mockExamTracker = container.mockExamBellSessionTracker
 
     val records by repository.allLearningRecords.collectAsState(initial = emptyList())
     val recordSubjects by repository.allRecordSubjects.collectAsState(initial = emptyList())
@@ -907,38 +955,140 @@ internal fun StudyRecordPane(
     val materials by repository.materials.collectAsState()
     val chapters by repository.allChapters.collectAsState(initial = emptyList())
 
+    val sessionState by studySessionController.state.collectAsStateWithLifecycle()
+    val registeredApps by studyAppRepository.registeredApps.collectAsStateWithLifecycle()
+    val runtimeTimerState by timerRuntimeController.state.collectAsStateWithLifecycle()
+    val csatTimerActive by TimerCoordinator.isCsatTimerActive.collectAsStateWithLifecycle()
+    val mockExamLogRange by container.appSettingsRepository.mockExamLogRange.collectAsStateWithLifecycle()
+
     val subjectById = remember(subjects) { subjects.associateBy { it.id } }
     val materialById = remember(materials) { materials.associateBy { it.id } }
-    val chapterById = remember(chapters) { chapters.associateBy { it.id } }
-    val subjectIdsByRecordId = remember(recordSubjects) {
-        recordSubjects.groupBy({ it.recordId }, { it.subjectId })
+
+    val todayDate = remember { PlannerDate.todayKst() }
+    var selectedDate by remember { mutableStateOf(todayDate) }
+    var dayPlan by remember { mutableStateOf(DayPlan.blank(todayDate)) }
+    var planRefreshTrigger by remember { mutableIntStateOf(0) }
+
+    var selectedBlockId by remember { mutableStateOf<String?>(null) }
+    var preparedUiBlockId by remember { mutableStateOf<String?>(null) }
+    var showTimeline by rememberSaveable { mutableStateOf(false) }
+    var showImportDialog by remember { mutableStateOf(false) }
+
+    var appPickerBlock by remember { mutableStateOf<StudyBlock?>(null) }
+    var areaPickerBlock by remember { mutableStateOf<StudyBlock?>(null) }
+    var pendingGoalOverlap by remember { mutableStateOf<PendingGoalOverlapState?>(null) }
+    var forwardConflictAction by remember { mutableStateOf<(() -> Unit)?>(null) }
+    var appLaunchErrorMessage by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(selectedDate, sessionState.lastSavedRecordId, sessionState.status, planRefreshTrigger) {
+        dayPlan = dailyPlanRepository.load(selectedDate)
+        studyAppRepository.reloadRegisteredApps()
     }
 
-    var selectedSubjectFilter by remember { mutableStateOf<String?>(null) }
-    var showAddDirectRecordDialog by remember { mutableStateOf(false) }
-
+    val isToday = selectedDate == todayDate
     val distinctRecords = remember(records) { records.distinctBy { it.id } }
-    val filteredRecords = remember(distinctRecords, selectedSubjectFilter, subjectIdsByRecordId) {
-        if (selectedSubjectFilter == null) {
-            distinctRecords
+    val selectedDateIso = remember(selectedDate) { selectedDate.toIsoString() }
+
+    val selectedDateRecords = remember(distinctRecords, selectedDateIso) {
+        distinctRecords.filter { rec ->
+            rec.logDate.trim().ifEmpty { formatKstDateLabel(rec.createdAt) } == selectedDateIso
+        }
+    }
+    val blockAccumulatedSecondsMap = remember(selectedDateRecords) {
+        selectedDateRecords
+            .filter { !it.planItemId.isNullOrBlank() }
+            .groupBy { it.planItemId!! }
+            .mapValues { (_, list) -> list.sumOf { it.durationSeconds.coerceAtLeast(0L) } }
+    }
+    val dailyTotalSeconds = remember(selectedDateRecords) {
+        selectedDateRecords.sumOf { it.durationSeconds.coerceAtLeast(0L) }
+    }
+    val dailyTotalCount = selectedDateRecords.size
+    val sortedBlocks = remember(dayPlan.blocks) { dayPlan.blocks.sortedBy { it.startCell } }
+    val completedBlocksCount = remember(sortedBlocks) { sortedBlocks.count { it.done } }
+    val plannedTargetSeconds = remember(sortedBlocks) { sortedBlocks.sumOf { it.targetSeconds } }
+
+    fun resolveSubjectIdsForBlock(block: StudyBlock): List<String> {
+        val matIds = block.entry?.allMaterialIds.orEmpty()
+        return buildSet {
+            matIds.forEach { mid ->
+                materialById[mid]?.selectedSubjectIds?.forEach { sid ->
+                    sid.trim().takeIf { it.isNotEmpty() }?.let(::add)
+                }
+            }
+            val cat = block.categoryName.trim()
+            if (cat.isNotEmpty()) {
+                subjects.firstOrNull {
+                    it.effectiveName.equals(cat, ignoreCase = true) || it.name.equals(cat, ignoreCase = true)
+                }?.id?.let(::add)
+            }
+        }.toList()
+    }
+
+    fun runWithForwardConflictCheck(onProceed: () -> Unit) {
+        val hasOtherActive = csatTimerActive ||
+            runtimeTimerState.isStopwatchActive ||
+            runtimeTimerState.countdownRunning
+        if (hasOtherActive) {
+            forwardConflictAction = onProceed
         } else {
-            distinctRecords.filter { rec ->
-                val linkedFromCrossTable = subjectIdsByRecordId[rec.id].orEmpty()
-                selectedSubjectFilter in rec.allSubjectIds || selectedSubjectFilter in linkedFromCrossTable
+            onProceed()
+        }
+    }
+
+    fun handleGoalMinutesEdit(block: StudyBlock, requestedMinutes: Int) {
+        scope.launch {
+            val safeMinutes = requestedMinutes.coerceIn(10, 720)
+            val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Seoul"))
+            val curCell = kstMinutesToGridCell(
+                cal.get(Calendar.HOUR_OF_DAY),
+                cal.get(Calendar.MINUTE)
+            )
+            val tomorrowDate = PlannerDate.fromEpochDay(todayDate.epochDay + 1)
+            val tomorrowPlan = dailyPlanRepository.load(tomorrowDate)
+            val eval = dayPlan.evaluateGoalEdit(
+                blockId = block.id,
+                newTargetMinutes = safeMinutes,
+                tomorrowPlan = tomorrowPlan,
+                currentGridCell = curCell
+            )
+            if (eval.appliedImmediately) {
+                dailyPlanRepository.save(eval.updatedTodayPlan)
+                dayPlan = eval.updatedTodayPlan
+                val updatedBlock = eval.updatedTodayPlan.blocks.firstOrNull { it.id == block.id }
+                if (updatedBlock != null &&
+                    sessionState.blockId == block.id &&
+                    sessionState.status == StudySessionStatus.PREPARED
+                ) {
+                    studySessionController.updateTargetSeconds(updatedBlock.targetSeconds)
+                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                }
+                planRefreshTrigger++
+            } else if (eval.hasConflict) {
+                pendingGoalOverlap = PendingGoalOverlapState(
+                    block = block,
+                    requestedMinutes = safeMinutes,
+                    eval = eval
+                )
             }
         }
     }
 
-    val groupedByDate = remember(filteredRecords) {
-        filteredRecords.groupBy { rec ->
-            rec.logDate.trim().ifEmpty { formatKstDateLabel(rec.createdAt) }
-        }
+    fun launchMockExamBellForBlock(block: StudyBlock, area: MockExamArea) {
+        val matIds = block.entry?.allMaterialIds.orEmpty()
+        val subjIds = resolveSubjectIdsForBlock(block)
+        val baselineSec = blockAccumulatedSecondsMap[block.id] ?: 0L
+        mockExamTracker.beginContext(
+            block = block,
+            date = todayDate,
+            subjectIds = subjIds,
+            materialIds = matIds,
+            baselineSeconds = baselineSec,
+            area = area,
+            logRange = mockExamLogRange
+        )
+        AllServicesActivityLauncher.launchBell(context, startNodeId = area.startNodeId)
     }
-    val totalDurationSeconds = remember(filteredRecords) {
-        filteredRecords.sumOf { it.durationSeconds.coerceAtLeast(0L) }
-    }
-    val isKo = com.example.utils.isKoreanLocale()
-    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
 
     Column(
         modifier = Modifier
@@ -947,290 +1097,600 @@ internal fun StudyRecordPane(
         verticalArrangement = Arrangement.spacedBy(16.dp)
     ) {
         LearningDataReadinessBanner(cardShape = cardShape)
-        // 1. 요약 및 필터 카드
-        SettingsClothCard(
-            id = "study_record_summary_card",
-            shape = cardShape,
-            clothShape = ClothLiftShape.RoundedRect(40.dp),
-            lift = 0.98f,
-            modifier = Modifier
-                .fillMaxWidth()
-                .testTag("study_record_summary_card")
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(22.dp),
-                verticalArrangement = Arrangement.spacedBy(14.dp)
-            ) {
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Box(
-                            modifier = Modifier
-                                .size(42.dp)
-                                .settingsClothPill(
-                                    id = "study_record_summary_icon",
-                                    lift = 0.52f,
-                                    shape = ClothLiftShape.Circle
-                                )
-                                .clip(CircleShape)
-                                .background(if (isDark) Color(0xFF181818) else Color.White),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.EditNote,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary
-                            )
-                        }
-                        Spacer(modifier = Modifier.width(12.dp))
-                        Column {
-                            Text(
-                                text = tr("누적 학습 기록", "Study Activity History"),
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
-                                color = MaterialTheme.colorScheme.onSurface
-                            )
-                            Text(
-                                text = tr(
-                                    "총 ${filteredRecords.size}회 · 누적 ${formatStudyDurationSeconds(totalDurationSeconds, isKo)}",
-                                    "${filteredRecords.size} sessions · Total ${formatStudyDurationSeconds(totalDurationSeconds, isKo)}"
-                                ),
-                                style = MaterialTheme.typography.bodySmall,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                            )
-                        }
-                    }
 
-                    Button(
-                        onClick = { showAddDirectRecordDialog = true },
-                        shape = CircleShape,
-                        enabled = subjects.any { it.isActive },
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("study_record_add_button")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("기록 추가", "Log Study"), fontWeight = FontWeight.Bold)
-                    }
-                }
-
-                if (onOpenSubjectManagement != null || onOpenProgressManagement != null) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        onOpenSubjectManagement?.let { openSubj ->
-                            OutlinedButton(
-                                onClick = { openSubj(selectedSubjectFilter) },
-                                shape = CircleShape,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(tr("과목 관리로 이동", "Open Subjects"))
+        when {
+            // 1. 결과 저장/취소 대기 상태
+            sessionState.status == StudySessionStatus.ENDED_PENDING -> {
+                StudyRecordResultView(
+                    cardShape = cardShape,
+                    sessionState = sessionState,
+                    onSave = { memo ->
+                        scope.launch {
+                            val saved = studySessionController.savePendingResult(memo)
+                            TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                            planRefreshTrigger++
+                            if (saved != null) {
+                                Toast.makeText(
+                                    context,
+                                    context.tr("학습 기록을 저장했습니다.", "Study record saved."),
+                                    Toast.LENGTH_SHORT
+                                ).show()
                             }
                         }
-                        onOpenProgressManagement?.let { openProg ->
-                            OutlinedButton(
-                                onClick = openProg,
-                                shape = CircleShape,
-                                modifier = Modifier.heightIn(min = 48.dp)
-                            ) {
-                                Text(tr("진도 관리로 이동", "Open Progress"))
-                            }
+                    },
+                    onDiscard = {
+                        scope.launch {
+                            studySessionController.discardPendingResult()
+                            TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                            Toast.makeText(
+                                context,
+                                context.tr("학습 기록 저장을 취소했습니다.", "Discarded study record."),
+                                Toast.LENGTH_SHORT
+                            ).show()
                         }
                     }
-                }
-
-                if (subjects.isNotEmpty()) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        FilterChip(
-                            selected = selectedSubjectFilter == null,
-                            onClick = { selectedSubjectFilter = null },
-                            label = { Text(tr("전체 과목", "All Subjects")) }
-                        )
-                        subjects.filter { it.isActive }.forEach { subj ->
-                            FilterChip(
-                                selected = selectedSubjectFilter == subj.id,
-                                onClick = { selectedSubjectFilter = subj.id },
-                                label = { Text(subj.effectiveName, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                            )
-                        }
-                    }
-                }
+                )
             }
-        }
 
-        // 2. 날짜별 타임라인 카드
-        if (filteredRecords.isEmpty()) {
-            SettingsClothCard(
-                id = "study_record_empty_card",
-                shape = cardShape,
-                clothShape = ClothLiftShape.RoundedRect(40.dp),
-                lift = 0.94f,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .testTag("study_record_empty_card")
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    Text(
-                        text = tr("표시할 학습 기록이 없습니다.", "No study records yet."),
-                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.onSurface
-                    )
-                    Text(
-                        text = tr(
-                            "진도 관리에서 학습 로그를 남기거나 과목별 직접 기록을 추가하면 이곳에 날짜순으로 모입니다.",
-                            "Logs recorded in Progress Management or directly for a subject appear here."
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                    )
-                }
+            // 2. 전체 누적 타임라인 뷰
+            showTimeline -> {
+                StudyRecordTimelineView(
+                    cardShape = cardShape,
+                    records = records,
+                    recordSubjects = recordSubjects,
+                    subjects = subjects,
+                    materials = materials,
+                    chapters = chapters,
+                    repository = repository,
+                    onBack = { showTimeline = false },
+                    onOpenSubjectManagement = onOpenSubjectManagement,
+                    onOpenProgressManagement = onOpenProgressManagement
+                )
             }
-        } else {
-            groupedByDate.forEach { (dateKey, dateRecords) ->
-                val daySeconds = dateRecords.sumOf { it.durationSeconds.coerceAtLeast(0L) }
+
+            // 3. 기본 화면: 날짜 네비게이션 + 일일 현황 카드 + 오늘의 플랜(시간표 블록) 목록
+            else -> {
+                // 날짜 선택 카드
                 SettingsClothCard(
-                    id = "study_record_day_$dateKey",
+                    id = "study_record_date_header_card",
                     shape = cardShape,
-                    clothShape = ClothLiftShape.RoundedRect(40.dp),
-                    lift = 0.98f,
+                    clothShape = ClothLiftShape.RoundedRect(32.dp),
+                    lift = 0.85f,
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(18.dp),
-                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
                         Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            IconButton(
+                                onClick = {
+                                    selectedDate = PlannerDate.fromEpochDay(selectedDate.epochDay - 1)
+                                    selectedBlockId = null
+                                    preparedUiBlockId = null
+                                },
+                                modifier = Modifier.testTag("study_record_prev_date_btn")
+                            ) {
+                                Icon(Icons.Default.ChevronLeft, contentDescription = tr("이전 날짜", "Previous date"))
+                            }
+
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = String.format(
+                                        Locale.US,
+                                        "%04d.%02d.%02d (%s)",
+                                        selectedDate.year,
+                                        selectedDate.month,
+                                        selectedDate.day,
+                                        PlannerDate.isoDayLabel(selectedDate.dayOfWeekIso, isKo)
+                                    ),
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Surface(
+                                    shape = CircleShape,
+                                    color = if (isToday) {
+                                        MaterialTheme.colorScheme.primaryContainer
+                                    } else {
+                                        MaterialTheme.colorScheme.surfaceVariant
+                                    }
+                                ) {
+                                    Text(
+                                        text = if (isToday) tr("오늘", "Today") else tr("조회 전용", "Read-only"),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isToday) {
+                                            MaterialTheme.colorScheme.onPrimaryContainer
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                        },
+                                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
+                                    )
+                                }
+                            }
+
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (!isToday) {
+                                    IconButton(
+                                        onClick = {
+                                            selectedDate = todayDate
+                                            selectedBlockId = null
+                                            preparedUiBlockId = null
+                                        },
+                                        modifier = Modifier.testTag("study_record_today_btn")
+                                    ) {
+                                        Icon(Icons.Default.Today, contentDescription = tr("오늘로 이동", "Go to today"))
+                                    }
+                                }
+                                IconButton(
+                                    onClick = {
+                                        selectedDate = PlannerDate.fromEpochDay(selectedDate.epochDay + 1)
+                                        selectedBlockId = null
+                                        preparedUiBlockId = null
+                                    },
+                                    modifier = Modifier.testTag("study_record_next_date_btn")
+                                ) {
+                                    Icon(Icons.Default.ChevronRight, contentDescription = tr("다음 날짜", "Next date"))
+                                }
+                            }
+                        }
+
+                        if (!isToday && sortedBlocks.isNotEmpty()) {
+                            OutlinedButton(
+                                onClick = { showImportDialog = true },
+                                shape = CircleShape,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .testTag("study_record_import_blocks_btn")
+                            ) {
+                                Icon(Icons.Default.DriveFileMove, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(6.dp))
+                                Text(tr("오늘로 가져오기 (이관 / 복사)", "Import to Today (Move / Copy)"))
+                            }
+                        }
+                    }
+                }
+
+                // 일일 학습 현황 요약 카드 (탭 시 전체 타임라인 상세로 이동)
+                SettingsClothCard(
+                    id = "study_record_summary_card",
+                    onClick = { showTimeline = true },
+                    shape = cardShape,
+                    clothShape = ClothLiftShape.RoundedRect(40.dp),
+                    lift = 0.98f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_record_summary_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(20.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.SpaceBetween
+                        ) {
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier.weight(1f)
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .size(42.dp)
+                                        .settingsClothPill(
+                                            id = "study_record_summary_icon",
+                                            lift = 0.52f,
+                                            shape = ClothLiftShape.Circle
+                                        )
+                                        .clip(CircleShape)
+                                        .background(MaterialTheme.colorScheme.surface),
+                                    contentAlignment = Alignment.Center
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Default.Timer,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                Spacer(modifier = Modifier.width(12.dp))
+                                Column {
+                                    Text(
+                                        text = if (isToday) tr("오늘의 학습 현황", "Today's Study Status") else tr("일일 학습 현황", "Daily Study Status"),
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.onSurface
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "${dailyTotalCount}회 기록 · ${formatStudyDurationSeconds(dailyTotalSeconds, isKo)}",
+                                            "$dailyTotalCount sessions · ${formatStudyDurationSeconds(dailyTotalSeconds, isKo)}"
+                                        ),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer
+                            ) {
+                                Text(
+                                    text = tr("타임라인 >", "Timeline >"),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                                )
+                            }
+                        }
+
+                        if (sortedBlocks.isNotEmpty()) {
+                            val ratio = if (plannedTargetSeconds > 0L) {
+                                (dailyTotalSeconds.toFloat() / plannedTargetSeconds.toFloat()).coerceIn(0f, 1f)
+                            } else 0f
+                            Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth(),
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Text(
+                                        text = tr(
+                                            "플랜 완료 $completedBlocksCount / ${sortedBlocks.size}",
+                                            "Plans $completedBlocksCount / ${sortedBlocks.size}"
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                    Text(
+                                        text = tr(
+                                            "목표 ${formatStudyDurationSeconds(plannedTargetSeconds, isKo)}",
+                                            "Goal ${formatStudyDurationSeconds(plannedTargetSeconds, isKo)}"
+                                        ),
+                                        style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                LinearProgressIndicator(
+                                    progress = { ratio },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(6.dp)
+                                        .clip(CircleShape)
+                                )
+                            }
+                        }
+                    }
+                }
+
+                // 현재 실행/대기 중인 Live Update 세션 제어 바
+                if (sessionState.isLiveUpdateVisible) {
+                    SettingsClothCard(
+                        id = "study_record_active_session_card",
+                        shape = cardShape,
+                        clothShape = ClothLiftShape.RoundedRect(32.dp),
+                        lift = 0.96f,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .testTag("study_record_active_session_card")
+                    ) {
+                        Column(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(horizontal = 4.dp),
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = tr("진행 중인 학습 · ${sessionState.label}", "Active · ${sessionState.label}"),
+                                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = CsatLiveUpdateBuilder.buildStudyLiveTexts(
+                                            label = sessionState.label,
+                                            status = sessionState.status,
+                                            totalElapsedSeconds = sessionState.totalElapsedSeconds,
+                                            targetSeconds = sessionState.targetSeconds,
+                                            isKorean = isKo
+                                        ).contentText,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                Text(
+                                    text = CsatLiveUpdateBuilder.formatStudyClock(sessionState.totalElapsedSeconds),
+                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.ExtraBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                            }
+
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                when (sessionState.status) {
+                                    StudySessionStatus.PREPARED -> {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    studySessionController.startPreparedSession()
+                                                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(tr("시작", "Start"), fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    studySessionController.cancelPreparedSession()
+                                                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Text(tr("종료", "Cancel"))
+                                        }
+                                    }
+                                    StudySessionStatus.RUNNING -> {
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    studySessionController.pauseSession()
+                                                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Pause, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(tr("일시 정지", "Pause"))
+                                        }
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    studySessionController.finishSessionToPendingResult()
+                                                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(tr("종료", "Finish"), fontWeight = FontWeight.Bold)
+                                        }
+                                    }
+                                    StudySessionStatus.PAUSED -> {
+                                        Button(
+                                            onClick = {
+                                                scope.launch {
+                                                    studySessionController.resumeSession()
+                                                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(tr("계속", "Resume"), fontWeight = FontWeight.Bold)
+                                        }
+                                        OutlinedButton(
+                                            onClick = {
+                                                scope.launch {
+                                                    studySessionController.finishSessionToPendingResult()
+                                                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                                }
+                                            },
+                                            shape = CircleShape,
+                                            modifier = Modifier
+                                                .weight(1f)
+                                                .heightIn(min = 48.dp)
+                                        ) {
+                                            Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(18.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text(tr("종료", "Finish"))
+                                        }
+                                    }
+                                    else -> Unit
+                                }
+                            }
+                        }
+                    }
+                }
+
+                // 시간표 플랜 목록 카드
+                SettingsClothCard(
+                    id = "study_record_plan_list_card",
+                    shape = cardShape,
+                    clothShape = ClothLiftShape.RoundedRect(40.dp),
+                    lift = 0.96f,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("study_record_plan_list_card")
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(18.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = dateKey,
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.ExtraBold),
+                                text = if (isToday) tr("오늘의 학습 플랜", "Today's Study Plans") else tr("해당 날짜의 학습 플랜", "Day's Study Plans"),
+                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
                                 color = MaterialTheme.colorScheme.onSurface
                             )
-                            Text(
-                                text = tr(
-                                    "${dateRecords.size}건 · ${formatStudyDurationSeconds(daySeconds, isKo)}",
-                                    "${dateRecords.size} logs · ${formatStudyDurationSeconds(daySeconds, isKo)}"
-                                ),
-                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                color = MaterialTheme.colorScheme.primary
-                            )
+                            TextButton(
+                                onClick = { AllServicesActivityLauncher.launchDayPlanner(context, selectedDate.epochDay) },
+                                modifier = Modifier
+                                    .heightIn(min = 48.dp)
+                                    .testTag("study_record_open_planner_btn")
+                            ) {
+                                Icon(Icons.Default.EditCalendar, contentDescription = null, modifier = Modifier.size(18.dp))
+                                Spacer(modifier = Modifier.width(4.dp))
+                                Text(tr("시간표 편집", "Edit Timetable"))
+                            }
                         }
 
-                        dateRecords.forEach { rec ->
-                            val linkedSubjects = (rec.allSubjectIds + subjectIdsByRecordId[rec.id].orEmpty())
-                                .distinct()
-                                .mapNotNull { subjectById[it]?.effectiveName }
-                            val matTitle = rec.materialTitleSnapshot.ifBlank {
-                                rec.materialId?.let { materialById[it]?.title }.orEmpty()
-                            }
-                            val chapterTitle = rec.chapterId?.let { chapterById[it]?.name }
-
-                            SettingsClothSubTile(
-                                id = "study_record_item_${rec.id}",
-                                onClick = {},
-                                shape = RoundedCornerShape(22.dp),
-                                clothShape = ClothLiftShape.RoundedRect(22.dp),
-                                lift = 0.56f,
-                                isSelected = false,
+                        if (sortedBlocks.isEmpty()) {
+                            Column(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .heightIn(min = 56.dp)
-                                    .testTag("study_record_item_${rec.id}")
+                                    .padding(vertical = 18.dp),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
-                                Column(
+                                Text(
+                                    text = tr("시간표에 배정된 플랜이 없습니다.", "No study blocks scheduled on timetable."),
+                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = MaterialTheme.colorScheme.onSurface
+                                )
+                                Text(
+                                    text = tr(
+                                        "일일 플래너 타임 테이블에서 칩을 선택해 시간표를 채우면 학습 준비를 시작할 수 있습니다.",
+                                        "Paint blocks in the Daily Planner timetable to start tracking study sessions."
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Button(
+                                    onClick = { AllServicesActivityLauncher.launchDayPlanner(context, selectedDate.epochDay) },
+                                    shape = CircleShape,
                                     modifier = Modifier
-                                        .fillMaxWidth()
-                                        .padding(horizontal = 14.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                        .heightIn(min = 48.dp)
+                                        .testTag("study_record_fill_planner_btn")
                                 ) {
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        verticalAlignment = Alignment.CenterVertically,
-                                        horizontalArrangement = Arrangement.SpaceBetween
-                                    ) {
-                                        Text(
-                                            text = matTitle.ifBlank {
-                                                linkedSubjects.firstOrNull() ?: tr("자율 학습", "Self Study")
-                                            },
-                                            style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
-                                            color = MaterialTheme.colorScheme.onSurface,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                            modifier = Modifier.weight(1f)
-                                        )
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Icon(
-                                                imageVector = Icons.Default.Schedule,
-                                                contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.primary,
-                                                modifier = Modifier.size(14.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(4.dp))
-                                            Text(
-                                                text = formatStudyDurationSeconds(rec.durationSeconds, isKo),
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
-                                                color = MaterialTheme.colorScheme.primary
-                                            )
-                                        }
-                                    }
+                                    Text(tr("일일 플래너에서 시간표 채우기", "Open Daily Planner"))
+                                }
+                            }
+                        } else {
+                            sortedBlocks.forEach { block ->
+                                val blockSec = blockAccumulatedSecondsMap[block.id] ?: 0L
+                                val isPrepared = preparedUiBlockId == block.id && isToday
+                                val linkedMaterials = remember(block.entry, materialById) {
+                                    block.entry?.allMaterialIds.orEmpty().mapNotNull { materialById[it] }
+                                }
+                                val isMockExam = remember(block, materialById) {
+                                    isMockExamStudyBlock(block, materialById)
+                                }
 
-                                    val subLineParts = buildList {
-                                        if (linkedSubjects.isNotEmpty()) add(linkedSubjects.joinToString(", "))
-                                        if (!chapterTitle.isNullOrBlank()) add(chapterTitle)
-                                        if (rec.amountStudied > 0) add(tr("${rec.amountStudied}단위", "${rec.amountStudied} units"))
-                                        if (rec.planItemId != null || rec.planId != null) add(tr("계획 연동", "Plan Linked"))
-                                        if (rec.sourceType == com.example.data.model.subject.LearningRecordSourceType.STOPWATCH.name) {
-                                            add(tr("스톱워치", "Stopwatch"))
+                                DayBlockPlanCard(
+                                    block = block,
+                                    blockAccumulatedSeconds = blockSec,
+                                    isToday = isToday,
+                                    isSelected = selectedBlockId == block.id,
+                                    isPrepared = isPrepared,
+                                    sessionState = sessionState,
+                                    onToggleSelect = {
+                                        selectedBlockId = if (selectedBlockId == block.id) null else block.id
+                                    },
+                                    onPressPrepare = {
+                                        if (isPrepared) {
+                                            preparedUiBlockId = null
+                                        } else {
+                                            runWithForwardConflictCheck {
+                                                selectedBlockId = block.id
+                                                preparedUiBlockId = block.id
+                                            }
                                         }
-                                        if (rec.isMultiSubjectRecord) add(tr("공유 기록", "Shared"))
-                                    }
-                                    if (subLineParts.isNotEmpty()) {
-                                        Text(
-                                            text = subLineParts.joinToString(" · "),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                        )
-                                    }
+                                    },
+                                    cardShape = RoundedCornerShape(24.dp)
+                                )
 
-                                    if (!rec.content.isNullOrBlank()) {
-                                        Text(
-                                            text = rec.content,
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurface
-                                        )
-                                    }
-                                    if (!rec.memo.isNullOrBlank() && rec.memo != rec.content) {
-                                        Text(
-                                            text = tr("메모: ${rec.memo}", "Memo: ${rec.memo}"),
-                                            style = MaterialTheme.typography.labelSmall,
-                                            color = MaterialTheme.colorScheme.primary
-                                        )
-                                    }
+                                if (isPrepared) {
+                                    StudyPreparePanel(
+                                        block = block,
+                                        blockAccumulatedSeconds = blockSec,
+                                        todayTotalSeconds = dailyTotalSeconds,
+                                        linkedMaterials = linkedMaterials,
+                                        isMockExam = isMockExam,
+                                        sessionState = sessionState,
+                                        studyAppRepository = studyAppRepository,
+                                        onRequestGoalMinutesChange = { newMinutes ->
+                                            handleGoalMinutesEdit(block, newMinutes)
+                                        },
+                                        onOpenAppPicker = {
+                                            appPickerBlock = block
+                                        },
+                                        onStartMockExam = {
+                                            runWithForwardConflictCheck {
+                                                val autoArea = detectMockExamAreaFromBlock(block, materialById, subjectById)
+                                                if (autoArea != null) {
+                                                    launchMockExamBellForBlock(block, autoArea)
+                                                } else {
+                                                    areaPickerBlock = block
+                                                }
+                                            }
+                                        },
+                                        onStartPrepared = {
+                                            scope.launch {
+                                                studySessionController.startPreparedSession()
+                                                TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                            }
+                                        },
+                                        onPauseSession = {
+                                            scope.launch {
+                                                studySessionController.pauseSession()
+                                                TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                            }
+                                        },
+                                        onResumeSession = {
+                                            scope.launch {
+                                                studySessionController.resumeSession()
+                                                TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                            }
+                                        },
+                                        onCancelPrepared = {
+                                            scope.launch {
+                                                studySessionController.cancelPreparedSession()
+                                                TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                            }
+                                        },
+                                        onFinishSession = {
+                                            scope.launch {
+                                                studySessionController.finishSessionToPendingResult()
+                                                TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                                            }
+                                        },
+                                        cardShape = RoundedCornerShape(24.dp)
+                                    )
                                 }
                             }
                         }
@@ -1240,100 +1700,206 @@ internal fun StudyRecordPane(
         }
     }
 
-    if (showAddDirectRecordDialog) {
-        val activeSubjects = remember(subjects) { subjects.filter { it.isActive } }
-        var pickedSubjectId by remember(activeSubjects, selectedSubjectFilter) {
-            mutableStateOf(selectedSubjectFilter ?: activeSubjects.firstOrNull()?.id.orEmpty())
-        }
-        var durationMinText by remember { mutableStateOf("30") }
-        var amountText by remember { mutableStateOf("") }
-        var contentText by remember { mutableStateOf("") }
-        var memoText by remember { mutableStateOf("") }
+    // U6: 다른 날짜 -> 오늘로 이관/복사
+    if (showImportDialog && !isToday) {
+        CrossDateBlockImportDialog(
+            sourcePlan = dayPlan,
+            targetDate = todayDate,
+            onExecuteTransfer = { selectedIds, isMove, placement, conflict ->
+                dailyPlanRepository.executeImportBlocks(
+                    sourceDate = selectedDate,
+                    targetDate = todayDate,
+                    selectedBlockIds = selectedIds,
+                    isMove = isMove,
+                    placementMode = placement,
+                    conflictResolution = conflict
+                )
+            },
+            onCompleted = {
+                selectedDate = todayDate
+                selectedBlockId = null
+                preparedUiBlockId = null
+                planRefreshTrigger++
+            },
+            onDismiss = { showImportDialog = false }
+        )
+    }
 
-        AlertDialog(
-            onDismissRequest = { showAddDirectRecordDialog = false },
-            title = { Text(tr("직접 학습 기록 추가", "Add Direct Study Record"), fontWeight = FontWeight.Bold) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    FlowRow(
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                        verticalArrangement = Arrangement.spacedBy(6.dp)
-                    ) {
-                        activeSubjects.forEach { subj ->
-                            FilterChip(
-                                selected = pickedSubjectId == subj.id,
-                                onClick = { pickedSubjectId = subj.id },
-                                label = { Text(subj.effectiveName) }
-                            )
+    // 앱 선택 팝업
+    val pickerTargetBlock = appPickerBlock
+    if (pickerTargetBlock != null) {
+        val linkedMats = pickerTargetBlock.entry?.allMaterialIds.orEmpty().mapNotNull { materialById[it] }
+        val isBookOnly = linkedMats.isNotEmpty() && linkedMats.all { it.materialType == MaterialType.BOOK }
+        StudyAppPickerDialog(
+            repository = studyAppRepository,
+            registeredApps = registeredApps,
+            isBookOnlyDefault = isBookOnly,
+            onSelectApp = { app ->
+                val displayName = studyAppRepository.resolveAppLabel(app.packageName, app.labelSnapshot)
+                if (!studyAppRepository.isPackageLaunchable(app.packageName)) {
+                    appPickerBlock = null
+                    appLaunchErrorMessage = if (isKo) {
+                        "\"$displayName\" 앱이 기기에서 삭제되었거나 실행할 수 없습니다."
+                    } else {
+                        "\"$displayName\" is not installed or cannot be launched."
+                    }
+                } else {
+                    scope.launch {
+                        val baseline = blockAccumulatedSecondsMap[pickerTargetBlock.id] ?: 0L
+                        val matIds = pickerTargetBlock.entry?.allMaterialIds.orEmpty()
+                        val subjIds = resolveSubjectIdsForBlock(pickerTargetBlock)
+                        studySessionController.prepareStudySession(
+                            block = pickerTargetBlock,
+                            date = todayDate,
+                            subjectIds = subjIds,
+                            materialIds = matIds,
+                            baselineSeconds = baseline,
+                            targetSeconds = pickerTargetBlock.targetSeconds,
+                            launchPackage = app.packageName
+                        )
+                        TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                        appPickerBlock = null
+                        studyAppRepository.launchApp(app.packageName).onFailure {
+                            appLaunchErrorMessage = if (isKo) {
+                                "\"$displayName\" 앱을 실행하지 못했습니다."
+                            } else {
+                                "Failed to launch \"$displayName\"."
+                            }
                         }
                     }
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedTextField(
-                            value = durationMinText,
-                            onValueChange = { durationMinText = it.filter { c -> c.isDigit() }.take(4) },
-                            label = { Text(tr("학습 시간(분)", "Minutes")) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                        OutlinedTextField(
-                            value = amountText,
-                            onValueChange = { amountText = it.filter { c -> c.isDigit() }.take(4) },
-                            label = { Text(tr("분량", "Amount")) },
-                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
-                            singleLine = true,
-                            modifier = Modifier.weight(1f)
-                        )
-                    }
-                    OutlinedTextField(
-                        value = contentText,
-                        onValueChange = { contentText = it },
-                        label = { Text(tr("학습 내용", "Study Content")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth()
-                    )
-                    OutlinedTextField(
-                        value = memoText,
-                        onValueChange = { memoText = it },
-                        label = { Text(tr("메모 (선택)", "Memo (optional)")) },
-                        maxLines = 2,
-                        modifier = Modifier.fillMaxWidth()
-                    )
                 }
+            },
+            onSelectStayInApp = {
+                scope.launch {
+                    val baseline = blockAccumulatedSecondsMap[pickerTargetBlock.id] ?: 0L
+                    val matIds = pickerTargetBlock.entry?.allMaterialIds.orEmpty()
+                    val subjIds = resolveSubjectIdsForBlock(pickerTargetBlock)
+                    studySessionController.prepareStudySession(
+                        block = pickerTargetBlock,
+                        date = todayDate,
+                        subjectIds = subjIds,
+                        materialIds = matIds,
+                        baselineSeconds = baseline,
+                        targetSeconds = pickerTargetBlock.targetSeconds,
+                        launchPackage = null
+                    )
+                    TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                    appPickerBlock = null
+                }
+            },
+            onOpenConnectedAppsSettings = {
+                appPickerBlock = null
+                AllServicesActivityLauncher.launchConnectedAppsSettings(context)
+            },
+            onDismiss = { appPickerBlock = null }
+        )
+    }
+
+    // U5-2: 모의고사 영역 선택 팝업
+    val areaTargetBlock = areaPickerBlock
+    if (areaTargetBlock != null) {
+        MockExamAreaPickerDialog(
+            onSelectArea = { chosenArea ->
+                areaPickerBlock = null
+                launchMockExamBellForBlock(areaTargetBlock, chosenArea)
+            },
+            onDismiss = { areaPickerBlock = null }
+        )
+    }
+
+    // U8: 목표 시간 연장 겹침 처리 다이얼로그
+    val overlapState = pendingGoalOverlap
+    if (overlapState != null) {
+        GoalOverlapResolutionDialog(
+            evalResult = overlapState.eval,
+            onChooseAction = { action ->
+                scope.launch {
+                    val cal = Calendar.getInstance(TimeZone.getTimeZone("Asia/Seoul"))
+                    val curCell = kstMinutesToGridCell(
+                        cal.get(Calendar.HOUR_OF_DAY),
+                        cal.get(Calendar.MINUTE)
+                    )
+                    val updatedPlan = dailyPlanRepository.executeGoalExtension(
+                        todayDate = todayDate,
+                        blockId = overlapState.block.id,
+                        newTargetMinutes = overlapState.requestedMinutes,
+                        action = action,
+                        currentGridCell = curCell
+                    )
+                    dayPlan = updatedPlan
+                    val updatedBlock = updatedPlan.blocks.firstOrNull { it.id == overlapState.block.id }
+                    if (updatedBlock != null &&
+                        sessionState.blockId == overlapState.block.id &&
+                        sessionState.status == StudySessionStatus.PREPARED
+                    ) {
+                        studySessionController.updateTargetSeconds(updatedBlock.targetSeconds)
+                        TimerWakeLockService.syncStudySessionLiveState(context, studySessionController.state.value)
+                    }
+                    pendingGoalOverlap = null
+                    planRefreshTrigger++
+                }
+            },
+            onDismiss = { pendingGoalOverlap = null }
+        )
+    }
+
+    // U7: 정방향 타이머(타종/스톱워치/카운트다운) 충돌 확인 다이얼로그
+    val pendingConflict = forwardConflictAction
+    if (pendingConflict != null) {
+        AlertDialog(
+            onDismissRequest = { forwardConflictAction = null },
+            title = { Text(tr("진행 중인 타이머 종료", "Stop Active Timer"), fontWeight = FontWeight.Bold) },
+            text = {
+                Text(
+                    tr(
+                        "현재 진행 중인 타종 또는 스톱워치 세션이 있습니다. 계속하면 진행 중인 세션은 저장되지 않고 종료됩니다.",
+                        "An active timer or stopwatch session is running. Continuing will cancel it without saving."
+                    )
+                )
             },
             confirmButton = {
                 Button(
                     onClick = {
-                        if (pickedSubjectId.isNotBlank()) {
-                            scope.launch {
-                                repository.addDirectSubjectStudyRecord(
-                                    subjectId = pickedSubjectId,
-                                    durationMinutes = durationMinText.toIntOrNull() ?: 0,
-                                    content = contentText,
-                                    memo = memoText.trim().takeIf { it.isNotEmpty() },
-                                    amountStudied = amountText.toIntOrNull() ?: 0
-                                )
-                                Toast.makeText(
-                                    context,
-                                    context.tr("학습 기록을 저장했습니다.", "Study record saved."),
-                                    Toast.LENGTH_SHORT
-                                ).show()
-                                showAddDirectRecordDialog = false
-                            }
-                        }
+                        TimerCoordinator.dispatchCsatTimerCommand(context, "CANCEL")
+                        timerRuntimeController.launchCancelStopwatch()
+                        timerRuntimeController.resetCountdown()
+                        TimerWakeLockService.release(context, force = true)
+                        forwardConflictAction = null
+                        pendingConflict()
                     },
-                    enabled = pickedSubjectId.isNotBlank(),
-                    modifier = Modifier.testTag("study_record_save_confirm_btn")
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("study_forward_conflict_confirm_btn")
                 ) {
-                    Text(tr("저장", "Save"))
+                    Text(tr("종료하고 계속", "Stop & Continue"))
                 }
             },
             dismissButton = {
-                TextButton(onClick = { showAddDirectRecordDialog = false }) {
+                TextButton(
+                    onClick = { forwardConflictAction = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
                     Text(tr("취소", "Cancel"))
                 }
             },
-            shape = RoundedCornerShape(32.dp)
+            shape = RoundedCornerShape(28.dp)
+        )
+    }
+
+    if (appLaunchErrorMessage != null) {
+        AlertDialog(
+            onDismissRequest = { appLaunchErrorMessage = null },
+            title = { Text(tr("앱 실행 불가", "Cannot Launch App"), fontWeight = FontWeight.Bold) },
+            text = { Text(appLaunchErrorMessage ?: "") },
+            confirmButton = {
+                TextButton(
+                    onClick = { appLaunchErrorMessage = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(tr("확인", "OK"))
+                }
+            }
         )
     }
 }
+

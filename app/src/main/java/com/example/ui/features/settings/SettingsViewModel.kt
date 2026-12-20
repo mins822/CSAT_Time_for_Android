@@ -25,10 +25,14 @@ class SettingsViewModel(application: Application) : AndroidViewModel(application
     val liveNotificationsEnabled: StateFlow<Boolean> = settingsRepository.liveNotificationsEnabled
     val progressAllDisplayMode: StateFlow<ProgressAllDisplayMode> = settingsRepository.progressAllDisplayMode
     val progressPrimaryFirstType: StateFlow<MaterialType> = settingsRepository.progressPrimaryFirstType
+    val studyGoalReachedAlertEnabled: StateFlow<Boolean> = settingsRepository.studyGoalReachedAlertEnabled
+    val mockExamLogRange: StateFlow<com.example.data.repository.MockExamLogRange> = settingsRepository.mockExamLogRange
 
     fun setThemeMode(mode: Int) = settingsRepository.setThemeMode(mode)
     fun setDynamicColorEnabled(enabled: Boolean) = settingsRepository.setDynamicColorEnabled(enabled)
     fun setDeveloperModeEnabled(enabled: Boolean) = settingsRepository.setDeveloperModeEnabled(enabled)
     fun setDefaultVibrate(enabled: Boolean) = settingsRepository.setDefaultVibrate(enabled)
     fun setDefaultVolume(volume: Float) = settingsRepository.setDefaultVolume(volume)
+    fun setStudyGoalReachedAlertEnabled(enabled: Boolean) = settingsRepository.setStudyGoalReachedAlertEnabled(enabled)
+    fun setMockExamLogRange(range: com.example.data.repository.MockExamLogRange) = settingsRepository.setMockExamLogRange(range)
 }

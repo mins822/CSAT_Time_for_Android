@@ -616,6 +616,25 @@ class SubjectManagementRepository(
         return record
     }
 
+    suspend fun updateLearningRecordDetails(
+        record: LearningRecordEntity,
+        durationSeconds: Long,
+        content: String,
+        memo: String?
+    ) {
+        val updated = record.copy(
+            durationSeconds = durationSeconds.coerceAtLeast(0L),
+            content = content.trim().takeIf { it.isNotEmpty() },
+            memo = memo?.trim()?.takeIf { it.isNotEmpty() }
+        )
+        dao.upsertLearningRecordWithSubjects(updated)
+    }
+
+    suspend fun deleteLearningRecord(recordId: String) {
+        if (recordId.isBlank()) return
+        dao.deleteLearningRecordAtomic(recordId)
+    }
+
     // =========================================================================
     // 5. 학습 계획(StudyPlan · StudyPlanItem) 관리
     // =========================================================================

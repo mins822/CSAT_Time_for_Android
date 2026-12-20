@@ -1,10 +1,8 @@
 package com.example.ui.components
 
-import com.example.ui.utils.ViscoelasticAnimatedVisibility
-import com.example.ui.utils.ViscoelasticProfilePresets
-import com.example.ui.utils.rememberViscoelasticFloatAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -18,90 +16,177 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
+import androidx.compose.ui.state.ToggleableState
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
-import com.example.data.model.CustomSound
-import com.example.data.model.SoundGroup
-import com.example.data.model.SoundSchedule
-import com.example.utils.AppLocale
+import com.example.data.backup.BackupCategory
+import com.example.data.backup.BackupDomain
+import com.example.data.backup.BackupExporter
+import com.example.data.backup.BackupRegistry
+import com.example.data.backup.DomainItemPreview
+import com.example.data.backup.DomainSummary
+import com.example.data.local.AppDatabase
+import com.example.data.local.AppStorageManager
+import com.example.ui.theme.resolveAchromaticGroupColor
+import com.example.ui.utils.ViscoelasticAnimatedVisibility
+import com.example.ui.utils.ViscoelasticProfilePresets
+import com.example.ui.utils.rememberViscoelasticFloatAsState
 import com.example.utils.isKoreanLocale
 import com.example.utils.localizeCsat
 import com.example.utils.tr
 
-import androidx.compose.ui.platform.testTag
-
+/**
+ * BackupRegistry 기반 동적 내보내기 선택 다이얼로그 (Backup Format v4).
+ *
+ * - 하드코딩 목록이나 "개발자 설정 포함" 토글이 없습니다.
+ * - 항목이 없는 비설정 도메인은 자동으로 숨깁니다.
+ * - 사용자가 추가한 음원만 집계·표시합니다.
+ */
 @Composable
 fun ExportDataDialog(
-    allSchedules: List<SoundSchedule>,
-    allGroups: List<SoundGroup>,
-    allCustomSounds: List<CustomSound>,
-    developerModeEnabled: Boolean = false,
+    preloadedSummaries: List<DomainSummary>? = null,
     onConfirm: (
-        selectedAlarms: List<SoundSchedule>,
-        selectedGroups: List<SoundGroup>,
-        selectedSounds: List<CustomSound>,
-        exportSettings: Boolean,
-        includeDeveloperSettings: Boolean,
-        includeLearningData: Boolean
+        selectedDomains: Set<String>,
+        selectedItemKeysByDomain: Map<String, Set<String>?>
     ) -> Unit,
     onDismiss: () -> Unit
 ) {
+    val context = LocalContext.current
     val isKorean = isKoreanLocale()
-    val selectedAlarms = remember(allSchedules) {
-        mutableStateMapOf<Long, Boolean>().apply {
-            allSchedules.forEach { this[it.id] = true }
-        }
-    }
-    val selectedGroups = remember(allGroups) {
-        mutableStateMapOf<Long, Boolean>().apply {
-            allGroups.forEach { this[it.id] = true }
-        }
-    }
-    val selectedSounds = remember(allCustomSounds) {
-        mutableStateMapOf<Long, Boolean>().apply {
-            allCustomSounds.forEach { this[it.id] = true }
-        }
-    }
-    var settingsChecked by remember { mutableStateOf(true) }
-    var includeDevChecked by remember { mutableStateOf(false) }
-    var learningChecked by remember { mutableStateOf(true) }
+    var summaries by remember(preloadedSummaries) { mutableStateOf(preloadedSummaries) }
+    var isLoading by remember(preloadedSummaries) { mutableStateOf(preloadedSummaries == null) }
 
-    // Accordion expanded states
-    var alarmsExpanded by remember { mutableStateOf(false) }
-    var groupsExpanded by remember { mutableStateOf(false) }
-    var soundsExpanded by remember { mutableStateOf(false) }
-    var settingsExpanded by remember { mutableStateOf(false) }
-    var learningExpanded by remember { mutableStateOf(false) }
-
-    // Check states for categories
-    val isAlarmsAllChecked = allSchedules.isNotEmpty() && allSchedules.all { selectedAlarms[it.id] == true }
-    val isGroupsAllChecked = allGroups.isNotEmpty() && allGroups.all { selectedGroups[it.id] == true }
-    val isSoundsAllChecked = allCustomSounds.isNotEmpty() && allCustomSounds.all { selectedSounds[it.id] == true }
-
-    val isMasterChecked = (allSchedules.isEmpty() || isAlarmsAllChecked) &&
-            (allGroups.isEmpty() || isGroupsAllChecked) &&
-            (allCustomSounds.isEmpty() || isSoundsAllChecked) &&
-            settingsChecked &&
-            learningChecked
-
-    fun toggleMaster(checked: Boolean) {
-        allSchedules.forEach { selectedAlarms[it.id] = checked }
-        allGroups.forEach { selectedGroups[it.id] = checked }
-        allCustomSounds.forEach { selectedSounds[it.id] = checked }
-        settingsChecked = checked
-        learningChecked = checked
-        if (!checked) {
-            includeDevChecked = false
+    LaunchedEffect(preloadedSummaries) {
+        if (preloadedSummaries == null) {
+            isLoading = true
+            val db = AppDatabase.getDatabase(context)
+            summaries = runCatching { BackupExporter.summarizeAll(context, db) }.getOrDefault(emptyList())
+            isLoading = false
         }
     }
 
-    val selectedAlarmsCount = allSchedules.count { selectedAlarms[it.id] == true }
-    val selectedGroupsCount = allGroups.count { selectedGroups[it.id] == true }
-    val selectedSoundsCount = allCustomSounds.count { selectedSounds[it.id] == true }
+    if (isLoading) {
+        AlertDialog(
+            onDismissRequest = onDismiss,
+            confirmButton = {},
+            dismissButton = {
+                TextButton(onClick = onDismiss) {
+                    Text(tr("취소", "Cancel"))
+                }
+            },
+            title = {
+                Text(
+                    text = tr("내보낼 항목 불러오는 중", "Preparing Export"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 20.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    CircularProgressIndicator(modifier = Modifier.size(40.dp))
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(32.dp)
+        )
+        return
+    }
 
-    val hasAnySelection = selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0 || settingsChecked || learningChecked
+    val summaryById = remember(summaries) { summaries.orEmpty().associateBy { it.domainId } }
+    val visibleDomains = remember(summaryById) {
+        BackupRegistry.visibleDomains.filter { domain ->
+            val s = summaryById[domain.id]
+            domain.isSettingsDomain || (s != null && s.itemCount > 0)
+        }
+    }
+    val groupedDomains = remember(visibleDomains) {
+        visibleDomains.groupBy { it.category }.toSortedMap(compareBy { it.sortOrder })
+    }
+
+    val domainSelected = remember(visibleDomains) {
+        mutableStateMapOf<String, Boolean>().apply {
+            visibleDomains.forEach { put(it.id, true) }
+        }
+    }
+    val itemSelectedByDomain = remember(visibleDomains, summaryById) {
+        mutableStateMapOf<String, MutableMap<String, Boolean>>().apply {
+            visibleDomains.filter { it.itemSelectable }.forEach { domain ->
+                val map = mutableStateMapOf<String, Boolean>()
+                summaryById[domain.id]?.items.orEmpty().forEach { item ->
+                    map[item.key] = true
+                }
+                put(domain.id, map)
+            }
+        }
+    }
+    val expandedDomains = remember { mutableStateMapOf<String, Boolean>() }
+
+    fun domainToggleState(domain: BackupDomain): ToggleableState {
+        if (!domain.itemSelectable) {
+            return if (domainSelected[domain.id] == true) ToggleableState.On else ToggleableState.Off
+        }
+        val items = summaryById[domain.id]?.items.orEmpty()
+        if (items.isEmpty()) {
+            return if (domainSelected[domain.id] == true) ToggleableState.On else ToggleableState.Off
+        }
+        val map = itemSelectedByDomain[domain.id].orEmpty()
+        val count = items.count { map[it.key] == true }
+        return when (count) {
+            0 -> ToggleableState.Off
+            items.size -> ToggleableState.On
+            else -> ToggleableState.Indeterminate
+        }
+    }
+
+    fun setDomainChecked(domain: BackupDomain, checked: Boolean) {
+        domainSelected[domain.id] = checked
+        if (domain.itemSelectable) {
+            val map = itemSelectedByDomain[domain.id]
+            summaryById[domain.id]?.items.orEmpty().forEach { item ->
+                map?.set(item.key, checked)
+            }
+        }
+    }
+
+    fun applyQuickFilter(predicate: (BackupDomain) -> Boolean) {
+        visibleDomains.forEach { domain ->
+            setDomainChecked(domain, predicate(domain))
+        }
+    }
+
+    val selectedDomainIds = visibleDomains.filter { domain ->
+        domainToggleState(domain) != ToggleableState.Off
+    }.mapTo(linkedSetOf()) { it.id }
+
+    val allSelected = visibleDomains.isNotEmpty() && visibleDomains.all {
+        domainToggleState(it) == ToggleableState.On
+    }
+
+    val estimatedBytes = remember(selectedDomainIds, summaryById, itemSelectedByDomain.toMap()) {
+        var total = 0L
+        visibleDomains.forEach { domain ->
+            if (domain.id !in selectedDomainIds) return@forEach
+            val s = summaryById[domain.id] ?: return@forEach
+            if (!domain.itemSelectable || s.items.isEmpty()) {
+                total += s.estimatedBytes
+            } else {
+                val map = itemSelectedByDomain[domain.id].orEmpty()
+                val selCount = s.items.count { map[it.key] == true }
+                if (selCount > 0) {
+                    total += (s.estimatedBytes * selCount) / s.items.size
+                }
+            }
+        }
+        total
+    }
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -114,11 +199,11 @@ fun ExportDataDialog(
                     imageVector = Icons.Default.Upload,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.primary,
-                    modifier = Modifier.size(28.dp)
+                    modifier = Modifier.size(26.dp)
                 )
                 Spacer(modifier = Modifier.width(10.dp))
                 Text(
-                    text = tr("백업 데이터 선택 내보내기", "Export Selected Backup Data"),
+                    text = tr("백업 데이터 선택 내보내기", "Export Backup Data"),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.onSurface
                 )
@@ -130,398 +215,169 @@ fun ExportDataDialog(
                     modifier = Modifier
                         .fillMaxWidth()
                         .verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(16.dp)
+                    verticalArrangement = Arrangement.spacedBy(14.dp)
                 ) {
                     Text(
                         text = tr(
-                            "내보낼 데이터를 선택하세요. 알람 데이터와 앱 설정을 독립적으로 선택 및 내보낼 수 있습니다.",
-                            "Select data to export. You can choose schedules and app settings independently."
+                            "내보낼 항목을 선택하세요. 백업 파일은 v4 JSON 형식으로 안전하게 저장됩니다.",
+                            "Select items to export. Backups are saved in v4 JSON format."
                         ),
                         style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        modifier = Modifier.padding(bottom = 2.dp)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
 
-                    // Quick Filter Chips Row
                     Row(
-                        modifier = Modifier.fillMaxWidth(),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
                         FilterChip(
-                            selected = isMasterChecked,
-                            onClick = { toggleMaster(!isMasterChecked) },
-                            label = { Text(tr("전체 선택", "Select All"), style = MaterialTheme.typography.labelMedium) },
+                            selected = allSelected,
+                            onClick = { applyQuickFilter { !allSelected } },
+                            label = { Text(tr("전체", "All"), style = MaterialTheme.typography.labelMedium) },
                             leadingIcon = {
                                 Icon(Icons.Default.Checklist, contentDescription = null, modifier = Modifier.size(16.dp))
                             }
                         )
-                        FilterChip(
-                            selected = (selectedAlarmsCount > 0 || selectedGroupsCount > 0 || selectedSoundsCount > 0) && !settingsChecked,
-                            onClick = {
-                                allSchedules.forEach { selectedAlarms[it.id] = true }
-                                allGroups.forEach { selectedGroups[it.id] = true }
-                                allCustomSounds.forEach { selectedSounds[it.id] = true }
-                                settingsChecked = false
-                                learningChecked = false
-                                includeDevChecked = false
-                            },
-                            label = { Text(tr("예약 데이터만", "Schedules Only"), style = MaterialTheme.typography.labelMedium) },
-                            leadingIcon = {
-                                Icon(Icons.Default.Alarm, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                        )
-                        FilterChip(
-                            selected = settingsChecked && selectedAlarmsCount == 0 && selectedGroupsCount == 0 && selectedSoundsCount == 0 && !learningChecked,
-                            onClick = {
-                                allSchedules.forEach { selectedAlarms[it.id] = false }
-                                allGroups.forEach { selectedGroups[it.id] = false }
-                                allCustomSounds.forEach { selectedSounds[it.id] = false }
-                                settingsChecked = true
-                                learningChecked = false
-                            },
-                            label = { Text(tr("설정만", "Settings Only"), style = MaterialTheme.typography.labelMedium) },
-                            leadingIcon = {
-                                Icon(Icons.Default.Settings, contentDescription = null, modifier = Modifier.size(16.dp))
-                            }
-                        )
+                        if (groupedDomains.containsKey(BackupCategory.ALARM)) {
+                            FilterChip(
+                                selected = selectedDomainIds.isNotEmpty() && selectedDomainIds.all { BackupRegistry.find(it)?.category == BackupCategory.ALARM },
+                                onClick = { applyQuickFilter { it.category == BackupCategory.ALARM } },
+                                label = { Text(BackupCategory.ALARM.title(isKorean), style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                        if (groupedDomains.containsKey(BackupCategory.STUDY)) {
+                            FilterChip(
+                                selected = selectedDomainIds.isNotEmpty() && selectedDomainIds.all { BackupRegistry.find(it)?.category == BackupCategory.STUDY },
+                                onClick = { applyQuickFilter { it.category == BackupCategory.STUDY } },
+                                label = { Text(BackupCategory.STUDY.title(isKorean), style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
+                        if (groupedDomains.containsKey(BackupCategory.SETTINGS)) {
+                            FilterChip(
+                                selected = selectedDomainIds.isNotEmpty() && selectedDomainIds.all { BackupRegistry.find(it)?.category == BackupCategory.SETTINGS },
+                                onClick = { applyQuickFilter { it.category == BackupCategory.SETTINGS } },
+                                label = { Text(BackupCategory.SETTINGS.title(isKorean), style = MaterialTheme.typography.labelMedium) }
+                            )
+                        }
                     }
 
-                    // Section Header 1: 알람 데이터
-                    Text(
-                        text = tr("예약 및 오디오 데이터", "Schedule & Audio Data"),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 4.dp, start = 4.dp)
-                    )
-
-                    // 2. Unified Container Card containing Alarm, Group, Sounds with horizontal dividers
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp)),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(28.dp)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            // Row 1: 일정(알람)
-                            DialogCategoryHeaderRow(
-                                title = tr("일정(예약)", "Schedules"),
-                                icon = Icons.Default.Alarm,
-                                selectedCount = selectedAlarmsCount,
-                                totalCount = allSchedules.size,
-                                isExpanded = alarmsExpanded,
-                                onExpandToggle = { alarmsExpanded = !alarmsExpanded },
-                                onClickRow = {
-                                    val checked = !isAlarmsAllChecked
-                                    allSchedules.forEach { selectedAlarms[it.id] = checked }
+                    if (visibleDomains.isEmpty()) {
+                        Text(
+                            text = tr("내보낼 데이터가 없습니다.", "No data available to export."),
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.padding(vertical = 16.dp)
+                        )
+                    } else {
+                        groupedDomains.forEach { (category, domains) ->
+                            val categorySelectedCount = domains.count { domainToggleState(it) != ToggleableState.Off }
+                            val categoryState = when (categorySelectedCount) {
+                                0 -> ToggleableState.Off
+                                domains.size -> if (domains.all { domainToggleState(it) == ToggleableState.On }) {
+                                    ToggleableState.On
+                                } else {
+                                    ToggleableState.Indeterminate
                                 }
-                            )
-
-                            ViscoelasticAnimatedVisibility(visible = alarmsExpanded, expandHeight = true) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
-                                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    if (allSchedules.isEmpty()) {
-                                        Text(
-                                            text = tr("등록된 일정이 없습니다.", "No schedules available."),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 8.dp)
-                                        )
-                                    } else {
-                                        allSchedules.forEach { schedule ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable {
-                                                        selectedAlarms[schedule.id] = !(selectedAlarms[schedule.id] ?: false)
-                                                    }
-                                                    .padding(vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Checkbox(
-                                                    checked = selectedAlarms[schedule.id] ?: false,
-                                                    onCheckedChange = { selectedAlarms[schedule.id] = it }
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = schedule.title.ifEmpty { tr("제목 없음", "Untitled") }.let { localizeCsat(it) },
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Row(verticalAlignment = Alignment.CenterVertically) {
-                                                        Text(
-                                                            text = formatTime(schedule.hour, schedule.minute, isKorean),
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.primary
-                                                        )
-                                                        Spacer(modifier = Modifier.width(6.dp))
-                                                        Text(
-                                                            text = "• ${formatActiveDays(schedule.activeDays, isKorean)}",
-                                                            style = MaterialTheme.typography.bodySmall,
-                                                            color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                        )
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
+                                else -> ToggleableState.Indeterminate
                             }
 
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        val next = categoryState != ToggleableState.On
+                                        domains.forEach { setDomainChecked(it, next) }
+                                    }
+                                    .padding(horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                TriStateCheckbox(
+                                    state = categoryState,
+                                    onClick = {
+                                        val next = categoryState != ToggleableState.On
+                                        domains.forEach { setDomainChecked(it, next) }
+                                    }
+                                )
+                                Text(
+                                    text = category.title(isKorean),
+                                    style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
 
-                            // Row 2: 그룹
-                            DialogCategoryHeaderRow(
-                                title = tr("그룹", "Groups"),
-                                icon = Icons.Default.Folder,
-                                selectedCount = selectedGroupsCount,
-                                totalCount = allGroups.size,
-                                isExpanded = groupsExpanded,
-                                onExpandToggle = { groupsExpanded = !groupsExpanded },
-                                onClickRow = {
-                                    val checked = !isGroupsAllChecked
-                                    allGroups.forEach { selectedGroups[it.id] = checked }
-                                }
-                            )
+                            Surface(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(24.dp)),
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
+                                shape = RoundedCornerShape(24.dp)
+                            ) {
+                                Column(modifier = Modifier.fillMaxWidth()) {
+                                    domains.forEachIndexed { idx, domain ->
+                                        val summary = summaryById[domain.id] ?: DomainSummary(domain.id, 0)
+                                        val state = domainToggleState(domain)
+                                        val isExpanded = expandedDomains[domain.id] == true
+                                        val items = summary.items
+                                        val selectedItemCount = if (domain.itemSelectable && items.isNotEmpty()) {
+                                            val map = itemSelectedByDomain[domain.id].orEmpty()
+                                            items.count { map[it.key] == true }
+                                        } else {
+                                            if (state == ToggleableState.On) summary.itemCount else 0
+                                        }
 
-                            ViscoelasticAnimatedVisibility(visible = groupsExpanded, expandHeight = true) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
-                                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    if (allGroups.isEmpty()) {
-                                        Text(
-                                            text = tr("등록된 그룹이 없습니다.", "No groups available."),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 8.dp)
+                                        BackupDomainHeaderRow(
+                                            title = domain.title.resolve(isKorean),
+                                            icon = iconForDomain(domain.id),
+                                            toggleState = state,
+                                            countLabel = if (domain.itemSelectable && items.isNotEmpty()) {
+                                                "$selectedItemCount/${items.size}"
+                                            } else {
+                                                "${summary.itemCount}"
+                                            },
+                                            canExpand = domain.itemSelectable && items.isNotEmpty(),
+                                            isExpanded = isExpanded,
+                                            onExpandToggle = {
+                                                expandedDomains[domain.id] = !isExpanded
+                                            },
+                                            onToggle = {
+                                                setDomainChecked(domain, state != ToggleableState.On)
+                                            },
+                                            modifier = Modifier.testTag("export_domain_row_${domain.id}")
                                         )
-                                    } else {
-                                        allGroups.forEach { group ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable {
-                                                        selectedGroups[group.id] = !(selectedGroups[group.id] ?: false)
-                                                    }
-                                                    .padding(vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Checkbox(
-                                                    checked = selectedGroups[group.id] ?: false,
-                                                    onCheckedChange = { selectedGroups[group.id] = it }
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                val isDarkExport = MaterialTheme.colorScheme.background.red < 0.5f
-                                                val defaultPrimary = MaterialTheme.colorScheme.primary
-                                                val color = remember(group.colorHex, isDarkExport, defaultPrimary) {
-                                                    com.example.ui.theme.resolveAchromaticGroupColor(
-                                                        colorHex = group.colorHex,
-                                                        isDark = isDarkExport,
-                                                        defaultColor = defaultPrimary
-                                                    )
-                                                }
-                                                Box(
+
+                                        if (domain.itemSelectable && items.isNotEmpty()) {
+                                            ViscoelasticAnimatedVisibility(visible = isExpanded, expandHeight = true) {
+                                                Column(
                                                     modifier = Modifier
-                                                        .size(12.dp)
-                                                        .clip(CircleShape)
-                                                        .background(color)
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Text(
-                                                    text = localizeCsat(group.name),
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = MaterialTheme.colorScheme.onSurface,
-                                                    modifier = Modifier.weight(1f)
-                                                )
-                                            }
-                                        }
-                                    }
-                                }
-                            }
-
-                            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.35f))
-
-                            // Row 3: 음원 목록
-                            DialogCategoryHeaderRow(
-                                title = tr("음원 목록", "Sound Library"),
-                                icon = Icons.Default.MusicNote,
-                                selectedCount = selectedSoundsCount,
-                                totalCount = allCustomSounds.size,
-                                isExpanded = soundsExpanded,
-                                onExpandToggle = { soundsExpanded = !soundsExpanded },
-                                onClickRow = {
-                                    val checked = !isSoundsAllChecked
-                                    allCustomSounds.forEach { selectedSounds[it.id] = checked }
-                                }
-                            )
-
-                            ViscoelasticAnimatedVisibility(visible = soundsExpanded, expandHeight = true) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
-                                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    if (allCustomSounds.isEmpty()) {
-                                        Text(
-                                            text = tr("사용자 등록 음원이 없습니다.", "No custom sounds available."),
-                                            style = MaterialTheme.typography.bodySmall,
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            modifier = Modifier.padding(vertical = 8.dp)
-                                        )
-                                    } else {
-                                        allCustomSounds.forEach { sound ->
-                                            Row(
-                                                modifier = Modifier
-                                                    .fillMaxWidth()
-                                                    .clip(RoundedCornerShape(12.dp))
-                                                    .clickable {
-                                                        selectedSounds[sound.id] = !(selectedSounds[sound.id] ?: false)
+                                                        .fillMaxWidth()
+                                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
+                                                        .padding(horizontal = 20.dp, vertical = 8.dp),
+                                                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                                                ) {
+                                                    items.forEach { item ->
+                                                        val map = itemSelectedByDomain.getOrPut(domain.id) { mutableStateMapOf() }
+                                                        val checked = map[item.key] == true
+                                                        BackupSelectableItemRow(
+                                                            item = item,
+                                                            checked = checked,
+                                                            onToggle = { next ->
+                                                                map[item.key] = next
+                                                                domainSelected[domain.id] = items.any { map[it.key] == true }
+                                                            }
+                                                        )
                                                     }
-                                                    .padding(vertical = 6.dp),
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
-                                                Checkbox(
-                                                    checked = selectedSounds[sound.id] ?: false,
-                                                    onCheckedChange = { selectedSounds[sound.id] = it }
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Icon(
-                                                    imageVector = Icons.Default.MusicNote,
-                                                    contentDescription = null,
-                                                    tint = if (sound.isBuiltIn) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.secondary,
-                                                    modifier = Modifier.size(18.dp)
-                                                )
-                                                Spacer(modifier = Modifier.width(8.dp))
-                                                Column(modifier = Modifier.weight(1f)) {
-                                                    Text(
-                                                        text = localizeCsat(sound.name),
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = MaterialTheme.colorScheme.onSurface
-                                                    )
-                                                    Text(
-                                                        text = if (sound.isBuiltIn) {
-                                                            tr("내장 음원", "Built-in sound")
-                                                        } else {
-                                                            tr("사용자 음원 (실제 오디오 파일 복사본 포함)", "Custom sound (includes audio file copy)")
-                                                        },
-                                                        style = MaterialTheme.typography.bodySmall,
-                                                        color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                    )
                                                 }
                                             }
                                         }
-                                    }
-                                }
-                            }
-                        }
-                    }
 
-                    // Section Header 2: 앱 환경설정 데이터
-                    Text(
-                        text = tr("앱 환경설정 데이터", "App Settings Data"),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
-                    )
-
-                    // 3. 설정 (Settings) Standalone Capsule Card
-                    Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp)),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(28.dp)
-                    ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            DialogCategoryHeaderRow(
-                                title = tr("설정", "Settings"),
-                                icon = Icons.Default.Settings, // Fixed incorrect icon (CloudUpload) from the picture to correct Gear icon!
-                                selectedCount = if (settingsChecked) 1 else 0,
-                                totalCount = 1,
-                                isExpanded = settingsExpanded,
-                                onExpandToggle = { settingsExpanded = !settingsExpanded },
-                                onClickRow = { settingsChecked = !settingsChecked }
-                            )
-
-                            ViscoelasticAnimatedVisibility(visible = settingsExpanded, expandHeight = true) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
-                                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { settingsChecked = !settingsChecked }
-                                            .padding(vertical = 6.dp),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = settingsChecked,
-                                            onCheckedChange = { settingsChecked = it }
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                text = tr("앱 환경설정 포함", "Include App Settings"),
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface
+                                        if (idx < domains.lastIndex) {
+                                            HorizontalDivider(
+                                                color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f)
                                             )
-                                            Text(
-                                                text = tr(
-                                                    "진동, 볼륨, 테마, 검색 옵션 등 사용자 커스텀 설정 보존",
-                                                    "Preserve custom settings such as vibration, volume, theme, and search options"
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-
-                                    if (settingsChecked && developerModeEnabled) {
-                                        Row(
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .padding(start = 24.dp)
-                                                .clip(RoundedCornerShape(12.dp))
-                                                .clickable { includeDevChecked = !includeDevChecked }
-                                                .padding(vertical = 6.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Checkbox(
-                                                checked = includeDevChecked,
-                                                onCheckedChange = { includeDevChecked = it }
-                                            )
-                                            Spacer(modifier = Modifier.width(8.dp))
-                                            Column {
-                                                Text(
-                                                    text = tr("개발자 모드 & 로깅 디버그 옵션 포함", "Include Developer & Logging Options"),
-                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                    color = MaterialTheme.colorScheme.onSurface
-                                                )
-                                                Text(
-                                                    text = tr("성능 디버깅 로그 카테고리 옵션 일체 포함", "Include all performance & debug logging category options"),
-                                                    style = MaterialTheme.typography.bodySmall,
-                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                                )
-                                            }
                                         }
                                     }
                                 }
@@ -529,74 +385,35 @@ fun ExportDataDialog(
                         }
                     }
 
-                    // Section Header 3: 학습 관리 데이터 (과목 · 진도 · 계획 · 기록)
-                    Text(
-                        text = tr("학습 관리 데이터 (JSON + CSV)", "Learning Management Data (JSON + CSV)"),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.padding(top = 8.dp, start = 4.dp)
-                    )
-
+                    // 하단 요약
                     Surface(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(28.dp))
-                            .testTag("export_learning_data_card"),
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(28.dp)
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.4f),
+                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth()
                     ) {
-                        Column(modifier = Modifier.fillMaxWidth()) {
-                            DialogCategoryHeaderRow(
-                                title = tr("학습 관리 (과목·진도·계획·기록)", "Learning (Subjects, Progress, Plans, Records)"),
-                                icon = Icons.Default.School,
-                                selectedCount = if (learningChecked) 1 else 0,
-                                totalCount = 1,
-                                isExpanded = learningExpanded,
-                                onExpandToggle = { learningExpanded = !learningExpanded },
-                                onClickRow = { learningChecked = !learningChecked }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp, vertical = 12.dp),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = tr(
+                                    "선택 항목 ${selectedDomainIds.size}개",
+                                    "${selectedDomainIds.size} selected"
+                                ),
+                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
-
-                            ViscoelasticAnimatedVisibility(visible = learningExpanded, expandHeight = true) {
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.15f))
-                                        .padding(horizontal = 24.dp, vertical = 12.dp),
-                                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                                ) {
-                                    Row(
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .heightIn(min = 48.dp)
-                                            .clip(RoundedCornerShape(12.dp))
-                                            .clickable { learningChecked = !learningChecked }
-                                            .padding(vertical = 6.dp)
-                                            .testTag("export_learning_data_row"),
-                                        verticalAlignment = Alignment.CenterVertically
-                                    ) {
-                                        Checkbox(
-                                            checked = learningChecked,
-                                            onCheckedChange = { learningChecked = it }
-                                        )
-                                        Spacer(modifier = Modifier.width(8.dp))
-                                        Column {
-                                            Text(
-                                                text = tr("학습 관리 전체 데이터 포함", "Include All Learning Data"),
-                                                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = MaterialTheme.colorScheme.onSurface
-                                            )
-                                            Text(
-                                                text = tr(
-                                                    "과목·단원, 강좌/교재/자율 진도, 학습 계획 및 기록을 복원용 JSON과 열람용 CSV로 함께 저장합니다.",
-                                                    "Saves subjects, progress materials, plans, and records as JSON (restore) + CSV (viewing)."
-                                                ),
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant
-                                            )
-                                        }
-                                    }
-                                }
-                            }
+                            Text(
+                                text = tr(
+                                    "예상 ${AppStorageManager.formatBytes(estimatedBytes)}",
+                                    "Est. ${AppStorageManager.formatBytes(estimatedBytes)}"
+                                ),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
                         }
                     }
                 }
@@ -605,111 +422,194 @@ fun ExportDataDialog(
         confirmButton = {
             Button(
                 onClick = {
-                    if (hasAnySelection) {
-                        val alarmsToExport = allSchedules.filter { selectedAlarms[it.id] == true }
-                        val groupsToExport = allGroups.filter { selectedGroups[it.id] == true }
-                        val soundsToExport = allCustomSounds.filter { selectedSounds[it.id] == true }
-                        onConfirm(
-                            alarmsToExport,
-                            groupsToExport,
-                            soundsToExport,
-                            settingsChecked,
-                            includeDevChecked,
-                            learningChecked
-                        )
+                    val itemSelections = linkedMapOf<String, Set<String>?>()
+                    selectedDomainIds.forEach { domainId ->
+                        val domain = BackupRegistry.find(domainId) ?: return@forEach
+                        if (domain.itemSelectable) {
+                            val items = summaryById[domainId]?.items.orEmpty()
+                            val map = itemSelectedByDomain[domainId].orEmpty()
+                            val selectedKeys = items.filter { map[it.key] == true }.mapTo(linkedSetOf()) { it.key }
+                            itemSelections[domainId] = if (selectedKeys.size == items.size) null else selectedKeys
+                        } else {
+                            itemSelections[domainId] = null
+                        }
                     }
+                    onConfirm(selectedDomainIds, itemSelections)
                 },
-                enabled = hasAnySelection,
+                enabled = selectedDomainIds.isNotEmpty(),
                 shape = CircleShape,
                 modifier = Modifier.testTag("export_backup_confirm_button")
             ) {
-                Text(tr("백업 내보내기", "Export Backup"), fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp))
+                Text(
+                    text = tr("백업 내보내기", "Export Backup"),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp)
+                )
             }
         },
         dismissButton = {
             TextButton(
                 onClick = onDismiss,
-                shape = CircleShape
+                shape = CircleShape,
+                modifier = Modifier.testTag("export_backup_cancel_button")
             ) {
-                Text(tr("취소", "Cancel"), color = MaterialTheme.colorScheme.onSurfaceVariant, fontWeight = FontWeight.SemiBold)
+                Text(
+                    text = tr("취소", "Cancel"),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    fontWeight = FontWeight.SemiBold
+                )
             }
         },
         containerColor = MaterialTheme.colorScheme.surface,
-        shape = RoundedCornerShape(36.dp) // Curvature matching the cards, searchbar and navbar!
+        shape = RoundedCornerShape(32.dp)
     )
 }
 
 @Composable
-fun DialogCategoryHeaderRow(
+internal fun BackupDomainHeaderRow(
     title: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
-    selectedCount: Int,
-    totalCount: Int,
+    icon: ImageVector,
+    toggleState: ToggleableState,
+    countLabel: String,
+    canExpand: Boolean,
     isExpanded: Boolean,
+    enabled: Boolean = true,
     onExpandToggle: () -> Unit,
-    onClickRow: () -> Unit
+    onToggle: () -> Unit,
+    modifier: Modifier = Modifier
 ) {
     val rotationState by rememberViscoelasticFloatAsState(
         targetValue = if (isExpanded) 180f else 0f,
         profile = ViscoelasticProfilePresets.SNAPPY_UI_TRANSITION,
-        label = "rotation"
+        label = "domain_expand_rotation"
     )
-    val isAnySelected = selectedCount > 0
-    val alpha = if (isAnySelected) 1f else 0.4f
-    val iconTint = if (isAnySelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+    val isActive = enabled && toggleState != ToggleableState.Off
+    val contentAlpha = if (!enabled) 0.38f else if (isActive) 1f else 0.55f
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
-            .clickable { onClickRow() }
-            .padding(horizontal = 24.dp, vertical = 20.dp),
+            .heightIn(min = 56.dp)
+            .clickable(enabled = enabled, onClick = onToggle)
+            .padding(start = 8.dp, end = 8.dp, top = 4.dp, bottom = 4.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
+        TriStateCheckbox(
+            state = toggleState,
+            enabled = enabled,
+            onClick = if (enabled) onToggle else null
+        )
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = iconTint,
-            modifier = Modifier.size(26.dp)
+            tint = if (isActive) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+            modifier = Modifier.size(22.dp)
         )
-        Spacer(modifier = Modifier.width(16.dp))
+        Spacer(modifier = Modifier.width(12.dp))
         Text(
             text = title,
-            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.Bold),
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = alpha),
+            style = MaterialTheme.typography.bodyLarge.copy(fontWeight = FontWeight.SemiBold),
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = contentAlpha),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
             modifier = Modifier.weight(1f)
         )
         Text(
-            text = "(${selectedCount}/${totalCount})",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = alpha),
-            modifier = Modifier.padding(end = 8.dp)
+            text = countLabel,
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = contentAlpha),
+            modifier = Modifier.padding(horizontal = 8.dp)
         )
-        IconButton(
-            onClick = onExpandToggle,
-            modifier = Modifier.size(32.dp)
-        ) {
-            Icon(
-                imageVector = Icons.Default.KeyboardArrowDown,
-                contentDescription = "Expand",
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                modifier = Modifier.rotate(rotationState)
-            )
+        if (canExpand) {
+            IconButton(
+                onClick = onExpandToggle,
+                enabled = enabled
+            ) {
+                Icon(
+                    imageVector = Icons.Default.KeyboardArrowDown,
+                    contentDescription = tr("항목 펼치기", "Expand items"),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.rotate(rotationState)
+                )
+            }
+        } else {
+            Spacer(modifier = Modifier.width(8.dp))
         }
     }
 }
 
-private fun formatActiveDays(days: List<Int>, isKorean: Boolean = AppLocale.isSystemKorean()): String {
-    if (days.isEmpty()) return if (isKorean) "반복 없음" else "No repeat"
-    if (days.size == 7) return if (isKorean) "매일" else "Every day"
-    return days.sorted().map { AppLocale.dayCalendarLabel(it, isKorean) }.joinToString(", ")
+@Composable
+internal fun BackupSelectableItemRow(
+    item: DomainItemPreview,
+    checked: Boolean,
+    onToggle: (Boolean) -> Unit
+) {
+    val isDark = MaterialTheme.colorScheme.background.red < 0.5f
+    val defaultPrimary = MaterialTheme.colorScheme.primary
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .clickable { onToggle(!checked) }
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onToggle
+        )
+        if (!item.colorHex.isNullOrBlank()) {
+            val dotColor = remember(item.colorHex, isDark, defaultPrimary) {
+                resolveAchromaticGroupColor(
+                    colorHex = item.colorHex,
+                    isDark = isDark,
+                    defaultColor = defaultPrimary
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .size(10.dp)
+                    .clip(CircleShape)
+                    .background(dotColor)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+        }
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = localizeCsat(item.label),
+                style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            val sub = listOf(item.subtitle, item.meta).filter { it.isNotBlank() }.joinToString(" · ")
+            if (sub.isNotBlank()) {
+                Text(
+                    text = sub,
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+    }
 }
 
-private fun formatTime(hour: Int, minute: Int, isKorean: Boolean = AppLocale.isSystemKorean()): String {
-    val ampm = AppLocale.formatAmPm(hour >= 12, isKorean)
-    val h = if (hour == 0) 12 else if (hour > 12) hour - 12 else hour
-    return if (isKorean) {
-        String.format("%s %02d:%02d", ampm, h, minute)
-    } else {
-        String.format("%02d:%02d %s", h, minute, ampm)
-    }
+internal fun iconForDomain(domainId: String): ImageVector = when (domainId) {
+    "sound_library" -> Icons.Default.MusicNote
+    "reservation_groups" -> Icons.Default.Folder
+    "reservations" -> Icons.Default.Alarm
+    "subjects" -> Icons.Default.MenuBook
+    "materials" -> Icons.Default.LibraryBooks
+    "study_plans" -> Icons.Default.EventNote
+    "study_records" -> Icons.Default.HistoryEdu
+    "planner_year" -> Icons.Default.CalendarMonth
+    "planner_week" -> Icons.Default.ViewWeek
+    "planner_day" -> Icons.Default.Today
+    "study_apps" -> Icons.Default.Apps
+    "app_settings" -> Icons.Default.Settings
+    "timer_settings" -> Icons.Default.Timer
+    else -> Icons.Default.Inventory2
 }

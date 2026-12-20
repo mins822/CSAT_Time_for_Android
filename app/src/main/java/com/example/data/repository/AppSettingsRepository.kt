@@ -12,6 +12,37 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
+enum class MockExamLogRange(
+    val titleKo: String,
+    val titleEn: String,
+    val descKo: String,
+    val descEn: String
+) {
+    PRELIM_TO_END(
+        titleKo = "예비령 ~ 종료령 (전체)",
+        titleEn = "Prelim to End (Full)",
+        descKo = "예비령 또는 준비령부터 해당 영역 종료령까지 전체 시간을 기록합니다.",
+        descEn = "Records full time from prelim/prep bell to the area end bell."
+    ),
+    MAIN_TO_END(
+        titleKo = "본령 ~ 종료령 (순수 시험)",
+        titleEn = "Main to End (Pure Exam)",
+        descKo = "본령부터 해당 영역 종료령까지의 순수 시험 시간만 기록합니다.",
+        descEn = "Records only the time from main bell to the area end bell."
+    ),
+    SESSION_START_TO_END(
+        titleKo = "세션 시작 ~ 종료령",
+        titleEn = "Session Start to End",
+        descKo = "학습 세션 시작 시각부터 해당 영역 종료령까지의 시간을 기록합니다.",
+        descEn = "Records elapsed time from session start to the area end bell."
+    );
+
+    companion object {
+        fun fromKey(key: String?): MockExamLogRange =
+            entries.firstOrNull { it.name == key } ?: PRELIM_TO_END
+    }
+}
+
 /**
  * `app_settings` SharedPreferences를 감싸는 공용 설정 파사드.
  *
@@ -61,6 +92,12 @@ class AppSettingsRepository(context: Context) {
     private val _defaultVolume = MutableStateFlow(readDefaultVolume())
     val defaultVolume: StateFlow<Float> = _defaultVolume.asStateFlow()
 
+    private val _studyGoalReachedAlertEnabled = MutableStateFlow(readStudyGoalReachedAlertEnabled())
+    val studyGoalReachedAlertEnabled: StateFlow<Boolean> = _studyGoalReachedAlertEnabled.asStateFlow()
+
+    private val _mockExamLogRange = MutableStateFlow(readMockExamLogRange())
+    val mockExamLogRange: StateFlow<MockExamLogRange> = _mockExamLogRange.asStateFlow()
+
     // SharedPreferences는 리스너를 WeakReference로 보관하므로 강한 참조 유지 필수
     private val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
@@ -77,6 +114,8 @@ class AppSettingsRepository(context: Context) {
             KEY_DEVELOPER_MODE -> _developerModeEnabled.value = readDeveloperModeEnabled()
             KEY_DEFAULT_VIBRATE -> _defaultVibrate.value = readDefaultVibrate()
             KEY_DEFAULT_VOLUME -> _defaultVolume.value = readDefaultVolume()
+            KEY_STUDY_GOAL_REACHED_ALERT -> _studyGoalReachedAlertEnabled.value = readStudyGoalReachedAlertEnabled()
+            KEY_MOCK_EXAM_LOG_RANGE -> _mockExamLogRange.value = readMockExamLogRange()
         }
     }
 
@@ -97,6 +136,8 @@ class AppSettingsRepository(context: Context) {
         _developerModeEnabled.value = readDeveloperModeEnabled()
         _defaultVibrate.value = readDefaultVibrate()
         _defaultVolume.value = readDefaultVolume()
+        _studyGoalReachedAlertEnabled.value = readStudyGoalReachedAlertEnabled()
+        _mockExamLogRange.value = readMockExamLogRange()
     }
 
     fun <T> observeKey(targetKey: String, reader: (SharedPreferences) -> T): Flow<T> = callbackFlow {
@@ -128,6 +169,9 @@ class AppSettingsRepository(context: Context) {
     private fun readDeveloperModeEnabled(): Boolean = prefs.getBoolean(KEY_DEVELOPER_MODE, false)
     private fun readDefaultVibrate(): Boolean = prefs.getBoolean(KEY_DEFAULT_VIBRATE, true)
     private fun readDefaultVolume(): Float = prefs.getFloat(KEY_DEFAULT_VOLUME, 0.8f)
+    private fun readStudyGoalReachedAlertEnabled(): Boolean = prefs.getBoolean(KEY_STUDY_GOAL_REACHED_ALERT, false)
+    private fun readMockExamLogRange(): MockExamLogRange =
+        MockExamLogRange.fromKey(prefs.getString(KEY_MOCK_EXAM_LOG_RANGE, MockExamLogRange.PRELIM_TO_END.name))
 
     fun setThemeMode(mode: Int) {
         _themeMode.value = mode
@@ -189,6 +233,16 @@ class AppSettingsRepository(context: Context) {
         prefs.edit().putFloat(KEY_DEFAULT_VOLUME, volume).apply()
     }
 
+    fun setStudyGoalReachedAlertEnabled(enabled: Boolean) {
+        _studyGoalReachedAlertEnabled.value = enabled
+        prefs.edit().putBoolean(KEY_STUDY_GOAL_REACHED_ALERT, enabled).apply()
+    }
+
+    fun setMockExamLogRange(range: MockExamLogRange) {
+        _mockExamLogRange.value = range
+        prefs.edit().putString(KEY_MOCK_EXAM_LOG_RANGE, range.name).apply()
+    }
+
     fun getSortOption(groupId: Long?): String {
         val key = "schedule_sort_group_${groupId ?: -1L}"
         return prefs.getString(key, "TIME_ASC") ?: "TIME_ASC"
@@ -213,5 +267,7 @@ class AppSettingsRepository(context: Context) {
         const val KEY_DEVELOPER_MODE = "developer_mode_enabled"
         const val KEY_DEFAULT_VIBRATE = "defaultVibrate"
         const val KEY_DEFAULT_VOLUME = "defaultVolume"
+        const val KEY_STUDY_GOAL_REACHED_ALERT = "study_goal_reached_alert_enabled"
+        const val KEY_MOCK_EXAM_LOG_RANGE = "mock_exam_log_range"
     }
 }

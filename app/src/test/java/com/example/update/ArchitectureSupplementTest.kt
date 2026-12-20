@@ -108,6 +108,7 @@ class ArchitectureSupplementTest {
 
     @Test
     fun timerCoordinator_separatesExecutionCapableOwners_fromSettingOnlyOwners() {
+        TimerCoordinator.resetCoordinatorStateForTesting()
         val settingToken = "test_setting_only_owner"
         val executionToken = "test_execution_owner"
 

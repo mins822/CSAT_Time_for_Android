@@ -102,6 +102,7 @@ object ClothLiftTuning {
 object FadeEdgeTokens {
     val HorizontalFadeDp = 80.dp          // 56dp -> 80dp (데드존 32dp + 상승 48dp)
     val VerticalFadeDp = 32.dp
+    val CrossAxisBleedDp = 84.dp          // ClothLift 최대 외곽 에이프런/그림자 번짐(~78dp) 보존용 교차축 여유
     const val CURVE_STOPS = 12            // 데드존 경계가 뭉개지지 않도록 12구간
     const val HORIZONTAL_DEAD_ZONE = 0.4f // 가로만 적용. 세로는 0f
 }

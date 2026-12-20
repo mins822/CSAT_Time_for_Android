@@ -103,7 +103,11 @@ internal fun ConvenienceSettingsDetailPane(
     progressAllDisplayMode: ProgressAllDisplayMode = ProgressAllDisplayMode.SIDE_BY_SIDE,
     onProgressAllDisplayModeChange: (ProgressAllDisplayMode) -> Unit = {},
     progressPrimaryFirstType: MaterialType = MaterialType.COURSE,
-    onProgressPrimaryFirstTypeChange: (MaterialType) -> Unit = {}
+    onProgressPrimaryFirstTypeChange: (MaterialType) -> Unit = {},
+    studyGoalReachedAlertEnabled: Boolean = false,
+    onStudyGoalReachedAlertToggle: (Boolean) -> Unit = {},
+    mockExamLogRange: com.example.data.repository.MockExamLogRange = com.example.data.repository.MockExamLogRange.PRELIM_TO_END,
+    onMockExamLogRangeChange: (com.example.data.repository.MockExamLogRange) -> Unit = {}
 ) {
     Column(verticalArrangement = Arrangement.spacedBy(18.dp)) {
         // 1. 전체 검색 카드
@@ -481,6 +485,165 @@ internal fun ConvenienceSettingsDetailPane(
                                             overflow = TextOverflow.Ellipsis
                                         )
                                     }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // 5. 학습 목표 시간 도달 시 알림 스위치 카드 (기본값: OFF)
+        SettingsClothCard(
+            id = "settings_conv_study_goal_alert_card",
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_conv_study_goal_alert_card"),
+            shape = RoundedCornerShape(30.dp),
+            clothShape = ClothLiftShape.RoundedRect(30.dp),
+            lift = 0.98f
+        ) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 22.dp, vertical = 16.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.weight(1f)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Notifications,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = tr("학습 목표 시간 도달 시 알림", "Alert on Study Goal Reached"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = if (studyGoalReachedAlertEnabled) {
+                                tr(
+                                    "켜짐: 학습 목표 시간에 처음 도달하면 소리·진동으로 1회 안내합니다(시스템 무음·진동 모드 준수).",
+                                    "On: Alerts once when reaching your study goal (respects system ringer mode)."
+                                )
+                            } else {
+                                tr(
+                                    "꺼짐: 목표 시간에 도달해도 조용히 초과 시간을 이어서 측정합니다.",
+                                    "Off: Continues counting overtime silently without an alert."
+                                )
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.width(10.dp))
+                Switch(
+                    checked = studyGoalReachedAlertEnabled,
+                    onCheckedChange = onStudyGoalReachedAlertToggle,
+                    modifier = Modifier.testTag("settings_conv_study_goal_alert_switch"),
+                    colors = SwitchDefaults.colors(
+                        checkedTrackColor = MaterialTheme.colorScheme.primaryContainer,
+                        checkedThumbColor = MaterialTheme.colorScheme.primary,
+                        uncheckedTrackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        uncheckedThumbColor = MaterialTheme.colorScheme.outline,
+                        checkedBorderColor = Color.Transparent,
+                        uncheckedBorderColor = Color.Transparent
+                    )
+                )
+            }
+        }
+
+        // 6. 모의고사 학습 기록 시간 범위 3옵션 카드 (U3)
+        SettingsClothCard(
+            id = "settings_conv_mock_exam_log_range_card",
+            modifier = Modifier
+                .fillMaxWidth()
+                .testTag("settings_conv_mock_exam_log_range_card"),
+            shape = cardShape,
+            clothShape = ClothLiftShape.RoundedRect(40.dp),
+            lift = 0.98f
+        ) {
+            val isKo = isKoreanLocale()
+            Column(modifier = Modifier.padding(22.dp)) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Folder,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(modifier = Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = tr("모의고사 학습 기록 시간 범위", "Mock Exam Record Time Range"),
+                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                            color = MaterialTheme.colorScheme.onSurface
+                        )
+                        Spacer(modifier = Modifier.height(2.dp))
+                        Text(
+                            text = tr(
+                                "모의고사 플랜을 타종으로 진행할 때 학습 기록에 저장할 시간 구간을 선택합니다.",
+                                "Choose which portion of a mock exam bell run is saved to study logs."
+                            ),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+                Spacer(modifier = Modifier.height(14.dp))
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    com.example.data.repository.MockExamLogRange.entries.forEach { rangeOption ->
+                        val isSelected = mockExamLogRange == rangeOption
+                        SettingsClothSubTile(
+                            id = "settings_conv_mock_range_${rangeOption.name}",
+                            onClick = { onMockExamLogRangeChange(rangeOption) },
+                            shape = RoundedCornerShape(20.dp),
+                            clothShape = ClothLiftShape.RoundedRect(20.dp),
+                            lift = if (isSelected) 0.72f else 0.48f,
+                            isSelected = isSelected,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .testTag("settings_conv_mock_range_${rangeOption.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                RadioButton(
+                                    selected = isSelected,
+                                    onClick = null
+                                )
+                                Spacer(modifier = Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isKo) rangeOption.titleKo else rangeOption.titleEn,
+                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                            fontWeight = if (isSelected) FontWeight.Bold else FontWeight.SemiBold
+                                        ),
+                                        color = if (isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = if (isKo) rangeOption.descKo else rangeOption.descEn,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
                                 }
                             }
                         }

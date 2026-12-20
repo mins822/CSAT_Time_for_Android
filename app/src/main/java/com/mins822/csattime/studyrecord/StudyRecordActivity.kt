@@ -19,7 +19,10 @@ class StudyRecordActivity : ComponentActivity() {
         setContent {
             FeatureActivityHost(
                 activity = this,
-                requires = setOf(com.example.data.local.AppContainer.Need.LEARNING),
+                requires = setOf(
+                    com.example.data.local.AppContainer.Need.LEARNING,
+                    com.example.data.local.AppContainer.Need.TIMER_SESSION
+                ),
                 shaders = setOf(com.example.ui.ShaderKind.AMBIENT, com.example.ui.ShaderKind.CLOTH_LIFT)
             ) {
                 StudyRecordStandaloneScreen(

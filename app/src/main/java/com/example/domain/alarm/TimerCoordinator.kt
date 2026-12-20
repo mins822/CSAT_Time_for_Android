@@ -66,6 +66,9 @@ object TimerCoordinator {
     private val _hasRuntimeSessionActive = MutableStateFlow(false)
     val hasRuntimeSessionActive: StateFlow<Boolean> = _hasRuntimeSessionActive.asStateFlow()
 
+    private val _hasStudySessionActive = MutableStateFlow(false)
+    val hasStudySessionActive: StateFlow<Boolean> = _hasStudySessionActive.asStateFlow()
+
     private val ownerLock = Any()
     private val attachedViewModelTokens = linkedSetOf<String>()
     private val executionCapableTokens = linkedSetOf<String>()
@@ -96,8 +99,12 @@ object TimerCoordinator {
         _hasRuntimeSessionActive.value = active
     }
 
+    fun setStudySessionActive(active: Boolean) {
+        _hasStudySessionActive.value = active
+    }
+
     fun hasAnyActiveSession(): Boolean =
-        _isCsatTimerActive.value || _hasRuntimeSessionActive.value
+        _isCsatTimerActive.value || _hasRuntimeSessionActive.value || _hasStudySessionActive.value
 
     fun attachViewModel(ownerToken: String, canExecuteSession: Boolean = true) {
         synchronized(ownerLock) {
@@ -318,6 +325,7 @@ object TimerCoordinator {
         _isCsatViewModelAttached.value = false
         _isCsatTimerActive.value = false
         _hasRuntimeSessionActive.value = false
+        _hasStudySessionActive.value = false
         _pendingTimerCommand.value = null
         _pendingCsatTimerCommand.value = null
         _pendingStopwatchCommand.value = null

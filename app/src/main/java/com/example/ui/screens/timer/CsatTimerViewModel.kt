@@ -2,6 +2,7 @@ package com.example.ui.screens.timer
 
 import android.app.Application
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
 import android.os.SystemClock
 import androidx.lifecycle.AndroidViewModel
@@ -159,7 +160,9 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     private val appPrefs = application.getSharedPreferences("app_settings", Context.MODE_PRIVATE)
     private val gson = Gson()
     private val ownerToken: String = "csat_vm_${java.util.UUID.randomUUID()}"
-    private val timerRuntimeController = com.example.data.local.AppContainer.get(application).timerRuntimeController
+    private val appContainer = com.example.data.local.AppContainer.get(application)
+    private val timerRuntimeController = appContainer.timerRuntimeController
+    private val mockExamTracker = appContainer.mockExamBellSessionTracker
     val timerRuntimeState: StateFlow<com.example.domain.alarm.TimerRuntimeState> = timerRuntimeController.state
     @Volatile
     private var bookmarksLoaded: Boolean = false
@@ -1156,6 +1159,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     }
 
     fun cancelTimer() {
+        mockExamTracker.clear()
         val s = _uiState.value
         if (s.isStopwatchMode) {
             timerRuntimeController.launchCancelStopwatch()
@@ -1516,12 +1520,25 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                             var finished = s.isFinished
 
                             if (!s.isPaused && !s.isDraggingHand && !finished) {
+                                val dtMs = (dtSec * 1000.0).toLong().coerceAtLeast(0L)
                                 elapsed += dtSec
                                 if (elapsed >= s.activePreset.totalSec.toDouble()) {
                                     elapsed = s.activePreset.totalSec.toDouble()
                                     finished = true
                                 }
-                                checkAndFireCues(s.activePreset, elapsed, now)
+                                val tickStepIdx = findActiveStepIndex(s.activePreset, elapsed)
+                                val tickNodeId = s.activePreset.steps.getOrNull(tickStepIdx)?.nodeId
+                                mockExamTracker.onActiveTick(
+                                    deltaMs = dtMs,
+                                    currentNodeId = tickNodeId,
+                                    currentClockSec = s.activePreset.startSec + elapsed
+                                )
+                                if (checkAndFireCues(s.activePreset, elapsed, now)) {
+                                    continue
+                                }
+                                if (finished && completeMockExamSessionIfActive()) {
+                                    continue
+                                }
                             }
 
                             val stepIdx = findActiveStepIndex(s.activePreset, elapsed)
@@ -1691,18 +1708,23 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         elapsedSec: Double,
         nowMs: Long,
         preferredStepIndex: Int? = null
-    ) {
+    ): Boolean {
         val currentBoost = _uiState.value.glowBoost
         val decision = CsatSequenceEngine.evaluateDueCues(
             preset = preset,
             elapsedSec = elapsedSec,
             firedStepIndices = firedStepIndices,
             preferredStepIndex = preferredStepIndex
-        ) ?: return
+        ) ?: return false
 
         lastFiredStepIndex = decision.chosenStepIndex
         lastBellFiredAtMs = nowMs
         lastBellPeakBoost = max(currentBoost, 0.35f)
+
+        mockExamTracker.markMainBellReachedIfMatched(decision.chosenStep.nodeId)
+        if (mockExamTracker.isAreaEndBell(decision.chosenStep.nodeId) && completeMockExamSessionIfActive()) {
+            return true
+        }
 
         if (decision.shouldStopEnglish) {
             audioController.stopEnglish()
@@ -1717,6 +1739,33 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
         if (decision.bellCodeToPlay != null) {
             audioController.playBell(decision.bellCodeToPlay)
         }
+        return false
+    }
+
+    private fun completeMockExamSessionIfActive(): Boolean {
+        val completed = mockExamTracker.completeAndConsume() ?: return false
+        val appCtx = getApplication<Application>().applicationContext
+        cancelTimer()
+        viewModelScope.launch {
+            appContainer.studySessionController.enterMockExamResultPending(
+                block = completed.block,
+                date = completed.date,
+                subjectIds = completed.subjectIds,
+                materialIds = completed.materialIds,
+                baselineSeconds = completed.baselineSeconds,
+                actualDurationSeconds = completed.recordedDurationSeconds,
+                startedAtEpochMs = completed.startedAtEpochMs
+            )
+            TimerWakeLockService.syncStudySessionLiveState(appCtx, appContainer.studySessionController.state.value)
+            val intent = com.example.ui.EntryIntents.intent(
+                appCtx,
+                com.example.ui.FeatureEntry.STUDY_RECORD
+            ).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            }
+            runCatching { appCtx.startActivity(intent) }
+        }
+        return true
     }
 
     // ---------- Scheduled Start Watcher (Demand-Driven Adaptive Sleep) ----------

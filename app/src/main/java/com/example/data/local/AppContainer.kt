@@ -8,8 +8,11 @@ import com.example.data.repository.PlannerRepository
 import com.example.data.repository.ProgressManagementRepository
 import com.example.data.repository.ScheduleDraftRepository
 import com.example.data.repository.SoundRepository
+import com.example.data.repository.StudyAppRepository
 import com.example.data.repository.SubjectManagementRepository
 import com.example.data.repository.WeeklyRoutineRepository
+import com.example.domain.alarm.MockExamBellSessionTracker
+import com.example.domain.alarm.StudySessionController
 import com.example.domain.alarm.TimerRuntimeController
 import com.example.ui.screens.timer.CsatSettingsStore
 import kotlinx.coroutines.CoroutineDispatcher
@@ -93,6 +96,29 @@ class AppContainer private constructor(
         )
     }
 
+    val studyAppRepository: StudyAppRepository by lazy {
+        StudyAppRepository(
+            context = appContext,
+            dao = db.subjectManagementDao(),
+            ioDispatcher = ioDispatcher
+        )
+    }
+
+    val studySessionController: StudySessionController by lazy {
+        StudySessionController(
+            context = appContext,
+            dao = db.subjectManagementDao(),
+            dailyPlanRepository = dailyPlanRepository,
+            progressRepository = progressRepository,
+            appSettingsRepository = appSettingsRepository,
+            ioDispatcher = ioDispatcher
+        )
+    }
+
+    val mockExamBellSessionTracker: MockExamBellSessionTracker by lazy {
+        MockExamBellSessionTracker()
+    }
+
     val progressRepository: ProgressManagementRepository by lazy {
         ProgressManagementRepository(
             context = appContext,
@@ -114,7 +140,7 @@ class AppContainer private constructor(
     }
 
     val dailyPlanRepository: DailyPlanRepository by lazy {
-        DailyPlanRepository(db.dailyPlanDao())
+        DailyPlanRepository(db.dailyPlanDao(), db)
     }
 
     val weeklyRoutineRepository: WeeklyRoutineRepository by lazy {
@@ -198,6 +224,7 @@ class AppContainer private constructor(
     private suspend fun ensureTimerSessionInternal() = timerSessionMutex.withLock {
         if (timerSessionInitialized) return@withLock
         runCatching { timerRuntimeController.restoreActiveSessionFromDb() }
+        runCatching { studySessionController.restoreActiveSessionFromDb() }
         timerSessionInitialized = true
     }
 

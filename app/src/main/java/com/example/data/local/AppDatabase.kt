@@ -20,6 +20,7 @@ import com.example.data.model.subject.LearningRecordSubjectEntity
 import com.example.data.model.subject.MigrationQuarantineEntity
 import com.example.data.model.subject.MigrationStateEntity
 import com.example.data.model.subject.MigrationStateStatus
+import com.example.data.model.subject.StudyAppEntity
 import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.StudyPlanItemEntity
 import com.example.data.model.subject.SubjectChapterEntity
@@ -51,11 +52,12 @@ import org.json.JSONObject
         MigrationStateEntity::class,
         MigrationQuarantineEntity::class,
         TimerSessionEntity::class,
+        StudyAppEntity::class,
         PlannerItem::class,
         WeeklyRoutineItem::class,
         DailyPlanEntity::class
     ],
-    version = 22,
+    version = 23,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -68,6 +70,78 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dailyPlanDao(): DailyPlanDao
 
     companion object {
+        val MIGRATION_22_23 = object : Migration(22, 23) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // 1) daily_plans: timeBlocksJson 추가 및 기존 timeGrid 초기화(폐기)
+                database.execSQL(
+                    "ALTER TABLE `daily_plans` ADD COLUMN `timeBlocksJson` TEXT NOT NULL DEFAULT '[]'"
+                )
+                database.execSQL("UPDATE `daily_plans` SET `timeGrid` = ''")
+
+                // 기존 daily_plans.tasksJson 각 행에 안정적 "i" (taskId) 부여
+                database.query("SELECT `id`, `tasksJson` FROM `daily_plans`").use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val rowId = cursor.getLong(0)
+                        val rawTasks = cursor.getString(1) ?: "[]"
+                        val updatedJson = runCatching {
+                            val arr = JSONArray(rawTasks)
+                            var modified = false
+                            for (idx in 0 until arr.length()) {
+                                val obj = arr.optJSONObject(idx) ?: continue
+                                val existingId = obj.optString("i", "").trim()
+                                val c = obj.optString("c", "")
+                                val t = obj.optString("t", "")
+                                val d = obj.optBoolean("d", false)
+                                val hasEntries = (obj.optJSONArray("e")?.length() ?: 0) > 0
+                                if (existingId.isEmpty() && (c.isNotBlank() || t.isNotBlank() || d || hasEntries)) {
+                                    obj.put("i", "task_${rowId}_${idx}")
+                                    modified = true
+                                }
+                            }
+                            if (modified) arr.toString() else null
+                        }.getOrNull()
+                        if (updatedJson != null) {
+                            database.execSQL(
+                                "UPDATE `daily_plans` SET `tasksJson` = ? WHERE `id` = ?",
+                                arrayOf<Any>(updatedJson, rowId)
+                            )
+                        }
+                    }
+                }
+
+                // 2) study_apps 신규 테이블
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `study_apps` (
+                        `packageName` TEXT NOT NULL,
+                        `labelSnapshot` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `registeredAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`packageName`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_study_apps_sortOrder` ON `study_apps` (`sortOrder`)"
+                )
+
+                // 3) learning_records: 연계 강좌+교재 다중 자료 귀속 CSV
+                database.execSQL(
+                    "ALTER TABLE `learning_records` ADD COLUMN `linkedMaterialIdsCsv` TEXT NOT NULL DEFAULT ''"
+                )
+
+                // 4) timer_sessions: 학습 기록 세션(STUDY_PLAN) 상태·목표·앱·컨텍스트 복구 컬럼
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `targetSeconds` INTEGER DEFAULT NULL")
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `baselineSeconds` INTEGER DEFAULT NULL")
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `launchPackage` TEXT DEFAULT NULL")
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `label` TEXT DEFAULT NULL")
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `linkedMaterialIdsCsv` TEXT DEFAULT NULL")
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `linkedSubjectIdsCsv` TEXT DEFAULT NULL")
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `dateKey` TEXT DEFAULT NULL")
+                database.execSQL("ALTER TABLE `timer_sessions` ADD COLUMN `isMockExam` INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+
         val MIGRATION_21_22 = object : Migration(21, 22) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 database.execSQL(
@@ -829,7 +903,8 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_18_19,
                     MIGRATION_19_20,
                     MIGRATION_20_21,
-                    MIGRATION_21_22
+                    MIGRATION_21_22,
+                    MIGRATION_22_23
                 )
                 // 초기 미배포·개발 구버전(v1~v5) DB만 안전하게 재성성하고 v6 이상 모든 실데이터는 마이그레이션으로 보존
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5)
