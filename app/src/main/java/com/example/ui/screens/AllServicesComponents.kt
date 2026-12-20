@@ -306,7 +306,7 @@ internal fun AllServicesSectionCard(
     content: @Composable () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val iconCircleBg = com.example.ui.theme.GlassTokens.subTile(isDark, isSelected = false)
+    val iconCircleBg = com.example.ui.theme.GlassTokens.subTile(isDark, isSelected = true)
 
     SettingsClothCard(
         id = "all_services_section_${category.name}",
@@ -436,7 +436,7 @@ internal fun AllServicesChildTile(
                     imageVector = icon,
                     contentDescription = null,
                     tint = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(22.dp)
+                    modifier = Modifier.size(20.dp)
                 )
                 Spacer(modifier = Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -456,12 +456,12 @@ internal fun AllServicesChildTile(
                         if (!badgeText.isNullOrBlank()) {
                             Surface(
                                 shape = CircleShape,
-                                color = MaterialTheme.colorScheme.secondaryContainer
+                                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
                             ) {
                                 Text(
                                     text = badgeText,
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
