@@ -132,55 +132,27 @@ internal fun ProgressMaterialFormSection(
         if (linkedDraft != null) {
             val src = linkedDraft.sourceItem
             materialType = linkedDraft.targetType
+            syncTitleWithSource = false
             titleInput = LearningMaterialItem.buildSyncedTitle(src.title, linkedDraft.targetType)
             institutionInput = src.institution
-            instructorInput = src.instructor
+            // 연계 자료 추가 정책: 강사, 자료 종류, 사용자 설정, 시즌 설정, 학습 범위는 기본 비움
+            instructorInput = ""
             totalCountInput = ""
             problemTotalCountInput = ""
-
-            // 연계 시 원본의 종류(기본 프리셋 및 사용자 설정 종류)가 즉시 자동으로 선택되어 반영됨
-            val autoPresets = linkedDraft.suggestedKinds.ifEmpty { src.presetKinds }
-            selectedPresets = autoPresets
-            isCustomKindSelected = src.customKind.isNotBlank()
-            customKindInput = src.customKind
-
-            val copiedSeries = src.seriesConfig?.copy(
-                seasons = src.seriesConfig.seasons.map { it.copy(completedUnitIndices = emptySet()) }
-            ) ?: MaterialSeriesConfig()
-
-            seriesConfig = copiedSeries
-            episodeCountInput = if (copiedSeries.enabled && copiedSeries.totalUnitsCount > 0) {
-                copiedSeries.totalUnitsCount.toString()
-            } else {
-                ""
-            }
-
-            quickActionTargets = buildSet {
-                if (linkedDraft.targetType == MaterialType.BOOK) {
-                    add(QuickProgressTarget.MAIN)
-                    if (MaterialKindPreset.PAST_QUESTIONS in autoPresets || MaterialKindPreset.N_JE in autoPresets) {
-                        add(QuickProgressTarget.PROBLEM)
-                    }
-                    if (copiedSeries.enabled) {
-                        add(QuickProgressTarget.EPISODE)
-                    }
-                } else {
-                    if (copiedSeries.enabled) {
-                        add(QuickProgressTarget.EPISODE)
-                    } else {
-                        add(QuickProgressTarget.MAIN)
-                    }
-                }
-            }
-
-            selectedAreas = src.selectedAreas
-            selectedSubjectIds = src.selectedSubjectIds
-            selectedChaptersBySubject = src.selectedChapterIdsBySubject
+            episodeCountInput = ""
+            selectedPresets = emptySet()
+            isCustomKindSelected = false
+            customKindInput = ""
+            seriesConfig = MaterialSeriesConfig(enabled = false)
+            quickActionTargets = setOf(QuickProgressTarget.MAIN)
+            selectedAreas = emptySet()
+            selectedSubjectIds = emptySet()
+            selectedChaptersBySubject = emptyMap()
             validationMessage = null
         }
     }
 
-    val showInstructorField = institutionInput.isNotBlank() || (linkedDraft != null && instructorInput.isNotBlank())
+    val showInstructorField = institutionInput.isNotBlank() || instructorInput.isNotBlank()
     val showProblemCountField = materialType == MaterialType.BOOK && (
         MaterialKindPreset.PAST_QUESTIONS in selectedPresets ||
             MaterialKindPreset.N_JE in selectedPresets ||
@@ -218,10 +190,31 @@ internal fun ProgressMaterialFormSection(
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
         if (linkedDraft != null) {
+            val src = linkedDraft.sourceItem
             LinkedDraftBannerCard(
                 linkedDraft = linkedDraft,
                 isKo = isKo,
                 cardShape = cardShape,
+                syncTitleWithSource = syncTitleWithSource,
+                onToggleSyncTitle = { enabled ->
+                    syncTitleWithSource = enabled
+                    if (enabled && titleInput.isBlank()) {
+                        titleInput = LearningMaterialItem.buildSyncedTitle(src.title, linkedDraft.targetType)
+                    }
+                },
+                canImportInstructor = src.instructor.isNotBlank() && instructorInput.trim() != src.instructor.trim(),
+                onImportInstructor = {
+                    instructorInput = src.instructor
+                },
+                canImportScope = (src.selectedAreas.isNotEmpty() || src.selectedSubjectIds.isNotEmpty()) &&
+                    (selectedAreas != src.selectedAreas ||
+                        selectedSubjectIds != src.selectedSubjectIds ||
+                        selectedChaptersBySubject != src.selectedChapterIdsBySubject),
+                onImportScope = {
+                    selectedAreas = src.selectedAreas
+                    selectedSubjectIds = src.selectedSubjectIds
+                    selectedChaptersBySubject = src.selectedChapterIdsBySubject
+                },
                 onCancel = {
                     onCancelLinkedDraft()
                     resetStandaloneForm()
@@ -411,7 +404,8 @@ internal fun ProgressMaterialFormSection(
                         id = "progress_form_institution_field",
                         value = institutionInput,
                         onValueChange = { institutionInput = it },
-                        label = tr("입시 기관", "Institution"),
+                        label = tr("강좌 제공처", "Course Provider"),
+                        placeholder = tr("예: 메가스터디, 대성마이맥, 시대인재, EBS", "e.g. Megastudy, Daesung, EBS"),
                         suggestions = institutionSuggestions,
                         modifier = Modifier.testTag("progress_form_institution_input")
                     )
@@ -434,7 +428,7 @@ internal fun ProgressMaterialFormSection(
 
                 HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.35f))
 
-                // 입시 기관 아래에 자료 종류 통합
+                // 강좌 제공처 아래에 자료 종류 통합
                 Text(
                     text = when (materialType) {
                         MaterialType.COURSE -> tr("강좌 종류", "Course Kinds")
@@ -445,16 +439,60 @@ internal fun ProgressMaterialFormSection(
                     color = colorScheme.onSurface
                 )
 
+                val recommendedLinkedKinds = remember(linkedDraft, selectedPresets) {
+                    linkedDraft?.suggestedKinds.orEmpty().filter { it !in selectedPresets }
+                }
+                if (linkedDraft != null && recommendedLinkedKinds.isNotEmpty()) {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Text(
+                            text = tr("원본 기준 추천 종류 (눌러서 선택)", "Suggested from source (tap to apply)"),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colorScheme.onSurfaceVariant
+                        )
+                        FlowRow(
+                            horizontalArrangement = Arrangement.spacedBy(6.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            recommendedLinkedKinds.forEach { preset ->
+                                Surface(
+                                    shape = CircleShape,
+                                    color = colorScheme.secondaryContainer.copy(alpha = 0.7f),
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(CircleShape)
+                                        .clickable {
+                                            selectedPresets = selectedPresets + preset
+                                            validationMessage = null
+                                        }
+                                        .testTag("progress_linked_suggested_kind_${preset.name.lowercase()}")
+                                ) {
+                                    Row(
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                        verticalAlignment = Alignment.CenterVertically,
+                                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                                    ) {
+                                        Text(
+                                            text = "+ ${preset.localizedTitle(materialType, isKo)}",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                            color = colorScheme.onSecondaryContainer
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+
                 FlowRow(
                     modifier = Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
-                    MaterialKindPreset.entries.forEach { preset ->
+                    MaterialKindPreset.optionsFor(materialType).forEach { preset ->
                         val selected = preset in selectedPresets
                         ClothPillChip(
                             id = "progress_kind_pill_${preset.name}",
-                            text = if (isKo) preset.titleKo else preset.titleEn,
+                            text = preset.localizedTitle(materialType, isKo),
                             selected = selected,
                             onClick = {
                                 val nextPresets = if (selected) selectedPresets - preset else selectedPresets + preset
@@ -464,21 +502,11 @@ internal fun ProgressMaterialFormSection(
                                         MaterialKindPreset.N_JE in nextPresets
                                     if (supportsProb) {
                                         quickActionTargets = quickActionTargets + QuickProgressTarget.PROBLEM
-                                        if (MaterialKindPreset.MOCK_EXAM !in nextPresets && seriesConfig.unitPreset == EpisodeUnitPreset.ROUND_STEP) {
-                                            seriesConfig = seriesConfig.copy(unitPreset = EpisodeUnitPreset.PROBLEM)
-                                        }
                                     } else if (problemTotalCountInput.isBlank()) {
                                         quickActionTargets = quickActionTargets - QuickProgressTarget.PROBLEM
-                                        if (seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM) {
-                                            seriesConfig = seriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
-                                        }
                                     }
-
-                                    if (preset == MaterialKindPreset.MOCK_EXAM && !selected) {
-                                        seriesConfig = seriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
-                                        if (episodeCountInput.isNotBlank()) {
-                                            quickActionTargets = quickActionTargets + QuickProgressTarget.EPISODE
-                                        }
+                                    if (preset == MaterialKindPreset.MOCK_EXAM && !selected && episodeCountInput.isNotBlank()) {
+                                        quickActionTargets = quickActionTargets + QuickProgressTarget.EPISODE
                                     }
                                 }
                                 validationMessage = null
@@ -592,21 +620,7 @@ internal fun ProgressMaterialFormSection(
                         seriesConfig = seriesConfig,
                         onSeriesConfigChange = { nextCfg ->
                             val wasEnabled = seriesConfig.enabled
-                            val updatedCfg = if (!wasEnabled && nextCfg.enabled) {
-                                val seededPages = totalCountInput.toIntOrNull() ?: 0
-                                val seededProblems = problemTotalCountInput.toIntOrNull() ?: 0
-                                val updatedSeasons = nextCfg.seasons.mapIndexed { idx, s ->
-                                    if (idx == 0) {
-                                        s.copy(
-                                            pageCount = if (s.pageCount > 0) s.pageCount else seededPages,
-                                            problemCount = if (s.problemCount > 0) s.problemCount else seededProblems
-                                        )
-                                    } else s
-                                }
-                                nextCfg.copy(seasons = updatedSeasons)
-                            } else {
-                                nextCfg
-                            }
+                            val updatedCfg = nextCfg
                             seriesConfig = updatedCfg
                             if (!wasEnabled && updatedCfg.enabled) {
                                 val handlesProblemsViaSeason = materialType == MaterialType.BOOK && (
@@ -791,13 +805,13 @@ internal fun ProgressMaterialFormSection(
                 } else {
                     0
                 }
-                val hasValidSeries = seriesConfig.enabled && seriesConfig.totalUnitsCount > 0
+                val hasConfiguredSeries = seriesConfig.enabled && seriesConfig.activeSeasons.isNotEmpty()
                 val finalSeries = when {
-                    hasValidSeries -> seriesConfig
+                    hasConfiguredSeries -> seriesConfig
                     !seriesConfig.enabled && parsedEpisodes > 0 -> {
                         MaterialSeriesConfig(enabled = true).withSingleSeasonTotal(
                             parsedEpisodes,
-                            if (isKo) "시즌 1" else "Season 1"
+                            ""
                         )
                     }
                     else -> null
@@ -834,7 +848,7 @@ internal fun ProgressMaterialFormSection(
                     id = "",
                     materialType = materialType,
                     title = titleInput.trim(),
-                    titleLinkedSourceId = linkedDraft?.sourceItem?.id,
+                    titleLinkedSourceId = if (syncTitleWithSource) linkedDraft?.sourceItem?.id else null,
                     institution = institutionInput.trim(),
                     instructor = if (showInstructorField) instructorInput.trim() else "",
                     totalCount = finalTotalCount,
@@ -930,11 +944,18 @@ internal fun ProgressMaterialFormSection(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun LinkedDraftBannerCard(
     linkedDraft: LinkedMaterialDraft,
     isKo: Boolean,
     cardShape: Shape,
+    syncTitleWithSource: Boolean,
+    onToggleSyncTitle: (Boolean) -> Unit,
+    canImportInstructor: Boolean,
+    onImportInstructor: () -> Unit,
+    canImportScope: Boolean,
+    onImportScope: () -> Unit,
     onCancel: () -> Unit
 ) {
     val colorScheme = MaterialTheme.colorScheme
@@ -947,51 +968,134 @@ private fun LinkedDraftBannerCard(
         lift = 0.98f,
         verticalArrangement = Arrangement.Top
     ) {
-        Row(
+        Column(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 18.dp, vertical = 14.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
+            verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             Row(
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Link,
-                    contentDescription = null,
-                    tint = colorScheme.primary,
-                    modifier = Modifier.size(20.dp)
-                )
-                Spacer(modifier = Modifier.width(10.dp))
-                Column {
-                    Text(
-                        text = tr("연계 $targetLabel 추가", "Add Linked $targetLabel"),
-                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
-                        color = colorScheme.primary
+                Row(
+                    modifier = Modifier.weight(1f),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Link,
+                        contentDescription = null,
+                        tint = colorScheme.primary,
+                        modifier = Modifier.size(20.dp)
                     )
-                    Text(
-                        text = linkedDraft.sourceItem.title,
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colorScheme.onSurfaceVariant,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
+                    Spacer(modifier = Modifier.width(10.dp))
+                    Column {
+                        Text(
+                            text = tr("연계 $targetLabel 추가", "Add Linked $targetLabel"),
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                            color = colorScheme.primary
+                        )
+                        Text(
+                            text = linkedDraft.sourceItem.title,
+                            style = MaterialTheme.typography.bodySmall,
+                            color = colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onCancel,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("progress_cancel_linked_draft_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.Filled.Close,
+                        contentDescription = tr("연계 취소", "Cancel"),
+                        modifier = Modifier.size(16.dp)
                     )
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(tr("취소", "Cancel"))
                 }
             }
-            TextButton(
-                onClick = onCancel,
-                shape = CircleShape,
-                modifier = Modifier.testTag("progress_cancel_linked_draft_btn")
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
             ) {
-                Icon(
-                    imageVector = Icons.Filled.Close,
-                    contentDescription = tr("연계 취소", "Cancel"),
-                    modifier = Modifier.size(16.dp)
+                Text(
+                    text = tr("원본 제목과 자동 연동", "Sync title with source"),
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colorScheme.onSurfaceVariant
                 )
-                Spacer(modifier = Modifier.width(4.dp))
-                Text(tr("취소", "Cancel"))
+                Switch(
+                    checked = syncTitleWithSource,
+                    onCheckedChange = onToggleSyncTitle,
+                    modifier = Modifier.testTag("progress_linked_title_sync_switch")
+                )
+            }
+
+            if (canImportInstructor || canImportScope) {
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    if (canImportInstructor) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.primary.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onImportInstructor)
+                                .testTag("progress_linked_import_instructor_btn")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = tr(
+                                        "원본 강사 가져오기 (${linkedDraft.sourceItem.instructor})",
+                                        "Import instructor (${linkedDraft.sourceItem.instructor})"
+                                    ),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                    if (canImportScope) {
+                        Surface(
+                            shape = CircleShape,
+                            color = colorScheme.primary.copy(alpha = 0.12f),
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .clip(CircleShape)
+                                .clickable(onClick = onImportScope)
+                                .testTag("progress_linked_import_scope_btn")
+                        ) {
+                            Box(
+                                contentAlignment = Alignment.Center,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)
+                            ) {
+                                Text(
+                                    text = tr("원본 학습 범위 가져오기", "Import study scope"),
+                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                    color = colorScheme.primary,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+                }
             }
         }
     }

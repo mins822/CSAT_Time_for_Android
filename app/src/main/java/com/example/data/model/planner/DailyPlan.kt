@@ -65,9 +65,28 @@ data class DayTask(
     val entries: List<DayTaskEntry> = emptyList(),
     val chipColorHexes: Map<String, String> = emptyMap(),
     val chipColorTokenIds: Map<String, String> = emptyMap(),
-    val chipColorUserFixed: Set<String> = emptySet()
+    val chipColorUserFixed: Set<String> = emptySet(),
+    val targetAmount: Int = 0,
+    val targetUnit: String = "",
+    val targetMinutes: Int = 0,
+    val linkedRecordId: String? = null,
+    val memo: String = "",
+    val originRoutineId: Long? = null,
+    val isImportant: Boolean = false
 ) {
-    val isBlank: Boolean get() = category.isBlank() && task.isBlank() && !done && entries.isEmpty()
+    val isBlank: Boolean
+        get() = category.isBlank() &&
+            task.isBlank() &&
+            !done &&
+            !isImportant &&
+            entries.isEmpty() &&
+            targetAmount <= 0 &&
+            targetMinutes <= 0 &&
+            linkedRecordId.isNullOrBlank() &&
+            memo.isBlank()
+
+    val hasExtendedMeta: Boolean
+        get() = targetAmount > 0 || targetMinutes > 0 || !linkedRecordId.isNullOrBlank() || memo.isNotBlank()
 }
 
 /**
@@ -100,7 +119,8 @@ data class StudyBlock(
     val done: Boolean = false,
     val entry: DayTaskEntry? = null,
     val colorTokenId: String? = null,
-    val isUserFixedColor: Boolean = false
+    val isUserFixedColor: Boolean = false,
+    val originRoutineId: Long? = null
 ) {
     val chipKey: String get() = "${taskId}::${chipIndex}"
     val endCellExclusive: Int get() = (startCell + lengthCells).coerceAtMost(DayPlan.GRID_SIZE)
@@ -153,6 +173,31 @@ data class DayPlan(
     /** 배정된 블록 칸 수 합계 × 10분 */
     val studyMinutes: Int
         get() = blocks.sumOf { it.lengthCells.coerceAtLeast(0) } * MINUTES_PER_CELL
+
+    /** 실제 내용이 입력된 할 일 목록 */
+    val nonBlankTasks: List<DayTask>
+        get() = tasks.filter { !it.isBlank }
+
+    val nonBlankTaskCount: Int
+        get() = nonBlankTasks.size
+
+    val completedTaskCount: Int
+        get() = nonBlankTasks.count { it.done }
+
+    /** 일일 항목 중 별표(중요 일정)가 켜진 항목이 1건 이상 있는지 여부 */
+    val hasImportantTask: Boolean
+        get() = tasks.any { it.isImportant && (!it.category.isBlank() || !it.task.isBlank() || it.isImportant) }
+
+    /**
+     * 일일 플랜 달성률 (체크된 할 일 ÷ 전체 할 일 × 100).
+     * 할 일이 0건이면 null을 반환해 달성률 표시를 숨깁니다.
+     */
+    val achievementPercent: Int?
+        get() {
+            val total = nonBlankTaskCount
+            if (total <= 0) return null
+            return ((completedTaskCount * 100f) / total.toFloat()).toInt().coerceIn(0, 100)
+        }
 
     fun minutesForChip(chipKey: String): Int =
         blocks.filter { it.chipKey == chipKey }.sumOf { it.lengthCells.coerceAtLeast(0) } * MINUTES_PER_CELL
@@ -292,6 +337,13 @@ data class DayPlan(
                 if (t.chipColorUserFixed.isNotEmpty()) {
                     obj.put("uSet", JSONArray(t.chipColorUserFixed.filter { it.isNotBlank() }))
                 }
+                if (t.targetAmount > 0) obj.put("ta", t.targetAmount)
+                if (t.targetUnit.isNotBlank()) obj.put("tu", t.targetUnit)
+                if (t.targetMinutes > 0) obj.put("tm", t.targetMinutes)
+                t.linkedRecordId?.takeIf { it.isNotBlank() }?.let { obj.put("lr", it) }
+                if (t.memo.isNotBlank()) obj.put("m", t.memo)
+                t.originRoutineId?.let { obj.put("ori", it) }
+                if (t.isImportant) obj.put("imp", true)
                 arr.put(obj)
             }
             return arr.toString()
@@ -345,6 +397,7 @@ data class DayPlan(
                     } else {
                         emptySet()
                     }
+                    val originRoutineId = if (o.has("ori") && !o.isNull("ori")) o.optLong("ori", -1L).takeIf { it > 0L } else null
                     DayTask(
                         id = o.optString("i", ""),
                         category = o.optString("c", ""),
@@ -353,7 +406,14 @@ data class DayPlan(
                         entries = entries,
                         chipColorHexes = cMap,
                         chipColorTokenIds = tMap,
-                        chipColorUserFixed = uSet
+                        chipColorUserFixed = uSet,
+                        targetAmount = o.optInt("ta", 0).coerceAtLeast(0),
+                        targetUnit = o.optString("tu", ""),
+                        targetMinutes = o.optInt("tm", 0).coerceAtLeast(0),
+                        linkedRecordId = o.optString("lr", "").takeIf { it.isNotBlank() },
+                        memo = o.optString("m", ""),
+                        originRoutineId = originRoutineId,
+                        isImportant = o.optBoolean("imp", false)
                     )
                 }
             }.getOrDefault(emptyList())
@@ -380,6 +440,7 @@ data class DayPlan(
                 b.colorTokenId?.takeIf { it.isNotBlank() }?.let { obj.put("colTok", it) }
                 if (b.isUserFixedColor) obj.put("colFix", true)
                 b.entry?.let { obj.put("e", encodeTaskEntry(it)) }
+                b.originRoutineId?.let { obj.put("ori", it) }
                 arr.put(obj)
             }
             return arr.toString()
@@ -398,6 +459,7 @@ data class DayPlan(
                         if (id.isEmpty() || start !in 0 until GRID_SIZE || len <= 0) continue
                         val safeLen = len.coerceAtMost(GRID_SIZE - start)
                         val entryObj = o.optJSONObject("e")
+                        val originRoutineId = if (o.has("ori") && !o.isNull("ori")) o.optLong("ori", -1L).takeIf { it > 0L } else null
                         add(
                             StudyBlock(
                                 id = id,
@@ -411,7 +473,8 @@ data class DayPlan(
                                 done = o.optBoolean("done", false),
                                 entry = entryObj?.let(::decodeTaskEntry),
                                 colorTokenId = o.optString("colTok", "").takeIf { it.isNotBlank() },
-                                isUserFixedColor = o.optBoolean("colFix", false)
+                                isUserFixedColor = o.optBoolean("colFix", false),
+                                originRoutineId = originRoutineId
                             )
                         )
                     }

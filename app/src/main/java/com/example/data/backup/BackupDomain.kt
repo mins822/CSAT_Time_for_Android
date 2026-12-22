@@ -2,6 +2,7 @@ package com.example.data.backup
 
 import android.content.Context
 import android.content.SharedPreferences
+import com.example.data.local.AnnualStudyPlanDao
 import com.example.data.local.AppDatabase
 import com.example.data.local.DailyPlanDao
 import com.example.data.local.PlannerItemDao
@@ -37,6 +38,7 @@ class BackupContext(
     val soundDao: SoundDao get() = db.soundDao()
     val subjectDao: SubjectManagementDao get() = db.subjectManagementDao()
     val plannerDao: PlannerItemDao get() = db.plannerItemDao()
+    val annualStudyPlanDao: AnnualStudyPlanDao get() = db.annualStudyPlanDao()
     val weeklyRoutineDao: WeeklyRoutineDao get() = db.weeklyRoutineDao()
     val dailyPlanDao: DailyPlanDao get() = db.dailyPlanDao()
 
@@ -87,6 +89,7 @@ class RestoreContext(
     val soundDao: SoundDao get() = db.soundDao()
     val subjectDao: SubjectManagementDao get() = db.subjectManagementDao()
     val plannerDao: PlannerItemDao get() = db.plannerItemDao()
+    val annualStudyPlanDao: AnnualStudyPlanDao get() = db.annualStudyPlanDao()
     val weeklyRoutineDao: WeeklyRoutineDao get() = db.weeklyRoutineDao()
     val dailyPlanDao: DailyPlanDao get() = db.dailyPlanDao()
 

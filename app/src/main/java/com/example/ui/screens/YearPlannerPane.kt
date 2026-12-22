@@ -1,5 +1,6 @@
 package com.example.ui.screens
 
+import android.widget.Toast
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -30,14 +31,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -50,21 +52,31 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
+import com.example.data.model.planner.AnnualPlanLevel
+import com.example.data.model.planner.AnnualStudyPlanEntity
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
+import com.example.data.model.planner.buildAnnualCalendarDateMarkers
 import com.example.ui.components.AppDesignDimensions
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.fadingHorizontalScrollEdges
 import com.example.ui.features.planner.YearPlannerViewModel
 import com.example.ui.theme.ClothTier
 import com.example.ui.theme.FadeEdgeTokens
+import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import kotlinx.coroutines.launch
 
+private data class AnnualPlanEditorRequest(
+    val planLevel: String,
+    val initialMonth: Int?,
+    val existingPlan: AnnualStudyPlanEntity?
+)
+
 /**
  * 연간 플래너(Year Planner) 통합 패널.
+ * - A. 연간 목표 (상단) + B. 월별 학습 계획 + C. 12개월 주요 일정 캘린더 + D. 일일·주간 연결
  * - `StudyPlanPane` 내부 YEAR 모드 및 독립 `YearPlannerActivity` 양쪽에서 재사용됩니다.
- * - FAB 대신 컨트롤 카드의 pill 버튼 3개(`새 일정`, `중요 일정`, `오늘`)를 제공합니다.
  * - 12개 월 카드를 모두 ClothLift로 렌더링하며 현재 월은 강한 상승, 나머지 월은 1/4 상승을 적용합니다.
  */
 @Composable
@@ -75,16 +87,45 @@ internal fun YearPlannerPane(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val plannerRepository = remember(context) { AppContainer.get(context).plannerRepository }
+    val appContainer = remember(context) { AppContainer.get(context) }
     val viewModel: YearPlannerViewModel = viewModel(
         key = "year_planner",
-        factory = YearPlannerViewModel.Factory(plannerRepository)
+        factory = YearPlannerViewModel.Factory(
+            repository = appContainer.plannerRepository,
+            annualStudyPlanRepository = appContainer.annualStudyPlanRepository,
+            weeklyRoutineRepository = appContainer.weeklyRoutineRepository
+        )
     )
 
+    val isKo = isKoreanLocale()
     val selectedYear by viewModel.selectedYear.collectAsStateWithLifecycle()
     val plannerItems by viewModel.plannerItems.collectAsStateWithLifecycle()
+    val annualPlans by viewModel.annualPlans.collectAsStateWithLifecycle()
+    val annualMilestones by viewModel.annualMilestones.collectAsStateWithLifecycle()
+    val weeklyRoutines by viewModel.weeklyRoutines.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
+
+    val allSubjects by appContainer.subjectRepository.allSubjects.collectAsStateWithLifecycle(initialValue = emptyList())
+    val allMaterials by appContainer.progressRepository.materials.collectAsStateWithLifecycle()
+    val allLearningRecords by appContainer.subjectRepository.allLearningRecords.collectAsStateWithLifecycle(initialValue = emptyList())
+
+    val subjectChoices = remember(allSubjects) {
+        allSubjects
+            .filter { it.isActive && it.effectiveName.isNotBlank() }
+            .map { AnnualPlanSubjectChoice(id = it.id, name = it.effectiveName.trim()) }
+    }
+    val materialChoices = remember(allMaterials) {
+        allMaterials
+            .filter { it.title.isNotBlank() }
+            .map {
+                AnnualPlanMaterialChoice(
+                    id = it.id,
+                    title = it.title.trim(),
+                    subjectIds = it.selectedSubjectIds
+                )
+            }
+    }
 
     val coroutineScope = rememberCoroutineScope()
     val today by rememberCurrentPlannerDate()
@@ -92,12 +133,48 @@ internal fun YearPlannerPane(
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialTargetIndex)
     BindScrollToClothTracker(listState.isScrollInProgress)
 
+    var todayScrollTrigger by remember { mutableIntStateOf(0) }
+    var selectedMonthlyTab by rememberSaveable(selectedYear) {
+        mutableIntStateOf(if (selectedYear == today.year) today.month else 1)
+    }
+
     var editingDate by remember { mutableStateOf<PlannerDate?>(null) }
     var editingItem by remember { mutableStateOf<PlannerItem?>(null) }
+    var annualEditorRequest by remember { mutableStateOf<AnnualPlanEditorRequest?>(null) }
+    var linkingRoutinePlan by remember { mutableStateOf<AnnualStudyPlanEntity?>(null) }
 
     val plansByMonth = remember(plannerItems) {
         plannerItems.groupBy { it.month }
             .mapValues { (_, items) -> items.associateBy { it.day } }
+    }
+    val annualGoals = remember(annualPlans) {
+        annualPlans.filter { it.isAnnualGoal }
+    }
+    val annualGoalsById = remember(annualGoals) {
+        annualGoals.associateBy { it.id }
+    }
+    val monthlyPlans = remember(annualPlans) {
+        annualPlans.filter { it.isMonthlyPlan }
+    }
+    val monthlyPlansByMonth = remember(monthlyPlans) {
+        monthlyPlans.groupBy { (it.targetMonth ?: 1).coerceIn(1, 12) }
+    }
+    val monthlyPlansByParentId = remember(monthlyPlans) {
+        monthlyPlans.filter { !it.parentPlanId.isNullOrBlank() }.groupBy { it.parentPlanId!! }
+    }
+    val milestonesByPlanId = remember(annualMilestones) {
+        annualMilestones.groupBy { it.planId }
+    }
+    val routinesByAnnualPlanId = remember(weeklyRoutines) {
+        weeklyRoutines.filter { !it.linkedAnnualPlanId.isNullOrBlank() }.groupBy { it.linkedAnnualPlanId!! }
+    }
+    val annualDateMarkers = remember(selectedYear, annualPlans, annualMilestones, isKo) {
+        buildAnnualCalendarDateMarkers(
+            year = selectedYear,
+            plans = annualPlans,
+            milestones = annualMilestones,
+            isKo = isKo
+        )
     }
 
     val months = remember { (1..12).toList() }
@@ -125,6 +202,8 @@ internal fun YearPlannerPane(
     val viewportHeight = remember(screenHeightDp) {
         (screenHeightDp.dp - 98.dp - 250.dp).coerceIn(420.dp, 760.dp)
     }
+
+    val routineLinkedToast = tr("주간 루틴에 연결되었습니다.", "Linked to Weekly Routine.")
 
     Column(
         modifier = modifier.fillMaxWidth(),
@@ -203,8 +282,8 @@ internal fun YearPlannerPane(
 
                     Text(
                         text = tr(
-                            "등록 일정 ${plannerItems.size}건",
-                            "${plannerItems.size} plans"
+                            "목표 ${annualGoals.size} · 일정 ${plannerItems.size}",
+                            "${annualGoals.size} goals · ${plannerItems.size} events"
                         ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -276,6 +355,8 @@ internal fun YearPlannerPane(
                     OutlinedButton(
                         onClick = {
                             val now = PlannerDate.today()
+                            selectedMonthlyTab = now.month
+                            todayScrollTrigger++
                             if (now.year == selectedYear) {
                                 coroutineScope.launch {
                                     listState.animateScrollToItem(yearPlannerTargetIndex(selectedYear, now))
@@ -308,14 +389,95 @@ internal fun YearPlannerPane(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("독립 창", "Open Window"), maxLines = 1)
+                            Text(tr("전체 화면", "Full Screen"), maxLines = 1)
                         }
                     }
                 }
             }
         }
 
-        // 2. 월 열 가로 스크롤 영역 (Pane 실제 폭 기반 열 수 계산 + 유한 뷰포트 높이)
+        // 2. A. 연간 목표 섹션 (상단 배치)
+        AnnualGoalsSection(
+            year = selectedYear,
+            annualGoals = annualGoals,
+            monthlyPlansByParentId = monthlyPlansByParentId,
+            milestonesByPlanId = milestonesByPlanId,
+            learningRecords = allLearningRecords,
+            contentHorizontalPadding = contentHorizontalPadding,
+            onAddGoal = {
+                annualEditorRequest = AnnualPlanEditorRequest(
+                    planLevel = AnnualPlanLevel.ANNUAL_GOAL,
+                    initialMonth = null,
+                    existingPlan = null
+                )
+            },
+            onEditGoal = { goal ->
+                annualEditorRequest = AnnualPlanEditorRequest(
+                    planLevel = AnnualPlanLevel.ANNUAL_GOAL,
+                    initialMonth = null,
+                    existingPlan = goal
+                )
+            },
+            onToggleMilestone = viewModel::toggleMilestoneCompleted,
+            onOpenDayPlanner = onOpenDayPlanner
+        )
+
+        // 3. B. 월별 학습 계획 섹션
+        MonthlyPlansSection(
+            year = selectedYear,
+            selectedMonth = selectedMonthlyTab,
+            onSelectMonth = { m ->
+                selectedMonthlyTab = m
+                coroutineScope.launch {
+                    listState.animateScrollToItem((m - 1).coerceIn(0, 11))
+                }
+            },
+            monthlyPlansByMonth = monthlyPlansByMonth,
+            annualGoalsById = annualGoalsById,
+            milestonesByPlanId = milestonesByPlanId,
+            learningRecords = allLearningRecords,
+            routinesByAnnualPlanId = routinesByAnnualPlanId,
+            monthPlannerItems = plansByMonth[selectedMonthlyTab].orEmpty(),
+            contentHorizontalPadding = contentHorizontalPadding,
+            onAddMonthlyPlan = { m ->
+                annualEditorRequest = AnnualPlanEditorRequest(
+                    planLevel = AnnualPlanLevel.MONTHLY_PLAN,
+                    initialMonth = m,
+                    existingPlan = null
+                )
+            },
+            onEditMonthlyPlan = { plan ->
+                annualEditorRequest = AnnualPlanEditorRequest(
+                    planLevel = AnnualPlanLevel.MONTHLY_PLAN,
+                    initialMonth = plan.targetMonth,
+                    existingPlan = plan
+                )
+            },
+            onToggleMilestone = viewModel::toggleMilestoneCompleted,
+            onLinkRoutine = { plan -> linkingRoutinePlan = plan },
+            onOpenDayPlanner = onOpenDayPlanner
+        )
+
+        // 4. C. 주요 일정 (12개월 가로 달력 영역)
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = contentHorizontalPadding.coerceAtLeast(16.dp)),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Text(
+                text = tr("주요 일정 · 연간 달력", "Key Events · Yearly Calendar"),
+                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Text(
+                text = tr("길게 눌러 일정 편집", "Long-press to edit"),
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -367,6 +529,8 @@ internal fun YearPlannerPane(
                         columnWidth = columnWidth,
                         isCurrentMonth = isCurrentMonth,
                         today = today,
+                        todayScrollTrigger = todayScrollTrigger,
+                        annualDateMarkers = annualDateMarkers[month].orEmpty(),
                         onDateTap = { date, existing ->
                             if (onOpenDayPlanner != null) {
                                 onOpenDayPlanner(date)
@@ -422,6 +586,61 @@ internal fun YearPlannerPane(
                     editingItem = null
                 }
             }
+        )
+    }
+
+    val editorReq = annualEditorRequest
+    if (editorReq != null) {
+        val existingMilestones = editorReq.existingPlan?.id?.let { milestonesByPlanId[it] }.orEmpty()
+        AnnualPlanEditorDialog(
+            year = selectedYear,
+            planLevel = editorReq.planLevel,
+            initialMonth = editorReq.initialMonth,
+            initialPlan = editorReq.existingPlan,
+            initialMilestones = existingMilestones,
+            annualGoals = annualGoals,
+            subjects = subjectChoices,
+            materials = materialChoices,
+            isSaving = isSaving,
+            onDismiss = { annualEditorRequest = null },
+            onSave = { planEntity, milestones ->
+                viewModel.saveAnnualPlanWithMilestones(planEntity, milestones) {
+                    annualEditorRequest = null
+                }
+            },
+            onDelete = editorReq.existingPlan?.let { existing ->
+                {
+                    viewModel.deleteAnnualPlan(existing.id) {
+                        annualEditorRequest = null
+                    }
+                }
+            }
+        )
+    }
+
+    val routineLinkTarget = linkingRoutinePlan
+    if (routineLinkTarget != null) {
+        LinkMonthlyPlanToRoutineDialog(
+            plan = routineLinkTarget,
+            routines = weeklyRoutines,
+            onToggleLink = { routine ->
+                viewModel.toggleRoutineLinkToAnnualPlan(routine, routineLinkTarget.id)
+            },
+            onCreateLinkedRoutine = { content, dow, sh, sm, eh, em ->
+                viewModel.createLinkedWeeklyRoutine(
+                    annualPlanId = routineLinkTarget.id,
+                    content = content,
+                    dayOfWeek = dow,
+                    startHour = sh,
+                    startMinute = sm,
+                    endHour = eh,
+                    endMinute = em,
+                    onSuccess = {
+                        Toast.makeText(context, routineLinkedToast, Toast.LENGTH_SHORT).show()
+                    }
+                )
+            },
+            onDismiss = { linkingRoutinePlan = null }
         )
     }
 }

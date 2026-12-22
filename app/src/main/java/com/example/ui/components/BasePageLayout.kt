@@ -171,7 +171,10 @@ fun BasePageLayout(
         Box(
             modifier = modifier
                 .fillMaxSize()
-                .padding(innerPadding),
+                .windowInsetsPadding(WindowInsets.displayCutout.only(WindowInsetsSides.Horizontal))
+                .padding(innerPadding)
+                .consumeWindowInsets(innerPadding)
+                .imePadding(),
             contentAlignment = Alignment.TopCenter
         ) {
             Box(

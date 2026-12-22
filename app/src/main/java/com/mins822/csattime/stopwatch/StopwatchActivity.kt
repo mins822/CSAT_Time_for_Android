@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import com.example.ui.AllServicesActivityLauncher
@@ -22,6 +23,7 @@ class StopwatchActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { false }
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         applyPlanContextFromIntent(intent)
         setContent {

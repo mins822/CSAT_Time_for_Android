@@ -243,13 +243,13 @@ internal fun ProgressMaterialDetailPane(
         } else {
             0
         }
-        val hasValidSeries = editSeriesConfig.enabled && editSeriesConfig.totalUnitsCount > 0
+        val hasConfiguredSeries = editSeriesConfig.enabled && editSeriesConfig.activeSeasons.isNotEmpty()
         val finalSeries = when {
-            hasValidSeries -> editSeriesConfig
+            hasConfiguredSeries -> editSeriesConfig
             !editSeriesConfig.enabled && parsedEpisodes > 0 -> {
                 MaterialSeriesConfig(enabled = true).withSingleSeasonTotal(
                     parsedEpisodes,
-                    if (isKo) "시즌 1" else "Season 1"
+                    ""
                 )
             }
             else -> null
@@ -450,26 +450,39 @@ internal fun ProgressMaterialDetailPane(
                             )
                         }
                         val headerSeriesCfg = material.seriesConfig
-                        if (material.hasSeriesProgress && headerSeriesCfg != null) {
-                            val totalFormatted = headerSeriesCfg.formatTotalCountText(
-                                isKo = isKo,
-                                materialType = material.materialType
-                            )
-                            val activeSeasonName = headerSeriesCfg.currentActiveSeason()?.name?.trim().orEmpty()
-                            val headerSeriesBadge = when {
-                                headerSeriesCfg.activeSeasons.size > 1 && activeSeasonName.isNotEmpty() ->
-                                    tr(
-                                        "시즌 ${headerSeriesCfg.activeSeasons.size} ($activeSeasonName) · $totalFormatted",
-                                        "${headerSeriesCfg.activeSeasons.size}S ($activeSeasonName) · $totalFormatted"
-                                    )
-                                headerSeriesCfg.activeSeasons.size > 1 ->
-                                    tr(
-                                        "시즌 ${headerSeriesCfg.activeSeasons.size} · $totalFormatted",
-                                        "${headerSeriesCfg.activeSeasons.size}S · $totalFormatted"
-                                    )
-                                activeSeasonName.isNotEmpty() -> "$activeSeasonName · $totalFormatted"
-                                else -> totalFormatted
+                        if (material.hasSeriesConfigured && headerSeriesCfg != null) {
+                            val totalFormatted = if (headerSeriesCfg.totalUnitsCount > 0) {
+                                headerSeriesCfg.formatTotalCountText(
+                                    isKo = isKo,
+                                    materialType = material.materialType
+                                )
+                            } else {
+                                ""
                             }
+                            val activeSeasonName = headerSeriesCfg.currentActiveSeason()?.name?.trim().orEmpty()
+                            val headerSeriesBadge = buildList {
+                                if (headerSeriesCfg.activeSeasons.size > 1) {
+                                    add(
+                                        if (activeSeasonName.isNotEmpty()) {
+                                            tr(
+                                                "시즌 ${headerSeriesCfg.activeSeasons.size} ($activeSeasonName)",
+                                                "${headerSeriesCfg.activeSeasons.size}S ($activeSeasonName)"
+                                            )
+                                        } else {
+                                            tr(
+                                                "시즌 ${headerSeriesCfg.activeSeasons.size}",
+                                                "${headerSeriesCfg.activeSeasons.size}S"
+                                            )
+                                        }
+                                    )
+                                } else if (activeSeasonName.isNotEmpty()) {
+                                    add(activeSeasonName)
+                                }
+                                if (totalFormatted.isNotEmpty()) {
+                                    add(totalFormatted)
+                                }
+                            }.joinToString(" · ")
+                            if (headerSeriesBadge.isNotEmpty()) {
                             Surface(
                                 shape = CircleShape,
                                 color = colorScheme.tertiaryContainer.copy(alpha = 0.72f)
@@ -491,6 +504,7 @@ internal fun ProgressMaterialDetailPane(
                                         color = colorScheme.onTertiaryContainer
                                     )
                                 }
+                            }
                             }
                         }
                         if (linkedItems.isNotEmpty()) {
@@ -536,7 +550,7 @@ internal fun ProgressMaterialDetailPane(
                                         color = colorScheme.primaryContainer.copy(alpha = 0.5f)
                                     ) {
                                         Text(
-                                            text = if (isKo) preset.titleKo else preset.titleEn,
+                                            text = preset.localizedTitle(material.materialType, isKo),
                                             style = MaterialTheme.typography.labelMedium,
                                             color = colorScheme.onPrimaryContainer,
                                             modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
@@ -565,7 +579,7 @@ internal fun ProgressMaterialDetailPane(
 
         if (!isEditMode) {
             val seriesCfg = material.seriesConfig
-            val hasActiveSeries = seriesCfg != null && seriesCfg.enabled && seriesCfg.totalUnitsCount > 0
+            val hasActiveSeries = seriesCfg != null && seriesCfg.enabled && seriesCfg.activeSeasons.isNotEmpty()
             val isProblemUnitSeries = material.isProblemTrackingHandledBySeasons || (
                 material.materialType == MaterialType.BOOK &&
                     hasActiveSeries && (
@@ -767,35 +781,35 @@ internal fun ProgressMaterialDetailPane(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = if (material.materialType == MaterialType.COURSE) {
-                                        tr("시즌별 진도", "Season Progress")
-                                    } else {
-                                        tr("시즌 · 호 진도", "Season & Issue Progress")
-                                    },
+                                    text = tr("시즌별 진도", "Season Progress"),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = colorScheme.onSurface
                                 )
-                                val overallRatio = seriesCfg.formatProgressRatio(
-                                    completed = seriesCfg.completedUnitsCount,
-                                    total = seriesCfg.totalUnitsCount,
-                                    isKo = isKo,
-                                    materialType = material.materialType
-                                )
+                                if (seriesCfg.totalUnitsCount > 0) {
+                                    val overallRatio = seriesCfg.formatProgressRatio(
+                                        completed = seriesCfg.completedUnitsCount,
+                                        total = seriesCfg.totalUnitsCount,
+                                        isKo = isKo,
+                                        materialType = material.materialType
+                                    )
+                                    Text(
+                                        text = overallRatio,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSurfaceVariant
+                                    )
+                                }
+                            }
+                            if (seriesCfg.totalUnitsCount > 0) {
                                 Text(
-                                    text = overallRatio,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colorScheme.onSurfaceVariant
+                                    text = "${seriesCfg.seriesProgressPercent}%",
+                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                    color = colorScheme.primary
                                 )
                             }
-                            Text(
-                                text = "${seriesCfg.seriesProgressPercent}%",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = colorScheme.primary
-                            )
                         }
 
                         val isDarkDetail = colorScheme.background.luminance() < 0.5f
-                        seriesCfg.activeSeasons.forEachIndexed { index, season ->
+                        seriesCfg.activeSeasons.forEach { season ->
                             Surface(
                                 shape = RoundedCornerShape(22.dp),
                                 color = if (isDarkDetail) Color.White.copy(alpha = 0.05f) else Color.Black.copy(alpha = 0.035f),
@@ -814,54 +828,57 @@ internal fun ProgressMaterialDetailPane(
                                         horizontalArrangement = Arrangement.SpaceBetween,
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
+                                        // 시즌명이 비어 있으면 빈 자리 유지 (임의 문자열 치환 금지)
                                         Text(
-                                            text = season.name.ifBlank {
-                                                tr("시즌 ${index + 1}", "Season ${index + 1}")
-                                            },
+                                            text = season.name,
                                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
                                             color = colorScheme.onSurface
                                         )
-                                        Text(
-                                            text = "${seriesCfg.formatProgressRatio(season.completedCount, season.safeTotalUnits, isKo, material.materialType)} · ${season.progressPercent}%",
-                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                            color = colorScheme.primary
-                                        )
+                                        if (season.hasTotalUnits) {
+                                            Text(
+                                                text = "${seriesCfg.formatProgressRatio(season.completedCount, season.safeTotalUnits, isKo, material.materialType)} · ${season.progressPercent}%",
+                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                color = colorScheme.primary
+                                            )
+                                        }
                                     }
 
-                                    LinearProgressIndicator(
-                                        progress = { season.progressPercent / 100f },
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .height(6.dp)
-                                            .clip(CircleShape)
-                                            .testTag("progress_detail_season_bar_${season.id}")
-                                    )
+                                    if (season.hasTotalUnits) {
+                                        LinearProgressIndicator(
+                                            progress = { season.progressPercent / 100f },
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(6.dp)
+                                                .clip(CircleShape)
+                                                .testTag("progress_detail_season_bar_${season.id}")
+                                        )
 
-                                    Row(
-                                        modifier = Modifier.fillMaxWidth(),
-                                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                    ) {
-                                        OutlinedButton(
-                                            onClick = { onIncrementSeasonProgress(material.id, season.id, -1) },
-                                            enabled = season.completedCount > 0,
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("progress_detail_season_minus_${season.id}")
+                                        Row(
+                                            modifier = Modifier.fillMaxWidth(),
+                                            horizontalArrangement = Arrangement.spacedBy(8.dp)
                                         ) {
-                                            Text("-1 $epUnit")
-                                        }
-                                        Button(
-                                            onClick = { onIncrementSeasonProgress(material.id, season.id, 1) },
-                                            enabled = season.completedCount < season.safeTotalUnits,
-                                            shape = CircleShape,
-                                            modifier = Modifier
-                                                .weight(1f)
-                                                .heightIn(min = 48.dp)
-                                                .testTag("progress_detail_season_plus_${season.id}")
-                                        ) {
-                                            Text("+1 $epUnit")
+                                            OutlinedButton(
+                                                onClick = { onIncrementSeasonProgress(material.id, season.id, -1) },
+                                                enabled = season.completedCount > 0,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("progress_detail_season_minus_${season.id}")
+                                            ) {
+                                                Text("-1 $epUnit")
+                                            }
+                                            Button(
+                                                onClick = { onIncrementSeasonProgress(material.id, season.id, 1) },
+                                                enabled = season.completedCount < season.safeTotalUnits,
+                                                shape = CircleShape,
+                                                modifier = Modifier
+                                                    .weight(1f)
+                                                    .heightIn(min = 48.dp)
+                                                    .testTag("progress_detail_season_plus_${season.id}")
+                                            ) {
+                                                Text("+1 $epUnit")
+                                            }
                                         }
                                     }
                                 }
@@ -1357,7 +1374,8 @@ internal fun ProgressMaterialDetailPane(
                             id = "progress_detail_edit_institution",
                             value = editInstitution,
                             onValueChange = { editInstitution = it },
-                            label = tr("입시 기관", "Institution"),
+                            label = tr("강좌 제공처", "Course Provider"),
+                            placeholder = tr("예: 메가스터디, 대성마이맥, 시대인재, EBS", "e.g. Megastudy, Daesung, EBS"),
                             suggestions = editInstitutionSuggestions
                         )
 
@@ -1374,7 +1392,7 @@ internal fun ProgressMaterialDetailPane(
 
                     HorizontalDivider(color = colorScheme.outlineVariant.copy(alpha = 0.3f))
 
-                    // 입시 기관 아래에 강좌 / 교재 종류 통합
+                    // 강좌 제공처 아래에 강좌 / 교재 종류 통합
                     Text(
                         text = tr("${typeLabel} 종류", "$typeLabel Kinds"),
                         style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
@@ -1384,11 +1402,11 @@ internal fun ProgressMaterialDetailPane(
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                         verticalArrangement = Arrangement.spacedBy(8.dp)
                     ) {
-                        MaterialKindPreset.entries.forEach { preset ->
+                        MaterialKindPreset.optionsFor(material.materialType).forEach { preset ->
                             val selected = preset in editPresets
                             ClothPillChip(
                                 id = "detail_edit_kind_${preset.name}",
-                                text = if (isKo) preset.titleKo else preset.titleEn,
+                                text = preset.localizedTitle(material.materialType, isKo),
                                 selected = selected,
                                 onClick = {
                                     val nextPresets = if (selected) editPresets - preset else editPresets + preset
@@ -1398,21 +1416,12 @@ internal fun ProgressMaterialDetailPane(
                                             MaterialKindPreset.N_JE in nextPresets
                                         if (supportsProb) {
                                             editQuickTargets = editQuickTargets + QuickProgressTarget.PROBLEM
-                                            if (MaterialKindPreset.MOCK_EXAM !in nextPresets && editSeriesConfig.unitPreset == EpisodeUnitPreset.ROUND_STEP) {
-                                                editSeriesConfig = editSeriesConfig.copy(unitPreset = EpisodeUnitPreset.PROBLEM)
-                                            }
                                         } else if (editProblemTotal.isBlank() && (editProblemCompleted.toIntOrNull() ?: 0) == 0) {
                                             editQuickTargets = editQuickTargets - QuickProgressTarget.PROBLEM
-                                            if (editSeriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM) {
-                                                editSeriesConfig = editSeriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
-                                            }
                                         }
 
-                                        if (preset == MaterialKindPreset.MOCK_EXAM && !selected) {
-                                            editSeriesConfig = editSeriesConfig.copy(unitPreset = EpisodeUnitPreset.ROUND_STEP)
-                                            if (editEpisodeCount.isNotBlank()) {
-                                                editQuickTargets = editQuickTargets + QuickProgressTarget.EPISODE
-                                            }
+                                        if (preset == MaterialKindPreset.MOCK_EXAM && !selected && editEpisodeCount.isNotBlank()) {
+                                            editQuickTargets = editQuickTargets + QuickProgressTarget.EPISODE
                                         }
                                     }
                                 }
@@ -1527,21 +1536,7 @@ internal fun ProgressMaterialDetailPane(
                         seriesConfig = editSeriesConfig,
                         onSeriesConfigChange = { nextCfg ->
                             val wasEnabled = editSeriesConfig.enabled
-                            val updatedCfg = if (!wasEnabled && nextCfg.enabled) {
-                                val seededPages = editTotalCount.toIntOrNull() ?: 0
-                                val seededProblems = editProblemTotal.toIntOrNull() ?: 0
-                                val updatedSeasons = nextCfg.seasons.mapIndexed { idx, s ->
-                                    if (idx == 0) {
-                                        s.copy(
-                                            pageCount = if (s.pageCount > 0) s.pageCount else seededPages,
-                                            problemCount = if (s.problemCount > 0) s.problemCount else seededProblems
-                                        )
-                                    } else s
-                                }
-                                nextCfg.copy(seasons = updatedSeasons)
-                            } else {
-                                nextCfg
-                            }
+                            val updatedCfg = nextCfg
                             editSeriesConfig = updatedCfg
                             if (!wasEnabled && updatedCfg.enabled) {
                                 val handlesProblemsViaSeason = material.materialType == MaterialType.BOOK && (

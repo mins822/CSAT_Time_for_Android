@@ -98,7 +98,8 @@ class AppDatabaseMigrationTest {
                 AppDatabase.MIGRATION_19_20,
                 AppDatabase.MIGRATION_20_21,
                 AppDatabase.MIGRATION_21_22,
-                AppDatabase.MIGRATION_22_23
+                AppDatabase.MIGRATION_22_23,
+                AppDatabase.MIGRATION_23_24
             )
             .allowMainThreadQueries()
             .build()
@@ -192,7 +193,7 @@ class AppDatabaseMigrationTest {
 
         // MIGRATION_17_18 + MIGRATION_18_19 실행
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
             .allowMainThreadQueries()
             .build()
 
@@ -290,7 +291,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
+            .addMigrations(AppDatabase.MIGRATION_17_18, AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
             .allowMainThreadQueries()
             .build()
 
@@ -358,7 +359,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
+            .addMigrations(AppDatabase.MIGRATION_18_19, AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
             .allowMainThreadQueries()
             .build()
 
@@ -411,7 +412,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23)
+            .addMigrations(AppDatabase.MIGRATION_19_20, AppDatabase.MIGRATION_20_21, AppDatabase.MIGRATION_21_22, AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
             .allowMainThreadQueries()
             .build()
 
@@ -500,7 +501,7 @@ class AppDatabaseMigrationTest {
         )
         val schemaDir = candidateRoots.firstOrNull { it.exists() && it.isDirectory }
         assertTrue("schemas directory should exist", schemaDir != null)
-        listOf(16, 17, 18, 19, 20).forEach { ver ->
+        listOf(16, 17, 18, 19, 20, 23, 24).forEach { ver ->
             val file = java.io.File(schemaDir, "$ver.json")
             assertTrue("${file.name} should exist", file.exists())
             val json = org.json.JSONObject(file.readText(Charsets.UTF_8))
@@ -553,7 +554,7 @@ class AppDatabaseMigrationTest {
         helper.close()
 
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
-            .addMigrations(AppDatabase.MIGRATION_22_23)
+            .addMigrations(AppDatabase.MIGRATION_22_23, AppDatabase.MIGRATION_23_24)
             .allowMainThreadQueries()
             .build()
 
@@ -612,6 +613,75 @@ class AppDatabaseMigrationTest {
             assertEquals(1, activeStudySessions.size)
             assertEquals("mat_1,mat_2", activeStudySessions.first().linkedMaterialIdsCsv)
             assertEquals("2026-12-20", activeStudySessions.first().dateKey)
+        } finally {
+            roomDb.close()
+        }
+    }
+
+    @Test
+    fun migrate23To24_preservesDataAndAddsSyncColumnsAndCompletionsTable() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbFile = tempFolder.newFile("migration_v23_v24.db")
+        if (dbFile.exists()) dbFile.delete()
+
+        val callback = object : SupportSQLiteOpenHelper.Callback(23) {
+            override fun onCreate(db: SupportSQLiteDatabase) {
+                createV16Schema(db)
+                AppDatabase.MIGRATION_16_17.migrate(db)
+                AppDatabase.MIGRATION_17_18.migrate(db)
+                AppDatabase.MIGRATION_18_19.migrate(db)
+                AppDatabase.MIGRATION_19_20.migrate(db)
+                AppDatabase.MIGRATION_20_21.migrate(db)
+                AppDatabase.MIGRATION_21_22.migrate(db)
+                AppDatabase.MIGRATION_22_23.migrate(db)
+            }
+
+            override fun onUpgrade(db: SupportSQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+        }
+        val config = SupportSQLiteOpenHelper.Configuration.builder(context)
+            .name(dbFile.absolutePath)
+            .callback(callback)
+            .build()
+        val helper = FrameworkSQLiteOpenHelperFactory().create(config)
+        val v23Db = helper.writableDatabase
+        v23Db.execSQL(
+            """
+            INSERT INTO `planner_items` (`id`, `year`, `month`, `day`, `content`, `isHighlighted`, `colorHex`)
+            VALUES (1, 2026, 11, 19, '2027 수능', 1, '#FF5722')
+            """.trimIndent()
+        )
+        v23Db.execSQL(
+            """
+            INSERT INTO `weekly_routine_items` (`id`, `content`, `type`, `dayOfWeek`, `startHour`, `startMinute`, `endHour`, `endMinute`, `colorHex`)
+            VALUES (10, '아침 국어 실모', 'BLOCK', 1, 8, 40, 10, 0, '#F5C443')
+            """.trimIndent()
+        )
+        v23Db.close()
+        helper.close()
+
+        val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbFile.absolutePath)
+            .addMigrations(AppDatabase.MIGRATION_23_24)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val plannerItem = roomDb.plannerItemDao().getItemForDate(2026, 11, 19)
+            assertEquals("2027 수능", plannerItem?.content)
+            assertEquals("", plannerItem?.autoSyncedContent)
+
+            val routines = roomDb.weeklyRoutineDao().getAllRoutinesOnce()
+            assertEquals(1, routines.size)
+            assertEquals(false, routines.first().isAutoSynced)
+            assertEquals(null, routines.first().sourceDateKey)
+            assertEquals(null, routines.first().sourceBlockId)
+
+            roomDb.weeklyRoutineDao().upsertCompletion(
+                com.example.data.model.routine.WeeklyRoutineCompletionEntity(
+                    routineId = 10L,
+                    dateKey = "2026-11-16",
+                    completedAt = 12345L
+                )
+            )
+            assertEquals(1, roomDb.weeklyRoutineDao().getAllCompletionsOnce().size)
         } finally {
             roomDb.close()
         }

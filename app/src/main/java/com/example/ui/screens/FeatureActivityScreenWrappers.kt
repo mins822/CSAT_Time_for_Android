@@ -451,9 +451,7 @@ fun DayPlannerStandaloneScreen(
             DayPlannerPane(
                 date = date,
                 onDateChange = { epochDay = it.epochDay },
-                contentHorizontalPadding = horizontalPadding,
-                onAddedToYear = onBack,
-                onAddedToWeekly = onBack
+                contentHorizontalPadding = horizontalPadding
             )
             Spacer(modifier = Modifier.height(36.dp))
         }

@@ -378,6 +378,7 @@ class ProgressManagementRepository(
             )
 
             val normalizedSeries = sanitizeSeriesConfig(draft.seriesConfig)
+            val hasSeriesConfigured = normalizedSeries?.enabled == true && normalizedSeries.activeSeasons.isNotEmpty()
             val hasSeriesUnits = normalizedSeries?.enabled == true && normalizedSeries.totalUnitsCount > 0
             val supportsProblems = draft.supportsProblemCount
             val safeProblemTotal = if (supportsProblems) draft.problemTotalCount.coerceAtLeast(0) else 0
@@ -386,9 +387,9 @@ class ProgressManagementRepository(
                 safeProblemTotal > 0 -> draft.problemCompletedCount.coerceIn(0, safeProblemTotal)
                 else -> draft.problemCompletedCount.coerceAtLeast(0)
             }
-            val safeTotal = if (draft.materialType == MaterialType.COURSE && hasSeriesUnits) {
+            val safeTotal = if (draft.materialType == MaterialType.COURSE && hasSeriesConfigured) {
                 0
-            } else if (safeProblemTotal > 0 || hasSeriesUnits) {
+            } else if (safeProblemTotal > 0 || hasSeriesConfigured) {
                 draft.totalCount.coerceAtLeast(0)
             } else {
                 draft.totalCount.coerceAtLeast(1)
@@ -489,6 +490,7 @@ class ProgressManagementRepository(
                 rawSelectedChapterIdsBySubject = updated.selectedChapterIdsBySubject
             )
             val normalizedSeries = sanitizeSeriesConfig(updated.seriesConfig)
+            val hasSeriesConfigured = normalizedSeries?.enabled == true && normalizedSeries.activeSeasons.isNotEmpty()
             val hasSeriesUnits = normalizedSeries?.enabled == true && normalizedSeries.totalUnitsCount > 0
             val supportsProblems = updated.supportsProblemCount
             val safeProblemTotal = if (supportsProblems) updated.problemTotalCount.coerceAtLeast(0) else 0
@@ -497,9 +499,9 @@ class ProgressManagementRepository(
                 safeProblemTotal > 0 -> updated.problemCompletedCount.coerceIn(0, safeProblemTotal)
                 else -> updated.problemCompletedCount.coerceAtLeast(0)
             }
-            val safeTotal = if (updated.materialType == MaterialType.COURSE && hasSeriesUnits) {
+            val safeTotal = if (updated.materialType == MaterialType.COURSE && hasSeriesConfigured) {
                 0
-            } else if (safeProblemTotal > 0 || hasSeriesUnits) {
+            } else if (safeProblemTotal > 0 || hasSeriesConfigured) {
                 updated.totalCount.coerceAtLeast(0)
             } else {
                 updated.totalCount.coerceAtLeast(1)
@@ -1100,21 +1102,26 @@ class ProgressManagementRepository(
 
     private fun sanitizeSeriesConfig(raw: MaterialSeriesConfig?): MaterialSeriesConfig? {
         if (raw == null) return null
+        if (!raw.enabled || raw.seasons.isEmpty()) {
+            return null
+        }
         val cleanedSeasons = raw.seasons
-            .filter { it.totalUnits > 0 }
             .mapIndexed { idx, season ->
                 val safeId = season.id.takeIf { it.isNotBlank() } ?: "season_${idx + 1}"
-                val safeTotal = season.totalUnits.coerceAtLeast(1)
+                val normalizedTotal = season.totalUnits?.takeIf { it > 0 }
                 season.copy(
                     id = safeId,
                     name = season.name.trim(),
-                    totalUnits = safeTotal,
-                    completedUnitIndices = season.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..safeTotal }
+                    totalUnits = normalizedTotal,
+                    completedUnitIndices = if (normalizedTotal != null) {
+                        season.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..normalizedTotal }
+                    } else {
+                        emptySet()
+                    },
+                    pageCount = season.pageCount.coerceAtLeast(0),
+                    problemCount = season.problemCount.coerceAtLeast(0)
                 )
             }
-        if (!raw.enabled || cleanedSeasons.isEmpty()) {
-            return null
-        }
         return raw.copy(
             enabled = true,
             seriesName = raw.seriesName.trim(),
@@ -1148,7 +1155,11 @@ class ProgressManagementRepository(
                     seasonsArr.put(JSONObject().apply {
                         put("id", season.id)
                         put("name", season.name)
-                        put("totalUnits", season.safeTotalUnits)
+                        if (season.totalUnits != null && season.totalUnits > 0) {
+                            put("totalUnits", season.totalUnits)
+                        } else {
+                            put("totalUnits", JSONObject.NULL)
+                        }
                         put("completedUnitIndices", JSONArray(season.safeCompletedIndices.sorted()))
                         put("pageCount", season.pageCount.coerceAtLeast(0))
                         put("problemCount", season.problemCount.coerceAtLeast(0))

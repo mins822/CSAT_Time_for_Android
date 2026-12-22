@@ -631,7 +631,11 @@ object LearningMaterialEntityCodec {
                     seasonsArr.put(org.json.JSONObject().apply {
                         put("id", season.id)
                         put("name", season.name)
-                        put("totalUnits", season.safeTotalUnits)
+                        if (season.totalUnits != null && season.totalUnits > 0) {
+                            put("totalUnits", season.totalUnits)
+                        } else {
+                            put("totalUnits", org.json.JSONObject.NULL)
+                        }
                         put("completedUnitIndices", org.json.JSONArray(season.safeCompletedIndices.sorted()))
                         put("pageCount", season.pageCount)
                         put("problemCount", season.problemCount)
@@ -717,12 +721,18 @@ object LearningMaterialEntityCodec {
                     for (i in 0 until seasonsArr.length()) {
                         val sObj = seasonsArr.optJSONObject(i) ?: continue
                         val sId = sObj.optString("id").takeIf { it.isNotBlank() } ?: "season_${i + 1}"
-                        val sTotal = sObj.optInt("totalUnits", 1).coerceAtLeast(1)
+                        val sTotal: Int? = if (sObj.has("totalUnits") && !sObj.isNull("totalUnits")) {
+                            sObj.optInt("totalUnits", 0).takeIf { it > 0 }
+                        } else {
+                            null
+                        }
                         val compArr = sObj.optJSONArray("completedUnitIndices") ?: org.json.JSONArray()
                         val compSet = linkedSetOf<Int>()
-                        for (j in 0 until compArr.length()) {
-                            val idx = compArr.optInt(j, -1)
-                            if (idx in 1..sTotal) compSet.add(idx)
+                        if (sTotal != null) {
+                            for (j in 0 until compArr.length()) {
+                                val idx = compArr.optInt(j, -1)
+                                if (idx in 1..sTotal) compSet.add(idx)
+                            }
                         }
                         val sPageCount = sObj.optInt("pageCount", 0).coerceAtLeast(0)
                         val sProblemCount = sObj.optInt("problemCount", 0).coerceAtLeast(0)
@@ -813,7 +823,7 @@ object LearningMaterialEntityCodec {
         }
         val logs = mergedById.values.sortedBy { it.createdAt }
 
-        val hasSeries = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
+        val hasSeries = seriesConfig?.enabled == true && seriesConfig.activeSeasons.isNotEmpty()
         val safeProblemTotal = entity.problemTotalCount.coerceAtLeast(0)
         val safeTotal = if (hasSeries || safeProblemTotal > 0) {
             entity.totalCount.coerceAtLeast(0)

@@ -2,6 +2,7 @@ package com.mins822.csattime.weeklyroutine
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.example.ui.FeatureActivityHost
@@ -15,6 +16,7 @@ import com.example.ui.screens.WeeklyRoutineStandaloneScreen
 class WeeklyRoutineActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { false }
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             FeatureActivityHost(

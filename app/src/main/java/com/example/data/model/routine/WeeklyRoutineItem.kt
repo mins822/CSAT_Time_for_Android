@@ -35,7 +35,11 @@ data class WeeklyRoutineItem(
     val startMinute: Int,
     val endHour: Int,
     val endMinute: Int,
-    val colorHex: String = ""
+    val colorHex: String = "",
+    val isAutoSynced: Boolean = false,
+    val sourceDateKey: String? = null,
+    val sourceBlockId: String? = null,
+    val linkedAnnualPlanId: String? = null
 ) {
     val startTotalMinutes: Int get() = startHour * 60 + startMinute
     val endTotalMinutes: Int get() = endHour * 60 + endMinute

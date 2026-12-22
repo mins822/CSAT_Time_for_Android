@@ -230,7 +230,7 @@ class PlannerAndRoutineIntegrationTest {
                 createdAtKst = JsonDataCodec.nowDisplayKst(),
                 createdAt = exportedAt,
                 appVersion = "test",
-                roomDbVersion = 23,
+                roomDbVersion = 24,
                 domains = manifestDomains
             )
             BackupZip.writeHashedEntry(
@@ -248,7 +248,7 @@ class PlannerAndRoutineIntegrationTest {
 
     @Test
     fun backupRoundTrip_preservesPlannerAndRoutine_andSanitizesInvalidEntries() = runBlocking {
-        // 1) 정상 DB 왕복 내보내기 시 roomDbVersion == 23 및 도메인 포함 확인
+        // 1) 정상 DB 왕복 내보내기 시 roomDbVersion == 24 및 도메인 포함 확인
         db.subjectManagementDao().upsertSubject(
             UserSubjectEntity(
                 id = "kor_1",
@@ -273,7 +273,7 @@ class PlannerAndRoutineIntegrationTest {
         )
         assertTrue(exportResult.isSuccess)
         val exportPreview = BackupRestorer.peekFile(exportedZip)
-        assertEquals(23, exportPreview.manifest.roomDbVersion)
+        assertEquals(24, exportPreview.manifest.roomDbVersion)
         assertEquals(1, exportPreview.domainSummaries[PlannerYearDomain.ID]?.itemCount)
         assertEquals(1, exportPreview.domainSummaries[PlannerWeekDomain.ID]?.itemCount)
 

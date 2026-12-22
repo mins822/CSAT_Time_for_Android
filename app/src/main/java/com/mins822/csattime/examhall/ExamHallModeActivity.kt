@@ -3,6 +3,7 @@ package com.mins822.csattime.examhall
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import com.example.ui.AllServicesActivityLauncher
@@ -20,6 +21,7 @@ class ExamHallModeActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { false }
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         examOperationViewModel.setActiveExamItem(ExamOperationItemId.EXAM_HALL_MODE)
 

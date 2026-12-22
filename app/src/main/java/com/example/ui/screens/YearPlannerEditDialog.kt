@@ -56,7 +56,8 @@ internal fun YearPlannerEditDialog(
     onDelete: () -> Unit
 ) {
     val isKo = isKoreanLocale()
-    val hasExistingPersisted = initialItem != null && initialItem.id != 0L
+    val hasExistingPersisted = initialItem != null && initialItem.id != 0L && initialItem.hasManualContent
+    val autoSubjects = parseAutoSyncedYearSubjects(initialItem?.autoSyncedContent.orEmpty())
     var content by rememberSaveable(date.epochDay, initialItem?.id) {
         mutableStateOf(initialItem?.content ?: "")
     }
@@ -153,6 +154,62 @@ internal fun YearPlannerEditDialog(
                             enabled = !isSaving,
                             onCheckedChange = { isHighlighted = it }
                         )
+                    }
+                }
+
+                if (initialItem?.isDailyStarHighlighted == true) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.35f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Filled.Star,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = tr(
+                                    "일일 계획에서 별표로 표시된 중요 일정이 있습니다.",
+                                    "Marked as important from Daily Plan."
+                                ),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurface
+                            )
+                        }
+                    }
+                }
+
+                if (autoSubjects.isNotEmpty()) {
+                    Surface(
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = tr("일일 계획에서 자동 반영된 과목", "Auto-synced from Daily Plan"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = autoSubjects.joinToString(" · "),
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
                     }
                 }
 

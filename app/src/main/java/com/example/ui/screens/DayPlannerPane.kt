@@ -27,21 +27,35 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsBottomHeight
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.DriveFileMove
+import androidx.compose.material.icons.filled.EditNote
+import androidx.compose.material.icons.filled.Link
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Today
+import androidx.compose.material.icons.outlined.StarOutline
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -53,7 +67,6 @@ import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
@@ -81,6 +94,7 @@ import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
@@ -94,19 +108,18 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
 import com.example.data.model.planner.DayPlan
+import com.example.data.model.planner.DayTask
 import com.example.data.model.planner.PlannerDate
-import com.example.data.model.planner.PlannerItem
 import com.example.data.model.planner.StudyChip
 import com.example.data.model.planner.deriveStudyChips
-import com.example.data.model.progress.MaterialType
+import com.example.data.model.subject.LearningRecordEntity
 import com.example.ui.components.ClothLiftShape
-import com.example.ui.theme.TaskColorPool
-import com.example.ui.theme.UnifiedServiceColors
 import com.example.ui.features.planner.DayPlannerViewModel
 import com.example.ui.theme.ClothTier
+import com.example.ui.theme.TaskColorPool
+import com.example.ui.theme.UnifiedServiceColors
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
-import kotlinx.coroutines.launch
 import java.util.Locale
 
 /** 노트 앱의 종이 페이지 색상 (라이트/다크 모드 자동 대응) */
@@ -168,8 +181,7 @@ internal fun DayPlannerPane(
     onDateChange: (PlannerDate) -> Unit,
     modifier: Modifier = Modifier,
     contentHorizontalPadding: Dp = 0.dp,
-    onAddedToYear: (() -> Unit)? = null,
-    onAddedToWeekly: (() -> Unit)? = null
+    onOpenStudyRecords: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val appContainer = remember(context) { AppContainer.get(context) }
@@ -178,10 +190,13 @@ internal fun DayPlannerPane(
     val weeklyRoutineRepository = appContainer.weeklyRoutineRepository
     val subjectRepository = appContainer.subjectRepository
     val progressRepository = appContainer.progressRepository
-    val scope = rememberCoroutineScope()
     val viewModel: DayPlannerViewModel = viewModel(
         key = "day_planner",
-        factory = DayPlannerViewModel.Factory(repository)
+        factory = DayPlannerViewModel.Factory(
+            repository = repository,
+            plannerRepository = plannerRepository,
+            weeklyRoutineRepository = weeklyRoutineRepository
+        )
     )
     val lifecycleOwner = LocalLifecycleOwner.current
 
@@ -192,6 +207,10 @@ internal fun DayPlannerPane(
 
     val allSubjects by subjectRepository.allSubjects.collectAsStateWithLifecycle(initialValue = emptyList())
     val allMaterials by progressRepository.materials.collectAsStateWithLifecycle()
+    val allLearningRecords by subjectRepository.allLearningRecords.collectAsStateWithLifecycle(initialValue = emptyList())
+    val learningRecordsById = remember(allLearningRecords) {
+        allLearningRecords.associateBy { it.id }
+    }
     val subjectOptions = remember(allSubjects) {
         allSubjects
             .filter { it.isActive && it.effectiveName.isNotBlank() }
@@ -322,93 +341,13 @@ internal fun DayPlannerPane(
                         onSelectChipKey = { selectedChipKey = it },
                         subjectOptions = subjectOptions,
                         materialOptions = materialOptions,
+                        learningRecords = allLearningRecords,
+                        learningRecordsById = learningRecordsById,
+                        onOpenStudyRecords = onOpenStudyRecords,
                         viewModel = viewModel
                     )
                 }
             }
-
-            // 하단 3분할 저장/등록 버튼 바 (오늘 일정 / 연간 일정 / 주간 루틴)
-            val savedTodayMsg = tr("오늘 일정에 저장되었습니다.", "Saved to today's plan.")
-            val savedYearMsg = tr("연간 일정에 추가되었습니다.", "Added to year planner.")
-            val savedWeeklyMsg = tr("주간 루틴에 추가되었습니다.", "Added to weekly routine.")
-            val emptyExportMsg = tr("추가할 과목이나 일정을 먼저 입력해 주세요.", "Enter a subject or task first.")
-            val weeklyDupMsg = tr("이미 같은 시간의 루틴이 등록되어 있습니다.", "Matching routines already exist.")
-
-            DayPlannerBottomActionsBar(
-                enabled = enabled,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .widthIn(max = 920.dp)
-                    .align(Alignment.CenterHorizontally),
-                onAddToday = {
-                    val snapshot = plans
-                    viewModel.flush()
-                    scope.launch {
-                        snapshot.forEach { runCatching { repository.save(it) } }
-                        Toast.makeText(context, savedTodayMsg, Toast.LENGTH_SHORT).show()
-                    }
-                },
-                onAddYear = {
-                    val snapshot = plans
-                    viewModel.flush()
-                    scope.launch {
-                        snapshot.forEach { runCatching { repository.save(it) } }
-                        val orderedSubjects = snapshot
-                            .flatMap { extractOrderedSubjectsForYear(it) }
-                            .distinct()
-                        if (orderedSubjects.isEmpty()) {
-                            Toast.makeText(context, emptyExportMsg, Toast.LENGTH_SHORT).show()
-                            return@launch
-                        }
-                        val existing = runCatching {
-                            plannerRepository.getItemForDate(date.year, date.month, date.day)
-                        }.getOrNull()
-                        val merged = mergeYearPlannerContent(existing?.content, orderedSubjects)
-                        val item = PlannerItem(
-                            id = existing?.id ?: 0L,
-                            year = date.year,
-                            month = date.month,
-                            day = date.day,
-                            content = merged,
-                            isHighlighted = existing?.isHighlighted ?: false,
-                            colorHex = existing?.colorHex ?: subjectColorHexForName(orderedSubjects.first())
-                        )
-                        runCatching { plannerRepository.saveItem(item) }
-                        Toast.makeText(context, savedYearMsg, Toast.LENGTH_SHORT).show()
-                        onAddedToYear?.invoke()
-                    }
-                },
-                onAddWeekly = {
-                    val snapshot = plans
-                    viewModel.flush()
-                    scope.launch {
-                        snapshot.forEach { runCatching { repository.save(it) } }
-                        val generated = snapshot.flatMap { buildWeeklyRoutinesFromDayPlan(it) }
-                        if (generated.isEmpty()) {
-                            Toast.makeText(context, emptyExportMsg, Toast.LENGTH_SHORT).show()
-                            return@launch
-                        }
-                        val existingList = runCatching {
-                            weeklyRoutineRepository.getAllRoutinesOnce()
-                        }.getOrDefault(emptyList())
-                            .filter { it.dayOfWeek == date.dayOfWeekIso }
-                        val existingKeys = existingList.mapTo(hashSetOf()) {
-                            "${it.startHour}:${it.startMinute}-${it.endHour}:${it.endMinute}:${it.content.trim()}"
-                        }
-                        var addedCount = 0
-                        generated.forEach { routine ->
-                            val key = "${routine.startHour}:${routine.startMinute}-${routine.endHour}:${routine.endMinute}:${routine.content.trim()}"
-                            if (existingKeys.add(key)) {
-                                runCatching { weeklyRoutineRepository.saveRoutine(routine) }
-                                addedCount++
-                            }
-                        }
-                        val msg = if (addedCount > 0) savedWeeklyMsg else weeklyDupMsg
-                        Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
-                        onAddedToWeekly?.invoke()
-                    }
-                }
-            )
 
             // 소프트 키보드가 올라오면 그만큼 스크롤 가능 높이를 늘려 하단 입력칸이 가려지지 않게 합니다.
             Spacer(modifier = Modifier.fillMaxWidth().windowInsetsBottomHeight(WindowInsets.ime))
@@ -435,86 +374,6 @@ internal fun DayPlannerPane(
             },
             onDismiss = { showImportToTodayDialog = false }
         )
-    }
-}
-
-@Composable
-private fun DayPlannerBottomActionsBar(
-    enabled: Boolean,
-    onAddToday: () -> Unit,
-    onAddYear: () -> Unit,
-    onAddWeekly: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    Row(
-        modifier = modifier.testTag("day_planner_bottom_actions"),
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        DayPlannerActionPill(
-            id = "day_planner_save_today_btn",
-            label = tr("오늘 일정에 추가", "Add to Today"),
-            enabled = enabled,
-            onClick = onAddToday,
-            modifier = Modifier.weight(1f).testTag("day_planner_save_today_btn")
-        )
-        DayPlannerActionPill(
-            id = "day_planner_add_year_btn",
-            label = tr("연간 일정에 추가", "Add to Year"),
-            enabled = enabled,
-            onClick = onAddYear,
-            modifier = Modifier.weight(1f).testTag("day_planner_add_year_btn")
-        )
-        DayPlannerActionPill(
-            id = "day_planner_add_weekly_btn",
-            label = tr("주간 루틴에 추가", "Add to Weekly"),
-            enabled = enabled,
-            onClick = onAddWeekly,
-            modifier = Modifier.weight(1f).testTag("day_planner_add_weekly_btn")
-        )
-    }
-}
-
-@Composable
-private fun DayPlannerActionPill(
-    id: String,
-    label: String,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    modifier: Modifier = Modifier
-) {
-    SettingsClothCard(
-        id = id,
-        shape = CircleShape,
-        clothShape = ClothLiftShape.Pill,
-        lift = ClothTier.LIFT_CARD,
-        verticalArrangement = Arrangement.Center,
-        onClick = if (enabled) onClick else null,
-        modifier = modifier.height(48.dp)
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(48.dp)
-                .padding(horizontal = 8.dp),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium.copy(
-                    fontSize = 12.sp,
-                    fontWeight = FontWeight.SemiBold
-                ),
-                color = if (enabled) {
-                    MaterialTheme.colorScheme.onSurface
-                } else {
-                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
-                },
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-                textAlign = TextAlign.Center
-            )
-        }
     }
 }
 
@@ -601,14 +460,17 @@ private fun DayPaper(
     onSelectChipKey: (String?) -> Unit,
     subjectOptions: List<DayPlannerSubjectOption>,
     materialOptions: List<DayPlannerMaterialOption>,
+    learningRecords: List<LearningRecordEntity>,
+    learningRecordsById: Map<String, LearningRecordEntity>,
+    onOpenStudyRecords: (() -> Unit)?,
     viewModel: DayPlannerViewModel
 ) {
     val isKo = isKoreanLocale()
     val colors = LocalPaperPalette.current
     val pad = if (isWide) 22.dp else 14.dp
-    // 외부 카드 곡률(28dp)과 내부 패딩을 고려해 자연스럽게 어울리는 모서리 반경
     val headerShape = RoundedCornerShape(if (isWide) 16.dp else 14.dp)
     val studyText = formatStudyTime(plan.studyMinutes, isKo)
+    val achievementPercent = plan.achievementPercent
     val dateText = String.format(
         Locale.US, "%04d.%02d.%02d (%s)",
         plan.date.year, plan.date.month, plan.date.day,
@@ -638,6 +500,18 @@ private fun DayPaper(
                 }
                 HeaderDivider()
                 HeaderCell("STUDY TIME", Modifier.weight(1f)) { PaperText(studyText, 15.sp) }
+                if (achievementPercent != null) {
+                    HeaderDivider()
+                    HeaderCell(
+                        label = tr("달성률", "ACHIEVEMENT"),
+                        modifier = Modifier.weight(0.9f).testTag("day_planner_achievement_cell")
+                    ) {
+                        PaperText(
+                            text = "${achievementPercent}% (${plan.completedTaskCount}/${plan.nonBlankTaskCount})",
+                            size = 15.sp
+                        )
+                    }
+                }
             }
         } else {
             Column(
@@ -645,11 +519,26 @@ private fun DayPaper(
                     .fillMaxWidth()
                     .clip(headerShape)
             ) {
-                HeaderCell(
-                    label = "DATE",
-                    modifier = Modifier.fillMaxWidth().heightIn(min = HeaderMinHeight),
-                    fillHeight = false
-                ) { PaperText(dateText, 15.sp) }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(IntrinsicSize.Min)
+                        .heightIn(min = HeaderMinHeight)
+                ) {
+                    HeaderCell("DATE", Modifier.weight(1f)) { PaperText(dateText, 15.sp) }
+                    if (achievementPercent != null) {
+                        HeaderDivider()
+                        HeaderCell(
+                            label = tr("달성률", "ACHIEVEMENT"),
+                            modifier = Modifier.weight(0.85f).testTag("day_planner_achievement_cell")
+                        ) {
+                            PaperText(
+                                text = "${achievementPercent}% (${plan.completedTaskCount}/${plan.nonBlankTaskCount})",
+                                size = 14.sp
+                            )
+                        }
+                    }
+                }
                 Box(modifier = Modifier.fillMaxWidth().height(1.dp).background(colors.line))
                 Row(
                     modifier = Modifier
@@ -679,6 +568,9 @@ private fun DayPaper(
             enabled = enabled,
             subjectOptions = subjectOptions,
             materialOptions = materialOptions,
+            learningRecords = learningRecords,
+            learningRecordsById = learningRecordsById,
+            onOpenStudyRecords = onOpenStudyRecords,
             viewModel = viewModel,
             rowHeight = if (isWide) 44.dp else 52.dp
         )
@@ -923,6 +815,9 @@ private fun TaskTable(
     enabled: Boolean,
     subjectOptions: List<DayPlannerSubjectOption>,
     materialOptions: List<DayPlannerMaterialOption>,
+    learningRecords: List<LearningRecordEntity>,
+    learningRecordsById: Map<String, LearningRecordEntity>,
+    onOpenStudyRecords: (() -> Unit)?,
     viewModel: DayPlannerViewModel,
     rowHeight: Dp
 ) {
@@ -936,10 +831,14 @@ private fun TaskTable(
     val firstRowTaskHint = tr("강좌·교재·할 일 (, 구분)", "Courses, books, tasks (,)")
     val categoryRequesters = remember(plan.tasks.size) { List(plan.tasks.size) { FocusRequester() } }
     val taskRequesters = remember(plan.tasks.size) { List(plan.tasks.size) { FocusRequester() } }
+    var detailTaskIndex by remember { mutableStateOf<Int?>(null) }
+
     Column(modifier = Modifier.fillMaxWidth().testTag("day_planner_tasks")) {
         Row(
-            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+            modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
+            Spacer(modifier = Modifier.width(48.dp))
             Text(
                 text = "CATEGORY",
                 fontSize = 11.5.sp,
@@ -979,94 +878,181 @@ private fun TaskTable(
                     isKo = isKo
                 )
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().height(rowHeight),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                AutocompletePaperField(
-                    value = item.category,
-                    onValueChange = { v -> viewModel.updateTask(plan.planIndex, index) { it.copy(category = v) } },
-                    suggestions = categorySuggestions,
-                    popupTagPrefix = "day_planner_category_${plan.planIndex}_$index",
-                    placeholder = if (index == 0) firstRowCategoryHint else "",
-                    enabled = enabled,
-                    focusRequester = categoryRequesters[index],
-                    imeAction = ImeAction.Next,
-                    onMoveNext = { runCatching { taskRequesters[index].requestFocus() } },
-                    onMovePrevious = if (index > 0) {
-                        { runCatching { taskRequesters[index - 1].requestFocus() } }
-                    } else {
-                        null
-                    },
-                    onSuggestionSelected = { suggestion ->
-                        val next = applyCategorySuggestion(item.category, suggestion)
-                        viewModel.updateTask(plan.planIndex, index) { it.copy(category = next) }
-                        next
-                    },
-                    modifier = Modifier.weight(0.3f).padding(horizontal = 2.dp).testTag("day_planner_category_$index")
-                )
-                Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(colors.line))
-                AutocompletePaperField(
-                    value = item.task,
-                    onValueChange = { v ->
-                        viewModel.updateTask(plan.planIndex, index) { current ->
-                            current.copy(
-                                task = v,
-                                entries = syncTaskEntriesWithText(v, current.entries)
-                            )
-                        }
-                    },
-                    suggestions = taskSuggestions,
-                    popupTagPrefix = "day_planner_task_${plan.planIndex}_$index",
-                    placeholder = if (index == 0) firstRowTaskHint else "",
-                    enabled = enabled,
-                    focusRequester = taskRequesters[index],
-                    imeAction = if (index < plan.tasks.lastIndex) ImeAction.Next else ImeAction.Done,
-                    onMoveNext = {
-                        if (index < plan.tasks.lastIndex) {
-                            runCatching { categoryRequesters[index + 1].requestFocus() }
-                        } else {
-                            focusManager.clearFocus()
-                        }
-                    },
-                    onMovePrevious = { runCatching { categoryRequesters[index].requestFocus() } },
-                    onSuggestionSelected = { suggestion ->
-                        val updated = applyTaskSuggestion(
-                            currentText = item.task,
-                            currentEntries = item.entries,
-                            suggestion = suggestion,
-                            materials = materialOptions,
-                            lectureLabel = lectureLabel,
-                            bookLabel = bookLabel,
-                            selfStudyLabel = selfStudyLabel,
-                            isKo = isKo
+            val linkedRecord = item.linkedRecordId?.let { learningRecordsById[it] }
+            Column(modifier = Modifier.fillMaxWidth()) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = maxOf(rowHeight, 48.dp)),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    IconButton(
+                        onClick = {
+                            viewModel.updateTask(plan.planIndex, index) {
+                                it.copy(isImportant = !it.isImportant)
+                            }
+                        },
+                        enabled = enabled,
+                        modifier = Modifier.testTag("day_planner_task_star_$index")
+                    ) {
+                        Icon(
+                            imageVector = if (item.isImportant) Icons.Filled.Star else Icons.Outlined.StarOutline,
+                            contentDescription = if (item.isImportant) {
+                                tr("중요 일정 별표 해제", "Remove important star")
+                            } else {
+                                tr("중요 일정 별표 표시", "Mark as important")
+                            },
+                            tint = if (item.isImportant) MaterialTheme.colorScheme.primary else colors.hint,
+                            modifier = Modifier.size(18.dp)
                         )
-                        viewModel.updateTask(plan.planIndex, index) {
-                            it.copy(task = updated.text, entries = updated.entries)
-                        }
-                        updated.text
-                    },
-                    onCommit = {
-                        viewModel.updateTask(plan.planIndex, index) { current ->
-                            val consolidated = consolidateTaskCellFromText(
-                                currentText = current.task,
-                                currentEntries = current.entries,
+                    }
+                    AutocompletePaperField(
+                        value = item.category,
+                        onValueChange = { v -> viewModel.updateTask(plan.planIndex, index) { it.copy(category = v) } },
+                        suggestions = categorySuggestions,
+                        popupTagPrefix = "day_planner_category_${plan.planIndex}_$index",
+                        placeholder = if (index == 0) firstRowCategoryHint else "",
+                        enabled = enabled,
+                        focusRequester = categoryRequesters[index],
+                        imeAction = ImeAction.Next,
+                        onMoveNext = { runCatching { taskRequesters[index].requestFocus() } },
+                        onMovePrevious = if (index > 0) {
+                            { runCatching { taskRequesters[index - 1].requestFocus() } }
+                        } else {
+                            null
+                        },
+                        onSuggestionSelected = { suggestion ->
+                            val next = applyCategorySuggestion(item.category, suggestion)
+                            viewModel.updateTask(plan.planIndex, index) { it.copy(category = next) }
+                            next
+                        },
+                        modifier = Modifier.weight(0.3f).padding(horizontal = 2.dp).testTag("day_planner_category_$index")
+                    )
+                    Box(modifier = Modifier.width(1.dp).fillMaxHeight().background(colors.line))
+                    AutocompletePaperField(
+                        value = item.task,
+                        onValueChange = { v ->
+                            viewModel.updateTask(plan.planIndex, index) { current ->
+                                current.copy(
+                                    task = v,
+                                    entries = syncTaskEntriesWithText(v, current.entries)
+                                )
+                            }
+                        },
+                        suggestions = taskSuggestions,
+                        popupTagPrefix = "day_planner_task_${plan.planIndex}_$index",
+                        placeholder = if (index == 0) firstRowTaskHint else "",
+                        enabled = enabled,
+                        focusRequester = taskRequesters[index],
+                        imeAction = if (index < plan.tasks.lastIndex) ImeAction.Next else ImeAction.Done,
+                        onMoveNext = {
+                            if (index < plan.tasks.lastIndex) {
+                                runCatching { categoryRequesters[index + 1].requestFocus() }
+                            } else {
+                                focusManager.clearFocus()
+                            }
+                        },
+                        onMovePrevious = { runCatching { categoryRequesters[index].requestFocus() } },
+                        onSuggestionSelected = { suggestion ->
+                            val updated = applyTaskSuggestion(
+                                currentText = item.task,
+                                currentEntries = item.entries,
+                                suggestion = suggestion,
                                 materials = materialOptions,
                                 lectureLabel = lectureLabel,
                                 bookLabel = bookLabel,
                                 selfStudyLabel = selfStudyLabel,
                                 isKo = isKo
                             )
-                            current.copy(task = consolidated.text, entries = consolidated.entries)
+                            viewModel.updateTask(plan.planIndex, index) {
+                                it.copy(task = updated.text, entries = updated.entries)
+                            }
+                            updated.text
+                        },
+                        onCommit = {
+                            viewModel.updateTask(plan.planIndex, index) { current ->
+                                val consolidated = consolidateTaskCellFromText(
+                                    currentText = current.task,
+                                    currentEntries = current.entries,
+                                    materials = materialOptions,
+                                    lectureLabel = lectureLabel,
+                                    bookLabel = bookLabel,
+                                    selfStudyLabel = selfStudyLabel,
+                                    isKo = isKo
+                                )
+                                current.copy(task = consolidated.text, entries = consolidated.entries)
+                            }
+                        },
+                        modifier = Modifier.weight(0.7f).padding(start = 10.dp, end = 2.dp).testTag("day_planner_task_$index")
+                    )
+                    if (!item.isBlank) {
+                        IconButton(
+                            onClick = { detailTaskIndex = index },
+                            enabled = enabled,
+                            modifier = Modifier.testTag("day_planner_task_detail_$index")
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.EditNote,
+                                contentDescription = tr("목표량·시간·메모·기록 연결 설정", "Configure target, time, memo & record link"),
+                                tint = if (item.hasExtendedMeta) MaterialTheme.colorScheme.primary else colors.hint,
+                                modifier = Modifier.size(18.dp)
+                            )
                         }
-                    },
-                    modifier = Modifier.weight(0.7f).padding(start = 10.dp, end = 2.dp).testTag("day_planner_task_$index")
-                )
-                PaperCheckBox(
-                    checked = item.done,
-                    label = tr("할 일 ${index + 1} 완료", "Task ${index + 1} done"),
-                    onCheckedChange = { c -> viewModel.updateTask(plan.planIndex, index) { it.copy(done = c) } }
-                )
+                    }
+                    PaperCheckBox(
+                        checked = item.done,
+                        label = tr("할 일 ${index + 1} 완료", "Task ${index + 1} done"),
+                        onCheckedChange = { c -> viewModel.updateTask(plan.planIndex, index) { it.copy(done = c) } }
+                    )
+                }
+
+                if (item.hasExtendedMeta) {
+                    val summaryTokens = remember(item, linkedRecord, isKo) {
+                        buildList {
+                            if (item.targetAmount > 0) {
+                                val unit = item.targetUnit.ifBlank { if (isKo) "개" else "" }
+                                add(if (isKo) "목표 ${item.targetAmount}$unit" else "Goal ${item.targetAmount}$unit")
+                            }
+                            if (item.targetMinutes > 0) {
+                                add(if (isKo) "예정 ${item.targetMinutes}분" else "${item.targetMinutes}m")
+                            }
+                            if (linkedRecord != null) {
+                                val dur = formatStudyDurationSeconds(linkedRecord.durationSeconds, isKo)
+                                add(if (isKo) "기록 $dur" else "Log $dur")
+                            } else if (!item.linkedRecordId.isNullOrBlank()) {
+                                add(if (isKo) "기록 연결됨" else "Record linked")
+                            }
+                            if (item.memo.isNotBlank()) {
+                                add(item.memo.trim())
+                            }
+                        }
+                    }
+                    if (summaryTokens.isNotEmpty()) {
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable(enabled = enabled) { detailTaskIndex = index }
+                                .padding(start = 4.dp, end = 8.dp, bottom = 6.dp)
+                                .testTag("day_planner_task_meta_$index"),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            if (linkedRecord != null || !item.linkedRecordId.isNullOrBlank()) {
+                                Icon(
+                                    imageVector = Icons.Default.Link,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.primary,
+                                    modifier = Modifier.size(13.dp)
+                                )
+                            }
+                            Text(
+                                text = summaryTokens.joinToString(" · "),
+                                fontSize = 11.5.sp,
+                                color = colors.ink,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
             }
             PaperLine(strong = index == plan.tasks.lastIndex)
         }
@@ -1092,6 +1078,292 @@ private fun TaskTable(
             )
         }
     }
+
+    val editingIdx = detailTaskIndex
+    if (editingIdx != null && editingIdx in plan.tasks.indices) {
+        val targetTask = plan.tasks[editingIdx]
+        DayTaskDetailDialog(
+            task = targetTask,
+            learningRecords = learningRecords,
+            onOpenStudyRecords = onOpenStudyRecords,
+            onDismiss = { detailTaskIndex = null },
+            onSave = { targetAmount, targetUnit, targetMinutes, memo, linkedRecordId ->
+                viewModel.updateTask(plan.planIndex, editingIdx) { current ->
+                    current.copy(
+                        targetAmount = targetAmount.coerceAtLeast(0),
+                        targetUnit = targetUnit.trim(),
+                        targetMinutes = targetMinutes.coerceAtLeast(0),
+                        memo = memo.trim(),
+                        linkedRecordId = linkedRecordId?.takeIf { it.isNotBlank() }
+                    )
+                }
+                detailTaskIndex = null
+            }
+        )
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun DayTaskDetailDialog(
+    task: DayTask,
+    learningRecords: List<LearningRecordEntity>,
+    onOpenStudyRecords: (() -> Unit)?,
+    onDismiss: () -> Unit,
+    onSave: (targetAmount: Int, targetUnit: String, targetMinutes: Int, memo: String, linkedRecordId: String?) -> Unit
+) {
+    val isKo = isKoreanLocale()
+    var amountText by rememberSaveable(task.id) {
+        mutableStateOf(if (task.targetAmount > 0) task.targetAmount.toString() else "")
+    }
+    var unitText by rememberSaveable(task.id) {
+        mutableStateOf(task.targetUnit.ifBlank { if (isKo) "강" else "ep" })
+    }
+    var minutesText by rememberSaveable(task.id) {
+        mutableStateOf(if (task.targetMinutes > 0) task.targetMinutes.toString() else "")
+    }
+    var memoText by rememberSaveable(task.id) { mutableStateOf(task.memo) }
+    var linkedRecordId by rememberSaveable(task.id) { mutableStateOf(task.linkedRecordId) }
+
+    val unitPresets = remember(isKo) {
+        if (isKo) listOf("강", "쪽", "문제", "회", "세트") else listOf("ep", "p", "Q", "rd", "set")
+    }
+    val minutePresets = remember { listOf(30, 60, 90, 120) }
+    val recentRecords = remember(learningRecords) {
+        learningRecords.sortedByDescending { it.completedAt ?: it.createdAt }.take(8)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("day_task_detail_dialog"),
+        title = {
+            val title = listOf(task.category.trim(), task.task.trim())
+                .filter { it.isNotEmpty() }
+                .joinToString(" · ")
+                .ifBlank { tr("할 일 상세 설정", "Task Details") }
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = tr("목표량", "Target Amount"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    OutlinedTextField(
+                        value = amountText,
+                        onValueChange = { amountText = it.filter(Char::isDigit).take(5) },
+                        label = { Text(tr("수량", "Amount")) },
+                        singleLine = true,
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .weight(1f)
+                            .testTag("day_task_detail_amount_input")
+                    )
+                    OutlinedTextField(
+                        value = unitText,
+                        onValueChange = { unitText = it.take(8) },
+                        label = { Text(tr("단위", "Unit")) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier
+                            .width(96.dp)
+                            .testTag("day_task_detail_unit_input")
+                    )
+                }
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    unitPresets.forEach { preset ->
+                        FilterChip(
+                            selected = unitText == preset,
+                            onClick = { unitText = preset },
+                            label = { Text(preset) }
+                        )
+                    }
+                }
+
+                Text(
+                    text = tr("예상 학습 시간 (분)", "Planned Study Time (min)"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                OutlinedTextField(
+                    value = minutesText,
+                    onValueChange = { minutesText = it.filter(Char::isDigit).take(4) },
+                    label = { Text(tr("분 단위 입력", "Minutes")) },
+                    singleLine = true,
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("day_task_detail_minutes_input")
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    minutePresets.forEach { mins ->
+                        FilterChip(
+                            selected = minutesText.toIntOrNull() == mins,
+                            onClick = { minutesText = mins.toString() },
+                            label = { Text(if (isKo) "${mins}분" else "${mins}m") }
+                        )
+                    }
+                }
+
+                OutlinedTextField(
+                    value = memoText,
+                    onValueChange = { memoText = it },
+                    label = { Text(tr("메모", "Memo")) },
+                    placeholder = { Text(tr("학습 포인트나 범위를 남겨 보세요", "Add notes or scope")) },
+                    minLines = 2,
+                    maxLines = 4,
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .testTag("day_task_detail_memo_input")
+                )
+
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(
+                        text = tr("학습 기록 연결", "Link Study Record"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    if (onOpenStudyRecords != null) {
+                        TextButton(
+                            onClick = {
+                                onDismiss()
+                                onOpenStudyRecords()
+                            },
+                            modifier = Modifier
+                                .heightIn(min = 48.dp)
+                                .testTag("day_task_detail_open_records_btn")
+                        ) {
+                            Icon(Icons.Default.Timer, contentDescription = null, modifier = Modifier.size(16.dp))
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(tr("학습 기록 열기", "Open Records"))
+                        }
+                    }
+                }
+
+                if (recentRecords.isEmpty()) {
+                    Text(
+                        text = tr("연결할 학습 기록이 아직 없습니다.", "No study records available to link yet."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        recentRecords.forEach { record ->
+                            val isSelected = linkedRecordId == record.id
+                            val titleLabel = record.materialTitleSnapshot
+                                .ifBlank { record.content.orEmpty() }
+                                .ifBlank { tr("학습 기록", "Study Record") }
+                            val durationLabel = formatStudyDurationSeconds(record.durationSeconds, isKo)
+                            Surface(
+                                shape = RoundedCornerShape(12.dp),
+                                color = if (isSelected) {
+                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                } else {
+                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f)
+                                },
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .clickable {
+                                        linkedRecordId = if (isSelected) null else record.id
+                                    }
+                                    .testTag("day_task_detail_record_${record.id}")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .heightIn(min = 48.dp)
+                                        .padding(horizontal = 12.dp, vertical = 8.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            text = titleLabel,
+                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                fontWeight = if (isSelected) FontWeight.Bold else FontWeight.Medium
+                                            ),
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                        Text(
+                                            text = "${record.logDate.ifBlank { formatKstDateLabel(record.createdAt) }} · $durationLabel",
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                    if (isSelected) {
+                                        Icon(
+                                            imageVector = Icons.Default.Check,
+                                            contentDescription = tr("선택됨", "Selected"),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(tr("취소", "Cancel"))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = {
+                    onSave(
+                        amountText.toIntOrNull() ?: 0,
+                        unitText,
+                        minutesText.toIntOrNull() ?: 0,
+                        memoText,
+                        linkedRecordId
+                    )
+                },
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("day_task_detail_save_btn")
+            ) {
+                Text(tr("저장", "Save"))
+            }
+        }
+    )
 }
 
 /**

@@ -4,6 +4,7 @@ import android.content.Intent
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import androidx.compose.runtime.LaunchedEffect
@@ -35,6 +36,7 @@ class BellActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { false }
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         // 회전·프로세스 복원으로 재생성될 때 같은 시작 요청이 다시 실행되어 타종이 초기화되지 않도록
         // 시작 nodeId는 최초 생성(savedInstanceState == null)에서만 반영합니다.

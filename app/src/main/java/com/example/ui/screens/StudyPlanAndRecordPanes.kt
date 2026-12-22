@@ -159,21 +159,20 @@ internal fun formatKstDateLabel(millis: Long): String {
 }
 
 internal enum class StudyPlanMode(val ko: String, val en: String) {
-    LIST("목록", "List"),
-    YEAR("연간", "Year"),
+    DAY("일일", "Daily"),
     WEEKLY("주간", "Weekly"),
-    DAY("일일", "Daily")
+    YEAR("연간", "Year")
 }
 
 /**
  * 학습 관리 > 학습 계획(STUDY_PLAN) 통합 진입 래퍼:
- * - 기본값은 LIST(기존 학습 계획 목록)로 기존 사용자 화면을 보존합니다.
- * - 상단 pill 세그먼트 스위처(ClothLift 미적용, 최소 48dp)로 목록 / 연간 플래너 / 주간 루틴을 전환합니다.
- * - 각 모드는 독립 Activity(`YearPlannerActivity`, `WeeklyRoutineActivity`)로도 열 수 있습니다.
+ * - 일일 / 주간 / 연간 3탭으로 구성되며 기본 활성 탭은 일일(DAY)입니다.
+ * - 상단 공통 영역에서 과목 관리 · 진도 관리 · 학습 기록 바로가기를 모든 탭에서 즉시 열 수 있습니다.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudyPlanPane(
-    cardShape: Shape,
+    @Suppress("UNUSED_PARAMETER") cardShape: Shape,
     contentHorizontalPadding: Dp = 0.dp,
     onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,
     onOpenProgressManagement: (() -> Unit)? = null,
@@ -182,9 +181,9 @@ internal fun StudyPlanPane(
     onOpenWeeklyRoutine: (() -> Unit)? = null,
     onOpenDayPlanner: ((com.example.data.model.planner.PlannerDate) -> Unit)? = null
 ) {
-    var modeName by rememberSaveable { mutableStateOf(StudyPlanMode.LIST.name) }
+    var modeName by rememberSaveable { mutableStateOf(StudyPlanMode.DAY.name) }
     val activeMode = remember(modeName) {
-        StudyPlanMode.entries.firstOrNull { it.name == modeName } ?: StudyPlanMode.LIST
+        StudyPlanMode.entries.firstOrNull { it.name == modeName } ?: StudyPlanMode.DAY
     }
     // 일일 플래너가 보여 줄 날짜(epochDay). 연간/주간에서 날짜를 탭하면 이 값을 바꾸고 일일 탭으로 전환합니다.
     var dayEpoch by rememberSaveable {
@@ -205,9 +204,9 @@ internal fun StudyPlanPane(
 
     Column(
         modifier = Modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(14.dp)
+        verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        // 상단 모드 전환 pill 세그먼트 (ClothLift 적용, 최소 48dp 터치 영역)
+        // 상단 3탭(일일 | 주간 | 연간) 모드 전환 pill 세그먼트 (ClothLift 적용, 최소 48dp 터치 영역)
         SettingsClothCard(
             id = "study_plan_mode_switcher",
             shape = CircleShape,
@@ -272,31 +271,86 @@ internal fun StudyPlanPane(
             }
         }
 
+        // 3개 탭 공통 상단 바로가기 (과목 관리 · 진도 관리 · 학습 기록)
+        if (onOpenSubjectManagement != null || onOpenProgressManagement != null || onOpenStudyRecords != null) {
+            FlowRow(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = contentHorizontalPadding)
+                    .testTag("study_plan_shared_shortcuts"),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp)
+            ) {
+                if (onOpenSubjectManagement != null) {
+                    OutlinedButton(
+                        onClick = { onOpenSubjectManagement(null) },
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("study_plan_shortcut_subjects")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("과목 관리", "Subjects"), maxLines = 1)
+                    }
+                }
+                if (onOpenProgressManagement != null) {
+                    OutlinedButton(
+                        onClick = onOpenProgressManagement,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("study_plan_shortcut_progress")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.TrendingUp,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("진도 관리", "Progress"), maxLines = 1)
+                    }
+                }
+                if (onOpenStudyRecords != null) {
+                    OutlinedButton(
+                        onClick = onOpenStudyRecords,
+                        shape = CircleShape,
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("study_plan_shortcut_records")
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Timer,
+                            contentDescription = null,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(modifier = Modifier.width(6.dp))
+                        Text(tr("학습 기록", "Study Records"), maxLines = 1)
+                    }
+                }
+            }
+        }
+
         when (activeMode) {
-            StudyPlanMode.LIST -> StudyPlanListPane(
-                cardShape = cardShape,
+            StudyPlanMode.DAY -> DayPlannerPane(
+                date = dayDate,
+                onDateChange = { dayEpoch = it.epochDay },
                 contentHorizontalPadding = contentHorizontalPadding,
-                onOpenSubjectManagement = onOpenSubjectManagement,
-                onOpenProgressManagement = onOpenProgressManagement,
-                onOpenStudyRecords = onOpenStudyRecords,
-                onOpenDailyPlan = { openDayPlanner(com.example.data.model.planner.PlannerDate.today()) }
-            )
-            StudyPlanMode.YEAR -> YearPlannerPane(
-                contentHorizontalPadding = contentHorizontalPadding,
-                onOpenDayPlanner = openDayPlanner,
-                onOpenStandalone = onOpenYearPlanner
+                onOpenStudyRecords = onOpenStudyRecords
             )
             StudyPlanMode.WEEKLY -> WeeklyRoutinePane(
                 contentHorizontalPadding = contentHorizontalPadding,
                 onOpenDayPlanner = openDayPlanner,
                 onOpenStandalone = onOpenWeeklyRoutine
             )
-            StudyPlanMode.DAY -> DayPlannerPane(
-                date = dayDate,
-                onDateChange = { dayEpoch = it.epochDay },
+            StudyPlanMode.YEAR -> YearPlannerPane(
                 contentHorizontalPadding = contentHorizontalPadding,
-                onAddedToYear = { modeName = StudyPlanMode.YEAR.name },
-                onAddedToWeekly = { modeName = StudyPlanMode.WEEKLY.name }
+                onOpenDayPlanner = openDayPlanner,
+                onOpenStandalone = onOpenYearPlanner
             )
         }
     }

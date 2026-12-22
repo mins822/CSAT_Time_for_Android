@@ -3,6 +3,7 @@ package com.mins822.csattime.bellsound
 import android.os.Bundle
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import com.example.ui.AllServicesActivityLauncher
@@ -20,6 +21,7 @@ class BellSoundManagementActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { false }
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         examOperationViewModel.setActiveExamItem(ExamOperationItemId.BELL_SOUND_MANAGEMENT)
 

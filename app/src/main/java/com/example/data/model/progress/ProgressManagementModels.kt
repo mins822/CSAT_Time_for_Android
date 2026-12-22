@@ -89,6 +89,14 @@ enum class EpisodeUnitPreset(
         samplePreviewKo = "1문제 · 2문제 · 3문제",
         samplePreviewEn = "Q1 · Q2 · Q3"
     ),
+    SET(
+        labelKo = "세트",
+        labelEn = "Set",
+        suffixKo = "세트",
+        suffixEn = "Set",
+        samplePreviewKo = "1세트 · 2세트 · 3세트",
+        samplePreviewEn = "Set 1 · Set 2 · Set 3"
+    ),
     ROUND(
         labelKo = "회",
         labelEn = "Round",
@@ -146,7 +154,7 @@ enum class EpisodeUnitPreset(
         samplePreviewEn = "1 · 2 · 3 / Set 1 · Set 2"
     ),
     CUSTOM(
-        labelKo = "사용자 자율",
+        labelKo = "직접 지정",
         labelEn = "Custom",
         suffixKo = "",
         suffixEn = "",
@@ -157,6 +165,46 @@ enum class EpisodeUnitPreset(
     companion object {
         fun fromKey(key: String?): EpisodeUnitPreset =
             entries.firstOrNull { it.name == key } ?: ROUND_STEP
+
+        /**
+         * 자료 유형 및 선택된 자료 종류에 맞는 내부 구성 단위 칩 목록을 반환합니다.
+         * 사용자가 이미 선택한 단위([currentPreset])는 목록에서 사라지지 않도록 항상 보존합니다.
+         */
+        fun optionsFor(
+            materialType: MaterialType,
+            selectedKinds: Set<MaterialKindPreset>,
+            currentPreset: EpisodeUnitPreset? = null
+        ): List<EpisodeUnitPreset> {
+            val base = linkedSetOf<EpisodeUnitPreset>()
+            if (materialType == MaterialType.COURSE) {
+                base.addAll(listOf(ROUND_STEP, WEEK, NUMBER_ONLY, CUSTOM))
+            } else {
+                val hasMockExam = MaterialKindPreset.MOCK_EXAM in selectedKinds
+                val hasProblemDrill = MaterialKindPreset.N_JE in selectedKinds ||
+                    MaterialKindPreset.PAST_QUESTIONS in selectedKinds
+                when {
+                    hasMockExam && hasProblemDrill -> {
+                        base.addAll(listOf(ROUND_STEP, ROUND, PROBLEM, SET, VOLUME, WEEK, NUMBER_ONLY, CUSTOM))
+                    }
+                    hasMockExam -> {
+                        base.addAll(listOf(ROUND_STEP, ROUND, NUMBER_ONLY, CUSTOM))
+                    }
+                    hasProblemDrill -> {
+                        base.addAll(listOf(PROBLEM, SET, ROUND_STEP, VOLUME, WEEK, NUMBER_ONLY, CUSTOM))
+                    }
+                    else -> {
+                        base.addAll(listOf(VOLUME, WEEK, ROUND_STEP, NUMBER_ONLY, CUSTOM))
+                    }
+                }
+            }
+            if (currentPreset != null && currentPreset !in base) {
+                val list = base.toMutableList()
+                val customIdx = list.indexOf(CUSTOM).takeIf { it >= 0 } ?: list.size
+                list.add(customIdx, currentPreset)
+                return list
+            }
+            return base.toList()
+        }
     }
 }
 
@@ -166,22 +214,29 @@ enum class EpisodeUnitPreset(
 data class SeriesSeasonSpec(
     val id: String,
     val name: String = "",
-    val totalUnits: Int = 1,
+    val totalUnits: Int? = null,
     val completedUnitIndices: Set<Int> = emptySet(),
     val pageCount: Int = 0,
     val problemCount: Int = 0
 ) {
+    val hasTotalUnits: Boolean
+        get() = (totalUnits ?: 0) > 0
+
     val safeTotalUnits: Int
-        get() = totalUnits.coerceAtLeast(1)
+        get() = (totalUnits ?: 0).coerceAtLeast(0)
 
     val safeCompletedIndices: Set<Int>
-        get() = completedUnitIndices.filterTo(linkedSetOf()) { it in 1..safeTotalUnits }
+        get() = if (!hasTotalUnits) {
+            emptySet()
+        } else {
+            completedUnitIndices.filterTo(linkedSetOf()) { it in 1..safeTotalUnits }
+        }
 
     val completedCount: Int
         get() = safeCompletedIndices.size
 
     val progressPercent: Int
-        get() = if (safeTotalUnits > 0) {
+        get() = if (hasTotalUnits) {
             ((completedCount.toDouble() / safeTotalUnits.toDouble()) * 100.0)
                 .toInt()
                 .coerceIn(0, 100)
@@ -190,11 +245,11 @@ data class SeriesSeasonSpec(
         }
 
     val isCompleted: Boolean
-        get() = completedCount >= safeTotalUnits
+        get() = hasTotalUnits && completedCount >= safeTotalUnits
 }
 
 /**
- * 시리즈 · 시즌 · 회차/호 체계 설정
+ * 시리즈 · 시즌 · 회차/단위 체계 설정
  */
 data class MaterialSeriesConfig(
     val enabled: Boolean = false,
@@ -204,14 +259,25 @@ data class MaterialSeriesConfig(
     val unitPrefix: String = "",
     val seasons: List<SeriesSeasonSpec> = emptyList()
 ) {
+    /**
+     * 시즌 설정이 켜져 있을 때 화면에 표시할 전체 시즌 목록.
+     * 회차 수(`totalUnits`)가 비어 있는(`null`) 시즌도 묶음과 이름 슬롯을 유지합니다.
+     */
     val activeSeasons: List<SeriesSeasonSpec>
-        get() = if (!enabled) emptyList() else seasons.filter { it.totalUnits > 0 }
+        get() = if (!enabled) emptyList() else seasons
+
+    /**
+     * 진도율 합산 모수(`totalUnitsCount`, `seriesProgressPercent`)에 포함되는 시즌 목록.
+     * `totalUnits`가 비어 있는 시즌은 모수에서 제외합니다.
+     */
+    val countedSeasons: List<SeriesSeasonSpec>
+        get() = activeSeasons.filter { it.hasTotalUnits }
 
     val totalUnitsCount: Int
-        get() = activeSeasons.sumOf { it.safeTotalUnits }
+        get() = countedSeasons.sumOf { it.safeTotalUnits }
 
     val completedUnitsCount: Int
-        get() = activeSeasons.sumOf { it.completedCount }
+        get() = countedSeasons.sumOf { it.completedCount }
 
     val seriesProgressPercent: Int
         get() = if (totalUnitsCount > 0) {
@@ -229,7 +295,11 @@ data class MaterialSeriesConfig(
         get() = if (!enabled) 0 else seasons.sumOf { it.pageCount }
 
     val totalProblemsCount: Int
-        get() = if (!enabled) 0 else seasons.sumOf { if (it.problemCount > 0) it.problemCount else if (unitPreset == EpisodeUnitPreset.PROBLEM) it.totalUnits else 0 }
+        get() = if (!enabled) 0 else seasons.sumOf {
+            if (it.problemCount > 0) it.problemCount
+            else if (unitPreset == EpisodeUnitPreset.PROBLEM) it.safeTotalUnits
+            else 0
+        }
 
     fun resolvedUnitSuffix(
         isKo: Boolean = true,
@@ -321,23 +391,25 @@ data class MaterialSeriesConfig(
     }
 
     fun currentActiveSeason(): SeriesSeasonSpec? =
-        activeSeasons.firstOrNull { !it.isCompleted } ?: activeSeasons.lastOrNull()
+        countedSeasons.firstOrNull { !it.isCompleted }
+            ?: countedSeasons.lastOrNull()
+            ?: activeSeasons.firstOrNull()
 
-    fun withSingleSeasonTotal(newTotal: Int, defaultSeasonName: String): MaterialSeriesConfig {
-        val safeTotal = newTotal.coerceAtLeast(0)
+    fun withSingleSeasonTotal(newTotal: Int, defaultSeasonName: String = ""): MaterialSeriesConfig {
+        val normalizedTotal = newTotal.takeIf { it > 0 }
         val nextSeasons = when {
             seasons.isEmpty() -> listOf(
                 SeriesSeasonSpec(
                     id = "season_1",
                     name = defaultSeasonName,
-                    totalUnits = safeTotal
+                    totalUnits = normalizedTotal
                 )
             )
             seasons.size == 1 -> listOf(
                 seasons[0].copy(
-                    totalUnits = safeTotal,
-                    completedUnitIndices = if (safeTotal > 0) {
-                        seasons[0].completedUnitIndices.filterTo(linkedSetOf()) { it in 1..safeTotal }
+                    totalUnits = normalizedTotal,
+                    completedUnitIndices = if (normalizedTotal != null) {
+                        seasons[0].completedUnitIndices.filterTo(linkedSetOf()) { it in 1..normalizedTotal }
                     } else {
                         emptySet()
                     }
@@ -351,6 +423,8 @@ data class MaterialSeriesConfig(
 
 /**
  * Ⅲ. 자료 종류 기본 제공 선택지 (다중 선택)
+ * - 저장 키(enum name)는 기존 데이터·백업 호환을 위해 유지하며,
+ *   표시 텍스트는 강좌/교재 유형별로 분리합니다.
  */
 enum class MaterialKindPreset(
     val titleKo: String,
@@ -360,7 +434,31 @@ enum class MaterialKindPreset(
     PAST_QUESTIONS("기출문제", "Past Exam Questions"),
     N_JE("N제", "N-Problem Sets"),
     MOCK_EXAM("실전 모의고사", "Mock Exam"),
-    EBS_LINKED("EBS 수능 연계", "EBS Linked")
+    EBS_LINKED("EBS 수능 연계", "EBS Linked");
+
+    fun localizedTitle(materialType: MaterialType, isKo: Boolean): String = when (materialType) {
+        MaterialType.BOOK -> when (this) {
+            CONCEPT_COURSE -> if (isKo) "개념서" else "Concept Book"
+            PAST_QUESTIONS -> if (isKo) "기출문제" else "Past Exam Questions"
+            N_JE -> if (isKo) "N제" else "N-Problem Sets"
+            MOCK_EXAM -> if (isKo) "실전 모의고사" else "Mock Exam"
+            EBS_LINKED -> if (isKo) "EBS 수능 연계 교재" else "EBS Linked Book"
+        }
+        MaterialType.COURSE, MaterialType.SELF_STUDY -> if (isKo) titleKo else titleEn
+    }
+
+    companion object {
+        fun optionsFor(materialType: MaterialType): List<MaterialKindPreset> = when (materialType) {
+            MaterialType.BOOK -> listOf(CONCEPT_COURSE, PAST_QUESTIONS, N_JE, MOCK_EXAM, EBS_LINKED)
+            MaterialType.COURSE, MaterialType.SELF_STUDY -> listOf(
+                CONCEPT_COURSE,
+                PAST_QUESTIONS,
+                N_JE,
+                MOCK_EXAM,
+                EBS_LINKED
+            )
+        }
+    }
 }
 
 /**
@@ -489,6 +587,9 @@ data class LearningMaterialItem(
         } else {
             0
         }
+
+    val hasSeriesConfigured: Boolean
+        get() = seriesConfig?.enabled == true && seriesConfig.activeSeasons.isNotEmpty()
 
     val hasSeriesProgress: Boolean
         get() = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
@@ -656,7 +757,7 @@ fun buildSideBySidePairedRows(
 }
 
 /**
- * 입시 기관 / 강사 이름 이전 입력값 추천 필터:
+ * 강좌 제공처 / 강사 이름 이전 입력값 추천 필터:
  * - 입력창이 비어 있으면 빈 목록 반환
  * - 부분 일치(접두 일치 우선) 항목을 반환하며, 입력값과 완전히 동일한 항목은 제외
  */

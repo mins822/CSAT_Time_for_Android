@@ -17,6 +17,17 @@ class PlannerRepository(private val plannerItemDao: PlannerItemDao) {
     suspend fun saveItem(item: PlannerItem): Long =
         plannerItemDao.upsertForDate(item)
 
+    suspend fun syncAutoContentForDate(
+        year: Int,
+        month: Int,
+        day: Int,
+        autoSyncedContent: String,
+        isDailyStarHighlighted: Boolean = false
+    ) = plannerItemDao.syncAutoContentForDate(year, month, day, autoSyncedContent, isDailyStarHighlighted)
+
+    suspend fun clearManualContentForDate(year: Int, month: Int, day: Int) =
+        plannerItemDao.clearManualContentForDate(year, month, day)
+
     suspend fun deleteItem(item: PlannerItem) =
         plannerItemDao.delete(item)
 

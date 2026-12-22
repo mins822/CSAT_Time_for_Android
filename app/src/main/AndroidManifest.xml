@@ -59,7 +59,8 @@
             android:exported="true"
             android:hardwareAccelerated="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.App.Starting">
+            android:theme="@style/Theme.App.Starting"
+            android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
@@ -98,13 +99,15 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.stopwatch.StopwatchActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 공통 화면 (3) -->
         <activity
@@ -112,19 +115,22 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.search.SearchActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.navigation.NavigationActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 시험 운영 (4) -->
         <activity
@@ -132,25 +138,29 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.examhall.ExamHallModeActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.bellsound.BellSoundManagementActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.examtimetable.ExamTimetableActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 학습 관리 (6) -->
         <activity
@@ -158,49 +168,57 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.yearplanner.YearPlannerActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.dayplanner.DayPlannerActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.weeklyroutine.WeeklyRoutineActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.studyrecord.StudyRecordActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.progress.ProgressManagementActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.subject.SubjectManagementActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.studyapps.StudyAppsActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 일정 관리 (5) -->
         <activity
@@ -208,31 +226,36 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.classschedule.ClassScheduleActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.personalschedule.PersonalScheduleActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.dday.DdayActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.schedulenotification.ScheduleNotificationActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- 보조 실행 진입점 (예약 · 그룹 관리 · 사운드 보관함) -->
         <activity
@@ -240,19 +263,22 @@
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.group.GroupManagementActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
         <activity
             android:name="com.mins822.csattime.sound.SoundLibraryActivity"
             android:exported="false"
             android:launchMode="singleTop"
             android:theme="@style/Theme.App.Starting"
-            android:hardwareAccelerated="true" />
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize" />
 
         <receiver
             android:name=".alarm.SoundAlarmReceiver"

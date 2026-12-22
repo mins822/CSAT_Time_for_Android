@@ -13,8 +13,11 @@ import com.example.data.backup.LocalizedText
 import com.example.data.backup.RestoreContext
 import com.example.data.backup.RestoreMode
 import com.example.data.backup.Selection
+import com.example.data.model.planner.AnnualStudyMilestoneEntity
+import com.example.data.model.planner.AnnualStudyPlanEntity
 import com.example.data.model.planner.DailyPlanEntity
 import com.example.data.model.planner.PlannerItem
+import com.example.data.model.routine.WeeklyRoutineCompletionEntity
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
@@ -393,66 +396,231 @@ class StudyRecordsDomain : BackupDomain {
 }
 
 /**
- * 연간 플래너 도메인 (`planner_year`).
+ * 연간 플래너 도메인 (`planner_year`):
+ * `planner_items`, `annual_study_plans`, `annual_study_milestones`.
+ * - v2부터 `{ planner_items: [...], annual_study_plans: [...], annual_study_milestones: [...] }` 객체로 저장하며,
+ *   v1 구버전 단일 배열 `[...]` 백업 파일도 무손실 복원합니다.
  */
-class PlannerYearDomain : RoomTableDomain<PlannerItem>(
-    id = ID,
-    category = BackupCategory.STUDY,
-    title = LocalizedText("연간 플래너", "Yearly planner"),
-    entityClass = PlannerItem::class
-) {
-    override suspend fun readAll(ctx: BackupContext): List<PlannerItem> =
-        ctx.plannerDao.getAllItemsOnce()
+class PlannerYearDomain : BackupDomain {
+    override val id: String = ID
+    override val category: BackupCategory = BackupCategory.STUDY
+    override val title: LocalizedText = LocalizedText("연간 플래너", "Yearly planner")
+    override val schemaVersion: Int = 2
+    override val entityClasses: List<KClass<*>> = listOf(
+        PlannerItem::class,
+        AnnualStudyPlanEntity::class,
+        AnnualStudyMilestoneEntity::class
+    )
 
-    override fun parseRow(obj: JsonObject, now: Long): PlannerItem? =
-        DomainRowParsers.parsePlannerItem(obj)
-
-    override suspend fun clearAll(ctx: RestoreContext) {
-        ctx.plannerDao.deleteAll()
+    override suspend fun summarize(ctx: BackupContext): DomainSummary {
+        val items = ctx.plannerDao.getAllItemsOnce()
+        val plans = ctx.annualStudyPlanDao.getAllPlansOnce()
+        val milestones = ctx.annualStudyPlanDao.getAllMilestonesOnce()
+        return DomainSummary(
+            domainId = id,
+            itemCount = items.size + plans.size,
+            estimatedBytes = (items.size * 180L) + (plans.size * 340L) + (milestones.size * 200L)
+        )
     }
 
-    override suspend fun writeRows(ctx: RestoreContext, rows: List<PlannerItem>, mode: RestoreMode) {
-        if (mode == RestoreMode.REPLACE) {
-            ctx.plannerDao.upsertAll(rows)
-        } else {
-            rows.forEach { ctx.plannerDao.upsertForDate(it.copy(id = 0L)) }
+    override suspend fun export(ctx: BackupContext, selection: Selection, out: DomainWriter) {
+        val items = ctx.plannerDao.getAllItemsOnce()
+        val plans = ctx.annualStudyPlanDao.getAllPlansOnce()
+        val milestones = ctx.annualStudyPlanDao.getAllMilestonesOnce()
+        val data = JsonObject().apply {
+            add(TABLE_PLANNER_ITEMS, encodeArray(items))
+            add(TABLE_ANNUAL_PLANS, encodeArray(plans))
+            add(TABLE_ANNUAL_MILESTONES, encodeArray(milestones))
         }
+        out.writeJsonEnvelope(id, schemaVersion, items.size + plans.size + milestones.size, data)
+    }
+
+    override fun preview(reader: DomainReader): DomainSummary {
+        val raw = reader.rawData ?: return DomainSummary(domainId = id, itemCount = 0)
+        val now = System.currentTimeMillis()
+        val count = when {
+            raw.isJsonArray -> DomainRowParsers.parseTypedList(raw) {
+                DomainRowParsers.parsePlannerItem(it)
+            }.size
+            raw.isJsonObject -> {
+                val obj = raw.asJsonObject
+                val items = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_PLANNER_ITEMS)) {
+                    DomainRowParsers.parsePlannerItem(it)
+                }
+                val plans = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_ANNUAL_PLANS)) {
+                    DomainRowParsers.parseAnnualStudyPlan(it, now)
+                }
+                items.size + plans.size
+            }
+            else -> 0
+        }
+        return DomainSummary(domainId = id, itemCount = count)
+    }
+
+    override suspend fun restore(ctx: RestoreContext, reader: DomainReader, mode: RestoreMode): DomainResult {
+        val raw = reader.rawData ?: return DomainResult(domainId = id)
+        val now = System.currentTimeMillis()
+        val items: List<PlannerItem>
+        val plans: List<AnnualStudyPlanEntity>
+        val milestones: List<AnnualStudyMilestoneEntity>
+        when {
+            raw.isJsonArray -> {
+                items = DomainRowParsers.parseTypedList(raw) { DomainRowParsers.parsePlannerItem(it) }
+                plans = emptyList()
+                milestones = emptyList()
+            }
+            raw.isJsonObject -> {
+                val obj = raw.asJsonObject
+                items = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_PLANNER_ITEMS)) {
+                    DomainRowParsers.parsePlannerItem(it)
+                }
+                plans = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_ANNUAL_PLANS)) {
+                    DomainRowParsers.parseAnnualStudyPlan(it, now)
+                }
+                milestones = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_ANNUAL_MILESTONES)) {
+                    DomainRowParsers.parseAnnualStudyMilestone(it, now)
+                }
+            }
+            else -> return DomainResult(domainId = id)
+        }
+
+        if (mode == RestoreMode.REPLACE) {
+            ctx.annualStudyPlanDao.deleteAllMilestones()
+            ctx.annualStudyPlanDao.deleteAllPlans()
+            ctx.plannerDao.deleteAll()
+            if (items.isNotEmpty()) ctx.plannerDao.upsertAll(items)
+        } else {
+            items.forEach { ctx.plannerDao.upsertForDate(it.copy(id = 0L)) }
+        }
+
+        val validPlanIds = mutableSetOf<String>()
+        if (plans.isNotEmpty()) {
+            ctx.annualStudyPlanDao.upsertPlans(plans)
+            plans.forEach { validPlanIds.add(it.id) }
+        }
+        if (mode == RestoreMode.MERGE) {
+            ctx.annualStudyPlanDao.getAllPlansOnce().forEach { validPlanIds.add(it.id) }
+        }
+        val validMilestones = milestones.filter { it.planId in validPlanIds }
+        if (validMilestones.isNotEmpty()) {
+            ctx.annualStudyPlanDao.upsertMilestones(validMilestones)
+        }
+
+        return DomainResult(
+            domainId = id,
+            restoredCount = items.size + plans.size + validMilestones.size
+        )
     }
 
     companion object {
         const val ID = "planner_year"
+        const val TABLE_PLANNER_ITEMS = "planner_items"
+        const val TABLE_ANNUAL_PLANS = "annual_study_plans"
+        const val TABLE_ANNUAL_MILESTONES = "annual_study_milestones"
     }
 }
 
 /**
- * 주간 루틴 도메인 (`planner_week`).
+ * 주간 루틴 도메인 (`planner_week`):
+ * `weekly_routine_items`, `weekly_routine_completions`.
+ * - v2부터 `{ weekly_routine_items: [...], weekly_routine_completions: [...] }` 객체로 저장하며,
+ *   v1 구버전 단일 배열 `[...]` 백업 파일도 무손실 복원합니다.
  */
-class PlannerWeekDomain : RoomTableDomain<WeeklyRoutineItem>(
-    id = ID,
-    category = BackupCategory.STUDY,
-    title = LocalizedText("주간 루틴", "Weekly routine"),
-    entityClass = WeeklyRoutineItem::class
-) {
-    override suspend fun readAll(ctx: BackupContext): List<WeeklyRoutineItem> =
-        ctx.weeklyRoutineDao.getAllRoutinesOnce()
+class PlannerWeekDomain : BackupDomain {
+    override val id: String = ID
+    override val category: BackupCategory = BackupCategory.STUDY
+    override val title: LocalizedText = LocalizedText("주간 루틴", "Weekly routine")
+    override val schemaVersion: Int = 2
+    override val entityClasses: List<KClass<*>> = listOf(
+        WeeklyRoutineItem::class,
+        WeeklyRoutineCompletionEntity::class
+    )
 
-    override fun parseRow(obj: JsonObject, now: Long): WeeklyRoutineItem? =
-        DomainRowParsers.parseWeeklyRoutine(obj)
-
-    override suspend fun clearAll(ctx: RestoreContext) {
-        ctx.weeklyRoutineDao.deleteAll()
+    override suspend fun summarize(ctx: BackupContext): DomainSummary {
+        val routines = ctx.weeklyRoutineDao.getAllRoutinesOnce()
+        val completions = ctx.weeklyRoutineDao.getAllCompletionsOnce()
+        return DomainSummary(
+            domainId = id,
+            itemCount = routines.size,
+            estimatedBytes = (routines.size * 200L) + (completions.size * 80L)
+        )
     }
 
-    override suspend fun writeRows(ctx: RestoreContext, rows: List<WeeklyRoutineItem>, mode: RestoreMode) {
-        if (mode == RestoreMode.REPLACE) {
-            ctx.weeklyRoutineDao.upsertAll(rows)
-        } else {
-            ctx.weeklyRoutineDao.upsertAll(rows.map { it.copy(id = 0L) })
+    override suspend fun export(ctx: BackupContext, selection: Selection, out: DomainWriter) {
+        val routines = ctx.weeklyRoutineDao.getAllRoutinesOnce()
+        val completions = ctx.weeklyRoutineDao.getAllCompletionsOnce()
+        val data = JsonObject().apply {
+            add(TABLE_ROUTINES, encodeArray(routines))
+            add(TABLE_COMPLETIONS, encodeArray(completions))
         }
+        out.writeJsonEnvelope(id, schemaVersion, routines.size + completions.size, data)
+    }
+
+    override fun preview(reader: DomainReader): DomainSummary {
+        val raw = reader.rawData ?: return DomainSummary(domainId = id, itemCount = 0)
+        val routines = when {
+            raw.isJsonArray -> DomainRowParsers.parseTypedList(raw) { DomainRowParsers.parseWeeklyRoutine(it) }
+            raw.isJsonObject -> DomainRowParsers.parseTypedList(raw.asJsonObject.tableArray(TABLE_ROUTINES)) {
+                DomainRowParsers.parseWeeklyRoutine(it)
+            }
+            else -> emptyList()
+        }
+        return DomainSummary(domainId = id, itemCount = routines.size)
+    }
+
+    override suspend fun restore(ctx: RestoreContext, reader: DomainReader, mode: RestoreMode): DomainResult {
+        val raw = reader.rawData ?: return DomainResult(domainId = id)
+        val now = System.currentTimeMillis()
+        val routines: List<WeeklyRoutineItem>
+        val completions: List<WeeklyRoutineCompletionEntity>
+        when {
+            raw.isJsonArray -> {
+                routines = DomainRowParsers.parseTypedList(raw) { DomainRowParsers.parseWeeklyRoutine(it) }
+                completions = emptyList()
+            }
+            raw.isJsonObject -> {
+                val obj = raw.asJsonObject
+                routines = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_ROUTINES)) {
+                    DomainRowParsers.parseWeeklyRoutine(it)
+                }
+                completions = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_COMPLETIONS)) {
+                    DomainRowParsers.parseWeeklyRoutineCompletion(it, now)
+                }
+            }
+            else -> return DomainResult(domainId = id)
+        }
+
+        if (mode == RestoreMode.REPLACE) {
+            ctx.weeklyRoutineDao.deleteAllCompletions()
+            ctx.weeklyRoutineDao.deleteAll()
+            if (routines.isNotEmpty()) ctx.weeklyRoutineDao.upsertAll(routines)
+            if (completions.isNotEmpty()) ctx.weeklyRoutineDao.upsertAllCompletions(completions)
+        } else {
+            // 병합 복원 시 새 auto-generated id로 삽입하고, 완료 상태의 routineId를 매핑해 보존합니다.
+            val idMap = mutableMapOf<Long, Long>()
+            routines.forEach { r ->
+                val newId = ctx.weeklyRoutineDao.upsert(r.copy(id = 0L))
+                if (r.id > 0L) idMap[r.id] = newId
+            }
+            val remappedCompletions = completions.mapNotNull { c ->
+                val mappedId = idMap[c.routineId] ?: return@mapNotNull null
+                c.copy(routineId = mappedId)
+            }
+            if (remappedCompletions.isNotEmpty()) {
+                ctx.weeklyRoutineDao.upsertAllCompletions(remappedCompletions)
+            }
+        }
+
+        return DomainResult(
+            domainId = id,
+            restoredCount = routines.size + completions.size
+        )
     }
 
     companion object {
         const val ID = "planner_week"
+        const val TABLE_ROUTINES = "weekly_routine_items"
+        const val TABLE_COMPLETIONS = "weekly_routine_completions"
     }
 }
 

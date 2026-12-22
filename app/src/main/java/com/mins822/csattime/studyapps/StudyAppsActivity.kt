@@ -2,6 +2,7 @@ package com.mins822.csattime.studyapps
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.example.data.local.AppContainer
@@ -16,6 +17,7 @@ import com.example.ui.screens.StudyAppsStandaloneScreen
 class StudyAppsActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen().setKeepOnScreenCondition { false }
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         setContent {
             FeatureActivityHost(

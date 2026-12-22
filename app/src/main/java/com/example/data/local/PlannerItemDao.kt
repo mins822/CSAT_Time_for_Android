@@ -32,7 +32,7 @@ interface PlannerItemDao {
 
     /**
      * 같은 날짜에 이미 행이 있으면 조용한 REPLACE 삭제·재생성 대신
-     * 기존 행의 id를 유지한 채 갱신합니다.
+     * 기존 행의 id와 일일 자동 동기화 내용([PlannerItem.autoSyncedContent]), 일일 별표([PlannerItem.isDailyStarHighlighted])를 유지한 채 갱신합니다.
      */
     @Transaction
     suspend fun upsertForDate(item: PlannerItem): Long {
@@ -44,11 +44,75 @@ interface PlannerItemDao {
         val existingByDate = getItemForDate(item.year, item.month, item.day)
         val target = existingByDate ?: existingById
         return if (target != null) {
-            val updated = item.copy(id = target.id)
+            val preservedAuto = item.autoSyncedContent.ifBlank { target.autoSyncedContent }
+            val preservedDailyStar = item.isDailyStarHighlighted || target.isDailyStarHighlighted
+            val updated = item.copy(
+                id = target.id,
+                autoSyncedContent = preservedAuto,
+                isDailyStarHighlighted = preservedDailyStar
+            )
             updateItem(updated)
             target.id
         } else {
             insertItem(item.copy(id = 0L))
+        }
+    }
+
+    /**
+     * 일일 계획에서 추출된 과목 목록과 중요 별표 여부를 [PlannerItem.autoSyncedContent] 및
+     * [PlannerItem.isDailyStarHighlighted]에만 자동 반영합니다.
+     * - 사용자가 직접 작성한 수동 일정([PlannerItem.content]) 및 수동 별표([PlannerItem.isHighlighted])는 절대 덮어쓰거나 삭제하지 않습니다.
+     * - 수동 일정·수동 별표·자동 반영 과목·일일 별표가 모두 비면 행을 정리합니다.
+     */
+    @Transaction
+    suspend fun syncAutoContentForDate(
+        year: Int,
+        month: Int,
+        day: Int,
+        autoSyncedContent: String,
+        isDailyStarHighlighted: Boolean = false
+    ) {
+        val cleanAuto = autoSyncedContent.trim()
+        val existing = getItemForDate(year, month, day)
+        if (existing != null) {
+            if (cleanAuto.isEmpty() && !isDailyStarHighlighted && existing.content.isBlank() && !existing.isHighlighted) {
+                deleteById(existing.id)
+            } else if (existing.autoSyncedContent != cleanAuto || existing.isDailyStarHighlighted != isDailyStarHighlighted) {
+                updateItem(
+                    existing.copy(
+                        autoSyncedContent = cleanAuto,
+                        isDailyStarHighlighted = isDailyStarHighlighted
+                    )
+                )
+            }
+        } else if (cleanAuto.isNotEmpty() || isDailyStarHighlighted) {
+            insertItem(
+                PlannerItem(
+                    year = year,
+                    month = month,
+                    day = day,
+                    content = "",
+                    isHighlighted = false,
+                    colorHex = "",
+                    autoSyncedContent = cleanAuto,
+                    isDailyStarHighlighted = isDailyStarHighlighted
+                )
+            )
+        }
+    }
+
+    /**
+     * 사용자가 연간 일정 편집창에서 수동 일정을 삭제할 때 호출합니다.
+     * - 자동 반영 과목 또는 일일 중요 별표가 남아 있으면 수동 일정만 비우고 행을 유지합니다.
+     * - 모두 비면 행을 삭제합니다.
+     */
+    @Transaction
+    suspend fun clearManualContentForDate(year: Int, month: Int, day: Int) {
+        val existing = getItemForDate(year, month, day) ?: return
+        if (existing.autoSyncedContent.isBlank() && !existing.isDailyStarHighlighted) {
+            deleteById(existing.id)
+        } else {
+            updateItem(existing.copy(content = "", isHighlighted = false, colorHex = ""))
         }
     }
 

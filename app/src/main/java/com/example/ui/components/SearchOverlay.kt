@@ -837,6 +837,7 @@ private fun SearchOverlayContent(
         Column(
             modifier = Modifier
                 .then(containerPositionModifier)
+                .imePadding()
                 .clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null

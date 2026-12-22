@@ -1,6 +1,6 @@
 package com.example.ui.screens
 
-import androidx.compose.foundation.BorderStroke
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -33,9 +33,12 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.DriveFileMove
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.filled.RadioButtonUnchecked
 import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -54,6 +57,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -66,12 +70,14 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.data.local.AppContainer
+import com.example.data.model.planner.AnnualStudyPlanEntity
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.ui.components.AppDesignDimensions
@@ -84,11 +90,18 @@ import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 import kotlinx.coroutines.launch
 
+private data class PendingWeeklyApplyConflict(
+    val targetDate: PlannerDate,
+    val routines: List<WeeklyRoutineItem>,
+    val conflictingLabels: List<String>
+)
+
 /**
  * 주간 루틴(Weekly Routine) 통합 패널.
- * - 7개 요일 카드를 모두 ClothLift(`SettingsClothCard`)로 렌더링하며 외곽 테두리를 제거합니다.
- * - 오늘 요일은 `ClothTier.LIFT_CARD`, 나머지 6개 요일은 `ClothTier.LIFT_CARD_RESTING`(1/4)을 적용합니다.
- * - 요일 헤더(월~일) 탭 시 Day Planner 훅(`onOpenDayPlanner`)으로 ISO 주 기준 해당 날짜를 전달합니다.
+ * - 7개 요일 카드 및 모든 루틴 할 일 카드에서 외곽 테두리를 제거하고 ClothLift로 통일합니다.
+ * - 모든 요일 루틴 카드에 동일한 ClothLift 기준(미완료 0.4f / 완료 0.1f)을 적용합니다.
+ * - 완료 체크는 이번 주 해당 요일의 날짜별 완료 테이블에 저장되어 다음 주에 자동 리셋됩니다.
+ * - '날짜에 적용' 액션으로 원하는 날짜의 일일 계획에 병합/대체 적용할 수 있습니다.
  */
 @OptIn(ExperimentalLayoutApi::class)
 @Composable
@@ -99,17 +112,26 @@ internal fun WeeklyRoutinePane(
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    val routineRepository = remember(context) { AppContainer.get(context).weeklyRoutineRepository }
+    val container = remember(context) { AppContainer.get(context) }
     val viewModel: WeeklyRoutineViewModel = viewModel(
         key = "weekly_routine",
-        factory = WeeklyRoutineViewModel.Factory(routineRepository)
+        factory = WeeklyRoutineViewModel.Factory(
+            repository = container.weeklyRoutineRepository,
+            dailyPlanRepository = container.dailyPlanRepository,
+            annualStudyPlanRepository = container.annualStudyPlanRepository
+        )
     )
 
     val isKo = isKoreanLocale()
     val routines by viewModel.routines.collectAsStateWithLifecycle()
+    val monthlyPlans by viewModel.monthlyPlans.collectAsStateWithLifecycle()
+    val completedKeys by viewModel.completedRoutineKeys.collectAsStateWithLifecycle()
     val isSaving by viewModel.isSaving.collectAsStateWithLifecycle()
     val errorMessage by viewModel.errorMessage.collectAsStateWithLifecycle()
 
+    val monthlyPlanById = remember(monthlyPlans) {
+        monthlyPlans.associateBy { it.id }
+    }
     val routinesByDay = remember(routines) {
         routines.groupBy { it.dayOfWeek }
     }
@@ -117,6 +139,10 @@ internal fun WeeklyRoutinePane(
 
     val coroutineScope = rememberCoroutineScope()
     val today by rememberCurrentPlannerDate()
+    LaunchedEffect(today) {
+        viewModel.updateWeekReferenceDate(today)
+    }
+
     val initialDayIndex = remember { weeklyRoutineTargetIndex(today) }
     val listState = rememberLazyListState(initialFirstVisibleItemIndex = initialDayIndex)
     BindScrollToClothTracker(listState.isScrollInProgress)
@@ -133,6 +159,48 @@ internal fun WeeklyRoutinePane(
     var editingItem by remember { mutableStateOf<WeeklyRoutineItem?>(null) }
     var defaultDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeekIso) }
 
+    var showApplyDateDialog by remember { mutableStateOf(false) }
+    var applySourceDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeekIso) }
+    var pendingConflict by remember { mutableStateOf<PendingWeeklyApplyConflict?>(null) }
+
+    val appliedToastFmt = tr("%s에 루틴 %d건이 적용되었습니다.", "Applied %2\$d routines to %1\$s.")
+    val noRoutineToast = tr("적용할 루틴이 없습니다.", "No routines to apply.")
+
+    fun executeApplyToDate(
+        targetDate: PlannerDate,
+        sourceRoutines: List<WeeklyRoutineItem>,
+        conflictMode: WeeklyApplyConflictMode?
+    ) {
+        if (sourceRoutines.isEmpty()) {
+            Toast.makeText(context, noRoutineToast, Toast.LENGTH_SHORT).show()
+            return
+        }
+        coroutineScope.launch {
+            val result = viewModel.applyRoutinesToDate(
+                targetDate = targetDate,
+                routines = sourceRoutines,
+                conflictMode = conflictMode
+            )
+            if (result.needsConflictChoice) {
+                pendingConflict = PendingWeeklyApplyConflict(
+                    targetDate = targetDate,
+                    routines = sourceRoutines,
+                    conflictingLabels = result.conflictingLabels
+                )
+            } else {
+                pendingConflict = null
+                showApplyDateDialog = false
+                val dateLabel = "${targetDate.month}/${targetDate.day}"
+                val msg = if (isKo) {
+                    "${dateLabel}에 루틴 ${result.appliedCount}건이 적용되었습니다."
+                } else {
+                    "Applied ${result.appliedCount} routines to $dateLabel."
+                }
+                Toast.makeText(context, msg, Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     val configuration = LocalConfiguration.current
     val viewportHeight = remember(configuration.screenHeightDp) {
         (configuration.screenHeightDp.dp - 98.dp - 250.dp).coerceIn(420.dp, 760.dp)
@@ -142,7 +210,7 @@ internal fun WeeklyRoutinePane(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        // 1. 컨트롤 카드 (연간 화면 컨트롤 카드와 동일한 크기·요소 배치, 외곽 테두리 없음)
+        // 1. 컨트롤 카드 (외곽 테두리 없음)
         SettingsClothCard(
             id = "weekly_routine_control_card",
             shape = AppDesignDimensions.MediumCardShape,
@@ -244,14 +312,10 @@ internal fun WeeklyRoutinePane(
                 ) {
                     Button(
                         onClick = {
-                            if (onOpenDayPlanner != null) {
-                                onOpenDayPlanner(today)
-                            } else {
-                                viewModel.clearError()
-                                editingItem = null
-                                defaultDayOfWeek = today.dayOfWeekIso
-                                showEditor = true
-                            }
+                            viewModel.clearError()
+                            editingItem = null
+                            defaultDayOfWeek = today.dayOfWeekIso
+                            showEditor = true
                         },
                         shape = CircleShape,
                         modifier = Modifier
@@ -265,19 +329,18 @@ internal fun WeeklyRoutinePane(
 
                     OutlinedButton(
                         onClick = {
-                            viewModel.clearError()
-                            editingItem = null
-                            defaultDayOfWeek = today.dayOfWeekIso
-                            showEditor = true
+                            applySourceDayOfWeek = today.dayOfWeekIso
+                            showApplyDateDialog = true
                         },
+                        enabled = routines.isNotEmpty(),
                         shape = CircleShape,
                         modifier = Modifier
                             .height(48.dp)
-                            .testTag("weekly_routine_quick_add_btn")
+                            .testTag("weekly_routine_apply_date_btn")
                     ) {
-                        Icon(Icons.Default.Edit, contentDescription = null, modifier = Modifier.size(16.dp))
+                        Icon(Icons.Default.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("직접 추가", "Quick Add"), maxLines = 1)
+                        Text(tr("날짜에 적용", "Apply to Date"), maxLines = 1)
                     }
 
                     OutlinedButton(
@@ -310,14 +373,14 @@ internal fun WeeklyRoutinePane(
                                 modifier = Modifier.size(16.dp)
                             )
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("독립 창", "Open Window"), maxLines = 1)
+                            Text(tr("전체 화면", "Full Screen"), maxLines = 1)
                         }
                     }
                 }
             }
         }
 
-        // 2. 요일 열(월~일) 가로 스크롤 영역 — 모든 요일 카드 ClothLift 적용(외곽 테두리 없음)
+        // 2. 요일 열(월~일) 가로 스크롤 영역
         BoxWithConstraints(
             modifier = Modifier
                 .fillMaxWidth()
@@ -352,18 +415,20 @@ internal fun WeeklyRoutinePane(
                     .fillMaxHeight()
                     .fadingHorizontalScrollEdges(
                         listState = listState,
-                        // 폰(1열)에서는 80dp 페이드가 카드 폭의 상당 부분을 지우므로 좌우 여백(sidePadding)만큼만 적용
                         fadeLength = if (visibleColumns == 1) sidePadding else FadeEdgeTokens.HorizontalFadeDp,
                         deadZone = if (visibleColumns == 1) 0f else FadeEdgeTokens.HORIZONTAL_DEAD_ZONE
                     )
                     .testTag("weekly_routine_row"),
-                // ClothLift 오늘 요일 카드의 외곽 에이프런이 잘리지 않도록 상하 충분한 패딩 확보
                 contentPadding = PaddingValues(horizontal = sidePadding, vertical = 18.dp),
                 horizontalArrangement = Arrangement.spacedBy(spacing)
             ) {
                 items(items = days, key = { it }) { dayOfWeek ->
                     val dayItems = routinesByDay[dayOfWeek].orEmpty()
                     val isTodayDay = dayOfWeek == todayIso
+                    val dayDate = remember(dayOfWeek, today) {
+                        PlannerDate.currentWeekDateForIsoDay(dayOfWeek, today)
+                    }
+                    val dayDateKey = remember(dayDate) { dayDate.toIsoString() }
                     val dayLabel = PlannerDate.isoDayLabel(dayOfWeek, isKo)
                     val cardShape = AppDesignDimensions.MediumCardShape
 
@@ -388,29 +453,45 @@ internal fun WeeklyRoutinePane(
                                     .fillMaxWidth()
                                     .heightIn(min = 48.dp)
                                     .clickable(enabled = onOpenDayPlanner != null) {
-                                        onOpenDayPlanner?.invoke(
-                                            PlannerDate.currentWeekDateForIsoDay(dayOfWeek, today)
-                                        )
+                                        onOpenDayPlanner?.invoke(dayDate)
                                     }
-                                    .padding(horizontal = 16.dp, vertical = 10.dp)
+                                    .padding(start = 16.dp, end = 6.dp, top = 6.dp, bottom = 6.dp)
                                     .testTag("weekly_routine_day_header_$dayOfWeek"),
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = if (isKo) "${dayLabel}요일" else dayLabel,
-                                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                    color = if (isTodayDay) {
-                                        MaterialTheme.colorScheme.primary
-                                    } else {
-                                        MaterialTheme.colorScheme.onSurface
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = if (isKo) "${dayLabel}요일" else dayLabel,
+                                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
+                                        color = if (isTodayDay) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    Text(
+                                        text = "${dayDate.month}/${dayDate.day} · ${dayItems.size}",
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                                    )
+                                }
+                                if (dayItems.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            applySourceDayOfWeek = dayOfWeek
+                                            showApplyDateDialog = true
+                                        },
+                                        modifier = Modifier.testTag("weekly_routine_day_apply_btn_$dayOfWeek")
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Default.DriveFileMove,
+                                            contentDescription = tr("이 요일 루틴 날짜에 적용", "Apply day routines to date"),
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(18.dp)
+                                        )
                                     }
-                                )
-                                Text(
-                                    text = "${dayItems.size}",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                                )
+                                }
                             }
 
                             HorizontalDivider(
@@ -425,7 +506,7 @@ internal fun WeeklyRoutinePane(
                                     .fillMaxWidth()
                                     .verticalScroll(colScroll)
                                     .padding(12.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                                verticalArrangement = Arrangement.spacedBy(10.dp)
                             ) {
                                 if (dayItems.isEmpty()) {
                                     Box(
@@ -449,32 +530,34 @@ internal fun WeeklyRoutinePane(
                                     }
                                 } else {
                                     dayItems.forEach { item ->
+                                        val isCompleted = WeeklyRoutineViewModel.completionKey(item.id, dayDateKey) in completedKeys
                                         val accentColor = remember(item.colorHex) {
                                             parseHexColorOrNull(item.colorHex)
                                         } ?: MaterialTheme.colorScheme.primary
-                                        Surface(
+                                        val itemLift = if (isCompleted) 0.1f else 0.4f
+
+                                        // 모든 요일 할 일 카드: 테두리 없음 + ClothLift 통일(미완료 0.4f / 완료 0.1f)
+                                        SettingsClothSubTile(
+                                            id = "weekly_routine_item_${dayOfWeek}_${item.id}",
                                             shape = RoundedCornerShape(16.dp),
-                                            color = MaterialTheme.colorScheme.surface,
-                                            border = BorderStroke(
-                                                1.dp,
-                                                MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.4f)
-                                            ),
+                                            clothShape = ClothLiftShape.RoundedRect(16.dp),
+                                            lift = itemLift,
+                                            containerColor = MaterialTheme.colorScheme.surface,
+                                            onClick = {
+                                                viewModel.clearError()
+                                                editingItem = item
+                                                defaultDayOfWeek = item.dayOfWeek
+                                                showEditor = true
+                                            },
                                             modifier = Modifier
                                                 .fillMaxWidth()
-                                                .clip(RoundedCornerShape(16.dp))
-                                                .clickable {
-                                                    viewModel.clearError()
-                                                    editingItem = item
-                                                    defaultDayOfWeek = item.dayOfWeek
-                                                    showEditor = true
-                                                }
                                                 .testTag("weekly_routine_item_${item.id}")
                                         ) {
                                             Row(
                                                 modifier = Modifier
                                                     .fillMaxWidth()
                                                     .heightIn(min = 52.dp)
-                                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                                    .padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                                                 verticalAlignment = Alignment.CenterVertically,
                                                 horizontalArrangement = Arrangement.spacedBy(10.dp)
                                             ) {
@@ -483,7 +566,9 @@ internal fun WeeklyRoutinePane(
                                                         .width(4.dp)
                                                         .height(32.dp)
                                                         .clip(RoundedCornerShape(999.dp))
-                                                        .background(accentColor)
+                                                        .background(
+                                                            if (isCompleted) accentColor.copy(alpha = 0.4f) else accentColor
+                                                        )
                                                 )
                                                 Column(
                                                     modifier = Modifier.weight(1f),
@@ -492,14 +577,67 @@ internal fun WeeklyRoutinePane(
                                                     Text(
                                                         text = formatRoutineTimeRange(item),
                                                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                                        color = accentColor
+                                                        color = if (isCompleted) accentColor.copy(alpha = 0.55f) else accentColor
                                                     )
                                                     Text(
                                                         text = item.content,
-                                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                        color = MaterialTheme.colorScheme.onSurface,
+                                                        style = MaterialTheme.typography.bodyMedium.copy(
+                                                            fontWeight = FontWeight.SemiBold,
+                                                            textDecoration = if (isCompleted) TextDecoration.LineThrough else TextDecoration.None
+                                                        ),
+                                                        color = if (isCompleted) {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurface
+                                                        },
                                                         maxLines = 2,
                                                         overflow = TextOverflow.Ellipsis
+                                                    )
+                                                    val linkedPlan = item.linkedAnnualPlanId?.let { monthlyPlanById[it] }
+                                                    if (linkedPlan != null) {
+                                                        val monthPrefix = if (isKo) "${linkedPlan.targetMonth ?: 1}월" else "M${linkedPlan.targetMonth ?: 1}"
+                                                        Surface(
+                                                            shape = RoundedCornerShape(999.dp),
+                                                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.7f)
+                                                        ) {
+                                                            Text(
+                                                                text = "$monthPrefix · ${linkedPlan.title}",
+                                                                style = MaterialTheme.typography.labelSmall,
+                                                                color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                                maxLines = 1,
+                                                                overflow = TextOverflow.Ellipsis,
+                                                                modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                            )
+                                                        }
+                                                    }
+                                                }
+                                                IconButton(
+                                                    onClick = {
+                                                        viewModel.toggleCompletion(
+                                                            routineId = item.id,
+                                                            dateKey = dayDateKey,
+                                                            completed = !isCompleted
+                                                        )
+                                                    },
+                                                    modifier = Modifier.testTag("weekly_routine_check_${item.id}")
+                                                ) {
+                                                    Icon(
+                                                        imageVector = if (isCompleted) {
+                                                            Icons.Default.CheckCircle
+                                                        } else {
+                                                            Icons.Default.RadioButtonUnchecked
+                                                        },
+                                                        contentDescription = if (isCompleted) {
+                                                            tr("루틴 완료 해제", "Mark routine incomplete")
+                                                        } else {
+                                                            tr("루틴 완료 표시", "Mark routine complete")
+                                                        },
+                                                        tint = if (isCompleted) {
+                                                            MaterialTheme.colorScheme.primary
+                                                        } else {
+                                                            MaterialTheme.colorScheme.onSurfaceVariant
+                                                        },
+                                                        modifier = Modifier.size(22.dp)
                                                     )
                                                 }
                                             }
@@ -514,10 +652,96 @@ internal fun WeeklyRoutinePane(
         }
     }
 
+    if (showApplyDateDialog) {
+        WeeklyRoutineApplyDateDialog(
+            today = today,
+            initialSourceDayOfWeek = applySourceDayOfWeek,
+            routinesByDay = routinesByDay,
+            onDismiss = { showApplyDateDialog = false },
+            onConfirm = { sourceDow, targetDate ->
+                val list = routinesByDay[sourceDow].orEmpty()
+                executeApplyToDate(targetDate = targetDate, sourceRoutines = list, conflictMode = null)
+            }
+        )
+    }
+
+    val conflict = pendingConflict
+    if (conflict != null) {
+        AlertDialog(
+            onDismissRequest = { pendingConflict = null },
+            modifier = Modifier.testTag("weekly_routine_apply_conflict_dialog"),
+            title = {
+                Text(
+                    text = tr("시간표가 겹칩니다", "Time Slot Conflict"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    Text(
+                        text = tr(
+                            "선택한 날짜(${conflict.targetDate.month}/${conflict.targetDate.day})에 이미 등록된 시간표 블록이 있습니다. 적용 방식을 선택해 주세요.",
+                            "The selected date (${conflict.targetDate.month}/${conflict.targetDate.day}) already has overlapping blocks. Choose how to apply."
+                        ),
+                        style = MaterialTheme.typography.bodyMedium
+                    )
+                    if (conflict.conflictingLabels.isNotEmpty()) {
+                        Text(
+                            text = conflict.conflictingLabels.take(4).joinToString("\n• ", prefix = "• "),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { pendingConflict = null },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(tr("취소", "Cancel"))
+                }
+            },
+            confirmButton = {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedButton(
+                        onClick = {
+                            executeApplyToDate(
+                                targetDate = conflict.targetDate,
+                                sourceRoutines = conflict.routines,
+                                conflictMode = WeeklyApplyConflictMode.MERGE
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("weekly_routine_conflict_merge_btn")
+                    ) {
+                        Text(tr("병합", "Merge"))
+                    }
+                    Button(
+                        onClick = {
+                            executeApplyToDate(
+                                targetDate = conflict.targetDate,
+                                sourceRoutines = conflict.routines,
+                                conflictMode = WeeklyApplyConflictMode.REPLACE
+                            )
+                        },
+                        modifier = Modifier
+                            .heightIn(min = 48.dp)
+                            .testTag("weekly_routine_conflict_replace_btn")
+                    ) {
+                        Text(tr("대체", "Replace"))
+                    }
+                }
+            }
+        )
+    }
+
     if (showEditor) {
         WeeklyRoutineEditDialog(
             initialItem = editingItem,
             initialDayOfWeek = defaultDayOfWeek,
+            monthlyPlans = monthlyPlans,
             isSaving = isSaving,
             errorMessage = errorMessage,
             onClearError = viewModel::clearError,
@@ -526,7 +750,7 @@ internal fun WeeklyRoutinePane(
                 showEditor = false
                 editingItem = null
             },
-            onSave = { content, dow, sh, sm, eh, em ->
+            onSave = { content, dow, sh, sm, eh, em, linkedAnnualPlanId ->
                 viewModel.saveRoutine(
                     id = editingItem?.id ?: 0L,
                     content = content,
@@ -536,6 +760,7 @@ internal fun WeeklyRoutinePane(
                     endHour = eh,
                     endMinute = em,
                     colorHex = editingItem?.colorHex ?: "",
+                    linkedAnnualPlanId = linkedAnnualPlanId,
                     onSuccess = {
                         showEditor = false
                         editingItem = null
@@ -553,6 +778,164 @@ internal fun WeeklyRoutinePane(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WeeklyRoutineApplyDateDialog(
+    today: PlannerDate,
+    initialSourceDayOfWeek: Int,
+    routinesByDay: Map<Int, List<WeeklyRoutineItem>>,
+    onDismiss: () -> Unit,
+    onConfirm: (sourceDayOfWeek: Int, targetDate: PlannerDate) -> Unit
+) {
+    val isKo = isKoreanLocale()
+    var sourceDow by rememberSaveable(initialSourceDayOfWeek) { mutableIntStateOf(initialSourceDayOfWeek.coerceIn(1, 7)) }
+    var targetEpochDay by rememberSaveable(today.epochDay) { mutableLongStateOf(today.epochDay) }
+    val targetDate = remember(targetEpochDay) { PlannerDate.fromEpochDay(targetEpochDay) }
+    val sourceCount = routinesByDay[sourceDow]?.size ?: 0
+    val thisWeekSameDow = remember(sourceDow, today) {
+        PlannerDate.currentWeekDateForIsoDay(sourceDow, today)
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.testTag("weekly_routine_apply_date_dialog"),
+        title = {
+            Text(
+                text = tr("주간 루틴을 날짜에 적용", "Apply Routine to Date"),
+                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+            )
+        },
+        text = {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .verticalScroll(rememberScrollState()),
+                verticalArrangement = Arrangement.spacedBy(12.dp)
+            ) {
+                Text(
+                    text = tr("적용할 요일 루틴 선택", "Source Weekday"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    (1..7).forEach { dow ->
+                        val count = routinesByDay[dow]?.size ?: 0
+                        FilterChip(
+                            selected = sourceDow == dow,
+                            onClick = { sourceDow = dow },
+                            label = { Text("${PlannerDate.isoDayLabel(dow, isKo)} ($count)") },
+                            modifier = Modifier.testTag("weekly_apply_source_day_$dow")
+                        )
+                    }
+                }
+
+                Text(
+                    text = tr("적용 대상 날짜", "Target Date"),
+                    style = MaterialTheme.typography.labelMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    IconButton(
+                        onClick = { targetEpochDay -= 1L },
+                        modifier = Modifier.testTag("weekly_apply_prev_date_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                            contentDescription = tr("하루 이전", "Previous day")
+                        )
+                    }
+                    Text(
+                        text = if (isKo) {
+                            "${targetDate.year}년 ${targetDate.month}월 ${targetDate.day}일 (${PlannerDate.isoDayLabel(targetDate.dayOfWeekIso, true)})"
+                        } else {
+                            "${targetDate.toIsoString()} (${PlannerDate.isoDayLabel(targetDate.dayOfWeekIso, false)})"
+                        },
+                        style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                        modifier = Modifier.testTag("weekly_apply_target_date_label")
+                    )
+                    IconButton(
+                        onClick = { targetEpochDay += 1L },
+                        modifier = Modifier.testTag("weekly_apply_next_date_btn")
+                    ) {
+                        Icon(
+                            imageVector = Icons.AutoMirrored.Filled.ArrowForward,
+                            contentDescription = tr("하루 다음", "Next day")
+                        )
+                    }
+                }
+
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = targetEpochDay == today.epochDay,
+                        onClick = { targetEpochDay = today.epochDay },
+                        label = { Text(tr("오늘", "Today")) }
+                    )
+                    FilterChip(
+                        selected = targetEpochDay == today.epochDay + 1L,
+                        onClick = { targetEpochDay = today.epochDay + 1L },
+                        label = { Text(tr("내일", "Tomorrow")) }
+                    )
+                    FilterChip(
+                        selected = targetEpochDay == thisWeekSameDow.epochDay,
+                        onClick = { targetEpochDay = thisWeekSameDow.epochDay },
+                        label = {
+                            Text(
+                                tr(
+                                    "이번 주 ${PlannerDate.isoDayLabel(sourceDow, true)}요일",
+                                    "This ${PlannerDate.isoDayLabel(sourceDow, false)}"
+                                )
+                            )
+                        }
+                    )
+                }
+
+                Text(
+                    text = if (sourceCount > 0) {
+                        tr(
+                            "${PlannerDate.isoDayLabel(sourceDow, true)}요일 루틴 ${sourceCount}건을 일일 계획에 적용합니다.",
+                            "Applies $sourceCount routine(s) to the daily plan."
+                        )
+                    } else {
+                        tr("선택한 요일에 등록된 루틴이 없습니다.", "No routines on the selected weekday.")
+                    },
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(
+                onClick = onDismiss,
+                modifier = Modifier.heightIn(min = 48.dp)
+            ) {
+                Text(tr("취소", "Cancel"))
+            }
+        },
+        confirmButton = {
+            Button(
+                onClick = { onConfirm(sourceDow, targetDate) },
+                enabled = sourceCount > 0,
+                shape = RoundedCornerShape(12.dp),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .testTag("weekly_apply_confirm_btn")
+            ) {
+                Text(tr("적용", "Apply"))
+            }
+        }
+    )
+}
+
 private fun formatRoutineTimeRange(item: WeeklyRoutineItem): String {
     val sh = item.startHour.toString().padStart(2, '0')
     val sm = item.startMinute.toString().padStart(2, '0')
@@ -566,11 +949,12 @@ private fun formatRoutineTimeRange(item: WeeklyRoutineItem): String {
 private fun WeeklyRoutineEditDialog(
     initialItem: WeeklyRoutineItem?,
     initialDayOfWeek: Int,
+    monthlyPlans: List<AnnualStudyPlanEntity>,
     isSaving: Boolean,
     errorMessage: String?,
     onClearError: () -> Unit,
     onDismiss: () -> Unit,
-    onSave: (content: String, dayOfWeek: Int, startHour: Int, startMinute: Int, endHour: Int, endMinute: Int) -> Unit,
+    onSave: (content: String, dayOfWeek: Int, startHour: Int, startMinute: Int, endHour: Int, endMinute: Int, linkedAnnualPlanId: String?) -> Unit,
     onDelete: () -> Unit
 ) {
     val isKo = isKoreanLocale()
@@ -582,6 +966,7 @@ private fun WeeklyRoutineEditDialog(
     var startMinute by rememberSaveable(initialItem?.id) { mutableIntStateOf(initialItem?.startMinute ?: 0) }
     var endHour by rememberSaveable(initialItem?.id) { mutableIntStateOf(initialItem?.endHour ?: 10) }
     var endMinute by rememberSaveable(initialItem?.id) { mutableIntStateOf(initialItem?.endMinute ?: 0) }
+    var linkedAnnualPlanId by rememberSaveable(initialItem?.id) { mutableStateOf(initialItem?.linkedAnnualPlanId) }
 
     val resolvedError = when (errorMessage) {
         null -> null
@@ -675,6 +1060,34 @@ private fun WeeklyRoutineEditDialog(
                     }
                 )
 
+                if (monthlyPlans.isNotEmpty()) {
+                    Text(
+                        text = tr("월별 학습 계획 연결 (선택)", "Linked Monthly Plan (Optional)"),
+                        style = MaterialTheme.typography.labelMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    FlowRow(
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                        verticalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        FilterChip(
+                            selected = linkedAnnualPlanId == null,
+                            onClick = { linkedAnnualPlanId = null },
+                            label = { Text(tr("연결 안 함", "None")) }
+                        )
+                        monthlyPlans.take(10).forEach { mp ->
+                            val mPrefix = if (isKo) "${mp.targetMonth ?: 1}월" else "M${mp.targetMonth ?: 1}"
+                            FilterChip(
+                                selected = linkedAnnualPlanId == mp.id,
+                                onClick = { linkedAnnualPlanId = mp.id },
+                                label = {
+                                    Text("$mPrefix · ${mp.title}", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                }
+                            )
+                        }
+                    }
+                }
+
                 if (resolvedError != null) {
                     Text(
                         text = resolvedError,
@@ -712,7 +1125,7 @@ private fun WeeklyRoutineEditDialog(
         },
         confirmButton = {
             Button(
-                onClick = { onSave(content, dayOfWeek, startHour, startMinute, endHour, endMinute) },
+                onClick = { onSave(content, dayOfWeek, startHour, startMinute, endHour, endMinute, linkedAnnualPlanId) },
                 enabled = !isSaving,
                 shape = RoundedCornerShape(12.dp),
                 modifier = Modifier

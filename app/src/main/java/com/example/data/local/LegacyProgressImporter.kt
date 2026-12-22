@@ -1073,12 +1073,18 @@ object LegacyProgressImporter {
             for (i in 0 until seasonsArr.length()) {
                 val sObj = seasonsArr.optJSONObject(i) ?: continue
                 val sId = sObj.optString("id").takeIf { it.isNotBlank() } ?: "season_${i + 1}"
-                val sTotal = sObj.optInt("totalUnits", 1).coerceAtLeast(1)
+                val sTotal: Int? = if (sObj.has("totalUnits") && !sObj.isNull("totalUnits")) {
+                    sObj.optInt("totalUnits", 0).takeIf { it > 0 }
+                } else {
+                    null
+                }
                 val compArr = sObj.optJSONArray("completedUnitIndices") ?: JSONArray()
                 val compSet = linkedSetOf<Int>()
-                for (j in 0 until compArr.length()) {
-                    val idx = compArr.optInt(j, -1)
-                    if (idx in 1..sTotal) compSet.add(idx)
+                if (sTotal != null) {
+                    for (j in 0 until compArr.length()) {
+                        val idx = compArr.optInt(j, -1)
+                        if (idx in 1..sTotal) compSet.add(idx)
+                    }
                 }
                 val sPageCount = sObj.optInt("pageCount", 0).coerceAtLeast(0)
                 val sProblemCount = sObj.optInt("problemCount", 0).coerceAtLeast(0)
@@ -1105,7 +1111,7 @@ object LegacyProgressImporter {
             null
         }
 
-        val hasSeries = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
+        val hasSeries = seriesConfig?.enabled == true && seriesConfig.activeSeasons.isNotEmpty()
         val parsedProblemTotal = obj.optInt("problemTotalCount", 0).coerceAtLeast(0)
         val parsedTotal = obj.optInt("totalCount", if (hasSeries || parsedProblemTotal > 0) 0 else 1)
             .let { if (hasSeries || parsedProblemTotal > 0) it.coerceAtLeast(0) else it.coerceAtLeast(1) }

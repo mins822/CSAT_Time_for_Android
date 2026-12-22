@@ -14,10 +14,15 @@ import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
 import com.example.data.model.SoundTrack
+import com.example.data.model.planner.AnnualPlanLevel
+import com.example.data.model.planner.AnnualPlanStatus
+import com.example.data.model.planner.AnnualStudyMilestoneEntity
+import com.example.data.model.planner.AnnualStudyPlanEntity
 import com.example.data.model.planner.DailyPlanEntity
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
 import com.example.data.model.routine.RoutineType
+import com.example.data.model.routine.WeeklyRoutineCompletionEntity
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
@@ -357,7 +362,65 @@ object DomainRowParsers {
             day = d,
             content = o.stringOrDefault("content", "").trim(),
             isHighlighted = o.booleanOrDefault("isHighlighted", false),
-            colorHex = o.stringOrDefault("colorHex", "").trim()
+            colorHex = o.stringOrDefault("colorHex", "").trim(),
+            autoSyncedContent = o.stringOrDefault("autoSyncedContent", "").trim(),
+            isDailyStarHighlighted = o.booleanOrDefault("isDailyStarHighlighted", false)
+        )
+    }
+
+    fun parseAnnualStudyPlan(o: JsonObject, now: Long): AnnualStudyPlanEntity? {
+        val id = o.stringOrNull("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val year = o.intOrNull("year")?.takeIf { it in 1970..2200 } ?: return null
+        val title = o.stringOrDefault("title", "").trim()
+        if (title.isEmpty()) return null
+        val level = AnnualPlanLevel.normalize(o.stringOrNull("planLevel"))
+        val targetMonth = o.intOrNull("targetMonth")?.takeIf { it in 1..12 }
+        return AnnualStudyPlanEntity(
+            id = id,
+            year = year,
+            planLevel = level,
+            parentPlanId = o.stringOrNull("parentPlanId")?.trim()?.takeIf { it.isNotEmpty() },
+            targetMonth = if (level == AnnualPlanLevel.MONTHLY_PLAN) targetMonth ?: 1 else targetMonth,
+            title = title,
+            description = o.stringOrDefault("description", "").trim(),
+            startDate = o.stringOrDefault("startDate", "").trim(),
+            endDate = o.stringOrDefault("endDate", "").trim(),
+            subjectId = o.stringOrNull("subjectId")?.trim()?.takeIf { it.isNotEmpty() },
+            subjectNameSnapshot = o.stringOrDefault("subjectNameSnapshot", "").trim(),
+            materialId = o.stringOrNull("materialId")?.trim()?.takeIf { it.isNotEmpty() },
+            materialTitleSnapshot = o.stringOrDefault("materialTitleSnapshot", "").trim(),
+            targetAmount = o.intOrDefault("targetAmount", 0).coerceAtLeast(0),
+            targetUnit = o.stringOrDefault("targetUnit", "").trim(),
+            targetMinutes = o.intOrDefault("targetMinutes", 0).coerceAtLeast(0),
+            status = AnnualPlanStatus.normalize(o.stringOrNull("status")),
+            memo = o.stringOrDefault("memo", "").trim(),
+            sortOrder = o.intOrDefault("sortOrder", 0),
+            createdAt = o.longOrDefault("createdAt", now),
+            updatedAt = o.longOrDefault("updatedAt", now)
+        )
+    }
+
+    fun parseAnnualStudyMilestone(o: JsonObject, now: Long): AnnualStudyMilestoneEntity? {
+        val id = o.stringOrNull("id")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val planId = o.stringOrNull("planId")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        val title = o.stringOrDefault("title", "").trim()
+        if (title.isEmpty()) return null
+        return AnnualStudyMilestoneEntity(
+            id = id,
+            planId = planId,
+            title = title,
+            targetDate = o.stringOrNull("targetDate")?.trim()?.takeIf { it.isNotEmpty() },
+            targetAmount = o.intOrDefault("targetAmount", 0).coerceAtLeast(0),
+            targetUnit = o.stringOrDefault("targetUnit", "").trim(),
+            targetMinutes = o.intOrDefault("targetMinutes", 0).coerceAtLeast(0),
+            isCompleted = o.booleanOrDefault("isCompleted", false),
+            subjectId = o.stringOrNull("subjectId")?.trim()?.takeIf { it.isNotEmpty() },
+            materialId = o.stringOrNull("materialId")?.trim()?.takeIf { it.isNotEmpty() },
+            chapterId = o.stringOrNull("chapterId")?.trim()?.takeIf { it.isNotEmpty() },
+            memo = o.stringOrDefault("memo", "").trim(),
+            sortOrder = o.intOrDefault("sortOrder", 0),
+            createdAt = o.longOrDefault("createdAt", now),
+            updatedAt = o.longOrDefault("updatedAt", now)
         )
     }
 
@@ -380,7 +443,21 @@ object DomainRowParsers {
             startMinute = sm,
             endHour = fixedEndTotal / 60,
             endMinute = fixedEndTotal % 60,
-            colorHex = o.stringOrDefault("colorHex", "").trim()
+            colorHex = o.stringOrDefault("colorHex", "").trim(),
+            isAutoSynced = o.booleanOrDefault("isAutoSynced", false),
+            sourceDateKey = o.stringOrNull("sourceDateKey")?.trim()?.takeIf { it.isNotEmpty() },
+            sourceBlockId = o.stringOrNull("sourceBlockId")?.trim()?.takeIf { it.isNotEmpty() },
+            linkedAnnualPlanId = o.stringOrNull("linkedAnnualPlanId")?.trim()?.takeIf { it.isNotEmpty() }
+        )
+    }
+
+    fun parseWeeklyRoutineCompletion(o: JsonObject, now: Long): WeeklyRoutineCompletionEntity? {
+        val routineId = o.longOrNull("routineId")?.takeIf { it > 0L } ?: return null
+        val dateKey = o.stringOrNull("dateKey")?.trim()?.takeIf { it.isNotEmpty() } ?: return null
+        return WeeklyRoutineCompletionEntity(
+            routineId = routineId,
+            dateKey = dateKey,
+            completedAt = o.longOrDefault("completedAt", now).coerceAtLeast(0L)
         )
     }
 

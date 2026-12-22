@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -168,6 +169,7 @@ fun CsatBuilderModal(
                     indication = null,
                     onClick = onClose
                 )
+                .imePadding()
                 .padding(
                     horizontal = if (compactBuilder) 8.dp else 20.dp,
                     vertical = if (compactBuilder) 8.dp else 15.dp

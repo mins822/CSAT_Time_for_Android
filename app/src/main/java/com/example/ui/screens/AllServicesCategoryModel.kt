@@ -37,22 +37,22 @@ enum class ServiceCategoryId(
     EXAM_OPERATION(
         title = "시험 운영",
         enTitle = "Exam Operation",
-        shortDescription = "시험 시간표에 따른 타종과 시험 진행 환경을 관리합니다.",
-        enShortDescription = "Manage bells, exam hall mode, sound sources, and timetables.",
+        shortDescription = "타종 · 시험장 · 시간표",
+        enShortDescription = "Bell · Exam Hall · Timetable",
         icon = Icons.Default.Alarm
     ),
     LEARNING_MANAGEMENT(
         title = "학습 관리",
         enTitle = "Learning Management",
-        shortDescription = "학습 계획, 학습 기록, 진도 및 과목 관리를 제공합니다.",
-        enShortDescription = "Manage study plans, study records, progress, and subjects.",
+        shortDescription = "계획 · 기록 · 진도 · 과목",
+        enShortDescription = "Plan · Record · Progress · Subject",
         icon = Icons.Default.School
     ),
     SCHEDULE_MANAGEMENT(
         title = "일정 관리",
         enTitle = "Schedule Management",
-        shortDescription = "시험, 수업, 학원, 개인 일정 및 D-Day 알림을 관리합니다.",
-        enShortDescription = "Manage exam, class, personal schedules, D-Day, and alerts.",
+        shortDescription = "시험 · 수업 · 개인 · D-Day",
+        enShortDescription = "Exam · Class · Personal · D-Day",
         icon = Icons.Default.CalendarMonth
     );
 
@@ -118,29 +118,29 @@ enum class ExamOperationItemId(
     BELL_MANAGEMENT(
         title = "타종 관리",
         enTitle = "Bell Management",
-        shortDescription = "타종 시간, 간격, 영역별 타종 및 저장된 구성 설정",
-        enShortDescription = "Bell timing, intervals, sequence builder, and saved presets",
+        shortDescription = "시간 · 간격 · 구성",
+        enShortDescription = "Time · Interval · Setup",
         icon = Icons.Default.Tune
     ),
     EXAM_HALL_MODE(
         title = "시험장 모드",
         enTitle = "Exam Hall Mode",
-        shortDescription = "시험 환경에 맞춘 타종 및 진행 기능",
-        enShortDescription = "Exam hall ambiance, seating, and synchronized playback",
+        shortDescription = "타종 · 시험 진행",
+        enShortDescription = "Bell · Exam Run",
         icon = Icons.Default.Groups
     ),
     BELL_SOUND_MANAGEMENT(
         title = "타종 음원 관리",
         enTitle = "Bell Sound Management",
-        shortDescription = "타종 음원 선택, 영어 듣기 음원 및 출력 스트림 관리",
-        enShortDescription = "Select bell/listening audio and manage output stream & volume",
+        shortDescription = "음원 · 듣기 · 출력",
+        enShortDescription = "Audio · Listening · Output",
         icon = Icons.Default.Headphones
     ),
     EXAM_TIMETABLE(
         title = "시험 진행 시간표",
         enTitle = "Exam Timetable",
-        shortDescription = "시험 진행에 사용되는 시간표 및 타종 기준 관리",
-        enShortDescription = "Manage exam timetable mode, scheduled start, and bell steps",
+        shortDescription = "시간표 · 타종 기준",
+        enShortDescription = "Timetable · Bell Rule",
         icon = Icons.Default.Schedule
     );
 
@@ -164,29 +164,29 @@ enum class LearningManagementItemId(
     STUDY_PLAN(
         title = "학습 계획",
         enTitle = "Study Plan",
-        shortDescription = "학습 목표 및 계획 관리",
-        enShortDescription = "Manage study goals and weekly plans",
+        shortDescription = "일일 · 주간 · 연간",
+        enShortDescription = "Daily · Weekly · Annual",
         icon = Icons.Default.EditCalendar
     ),
     STUDY_RECORD(
         title = "학습 기록",
         enTitle = "Study Records",
-        shortDescription = "학습 내역 및 결과 기록",
-        enShortDescription = "Log study history and outcomes",
+        shortDescription = "내역 · 결과",
+        enShortDescription = "History · Results",
         icon = Icons.Default.EditNote
     ),
     PROGRESS_MANAGEMENT(
         title = "진도 관리",
         enTitle = "Progress Management",
-        shortDescription = "학습 진행 상황 및 진도 관리",
-        enShortDescription = "Track study progress and milestones",
+        shortDescription = "현황 · 진도",
+        enShortDescription = "Status · Progress",
         icon = Icons.AutoMirrored.Filled.TrendingUp
     ),
     SUBJECT_MANAGEMENT(
         title = "과목 관리",
         enTitle = "Subject Management",
-        shortDescription = "과목별 학습 항목 관리",
-        enShortDescription = "Manage study items by subject",
+        shortDescription = "과목 · 학습 항목",
+        enShortDescription = "Subjects · Study Items",
         icon = Icons.AutoMirrored.Filled.MenuBook
     );
 
@@ -210,36 +210,36 @@ enum class ScheduleManagementItemId(
     EXAM_MOCK_SCHEDULE(
         title = "시험 및 모의고사 일정",
         enTitle = "Exam & Mock Test Schedule",
-        shortDescription = "수능, 모의고사, 기타 시험 일정",
-        enShortDescription = "CSAT, mock exams, and other test dates",
+        shortDescription = "수능 · 모의고사 · 시험",
+        enShortDescription = "CSAT · Mock · Exam",
         icon = Icons.Default.Event
     ),
     CLASS_ACADEMY_SCHEDULE(
         title = "수업 및 학원 일정",
         enTitle = "Class & Academy Schedule",
-        shortDescription = "정규 수업, 학원 수업, 특강 및 기타 교육 일정",
-        enShortDescription = "Regular classes, academy lessons, and lectures",
+        shortDescription = "수업 · 학원 · 특강",
+        enShortDescription = "Class · Academy · Lecture",
         icon = Icons.Default.School
     ),
     PERSONAL_SCHEDULE(
         title = "개인 일정",
         enTitle = "Personal Schedule",
-        shortDescription = "사용자가 직접 등록하는 개인 일정",
-        enShortDescription = "Personal tasks and custom schedules",
+        shortDescription = "직접 등록",
+        enShortDescription = "Custom Entry",
         icon = Icons.Default.CalendarToday
     ),
     D_DAY(
         title = "D-Day",
         enTitle = "D-Day",
-        shortDescription = "주요 일정까지 남은 날짜 관리",
-        enShortDescription = "Count down days remaining to key dates",
+        shortDescription = "남은 날짜",
+        enShortDescription = "Days Left",
         icon = Icons.Default.HourglassTop
     ),
     SCHEDULE_ALERTS(
         title = "일정 알림",
         enTitle = "Schedule Alerts",
-        shortDescription = "일정별 알림 및 사전 알림 관리",
-        enShortDescription = "Manage schedule reminders and advance alerts",
+        shortDescription = "알림 · 사전 알림",
+        enShortDescription = "Alert · Reminder",
         icon = Icons.Default.NotificationsActive
     );
 

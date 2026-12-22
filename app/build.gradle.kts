@@ -18,8 +18,8 @@ android {
     applicationId = "com.mins822.csattime"
     minSdk = 24
     targetSdk = 37
-    versionCode = 2165087
-    versionName = "1.1.74548.20261221012817"
+    versionCode = 2165090
+    versionName = "1.1.76819.20261222105225"
 
     testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
   }
@@ -107,6 +107,7 @@ dependencies {
   implementation(libs.play.app.update)
   implementation(libs.play.app.update.ktx)
   implementation(libs.androidx.fragment)
+  implementation(libs.androidx.window)
   testImplementation(libs.androidx.compose.ui.test.junit4)
   testImplementation(libs.androidx.core)
   testImplementation(libs.androidx.junit)

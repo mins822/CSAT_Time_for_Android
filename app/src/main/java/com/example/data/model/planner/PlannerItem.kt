@@ -18,7 +18,14 @@ data class PlannerItem(
     val day: Int,
     val content: String,
     val isHighlighted: Boolean = false,
-    val colorHex: String = ""
+    val colorHex: String = "",
+    val autoSyncedContent: String = "",
+    val isDailyStarHighlighted: Boolean = false
 ) {
+    val hasManualContent: Boolean get() = content.isNotBlank()
+    val hasAutoSyncedContent: Boolean get() = autoSyncedContent.isNotBlank()
+    val isEffectiveHighlighted: Boolean get() = isHighlighted || isDailyStarHighlighted
+    val hasAnyContent: Boolean get() = hasManualContent || hasAutoSyncedContent || isDailyStarHighlighted
+
     fun toPlannerDate(): PlannerDate = PlannerDate(year = year, month = month, day = day)
 }

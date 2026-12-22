@@ -43,6 +43,7 @@ import com.example.ui.components.ClothLiftSurface
 import com.example.ui.components.ClothScrollActivityTracker
 import com.example.ui.components.LocalClothScrollTracker
 import com.example.ui.components.clothLiftElement
+import com.example.ui.utils.CutoutSafeBox
 import com.example.ui.viewmodel.SoundViewModel
 import com.example.utils.tr
 
@@ -85,7 +86,7 @@ fun StandaloneFeatureSurface(
                 colorPaletteIndex = ambientColorPalette,
                 modifier = Modifier.fillMaxSize()
             ) {
-                Box(modifier = Modifier.fillMaxSize()) {
+                CutoutSafeBox {
                     content()
 
                     if (showBackButton) {

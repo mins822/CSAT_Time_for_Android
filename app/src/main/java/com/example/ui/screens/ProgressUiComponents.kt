@@ -102,6 +102,7 @@ internal fun ClothPillTextField(
     onSuffixClick: (() -> Unit)? = null,
     badgeLabel: String? = null,
     helperText: String? = null,
+    placeholder: String? = null,
     suggestions: List<String> = emptyList(),
     keyboardType: KeyboardType = KeyboardType.Text,
     imeAction: ImeAction = ImeAction.Done
@@ -203,12 +204,32 @@ internal fun ClothPillTextField(
                         }
                     ),
                     cursorBrush = SolidColor(colorScheme.primary),
+                    decorationBox = { innerTextField ->
+                        Box(
+                            modifier = Modifier.fillMaxWidth(),
+                            contentAlignment = Alignment.CenterStart
+                        ) {
+                            if (value.isEmpty() && !placeholder.isNullOrBlank()) {
+                                Text(
+                                    text = placeholder,
+                                    style = TextStyle(
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Normal,
+                                        color = colorScheme.onSurfaceVariant.copy(alpha = 0.55f)
+                                    ),
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
                     modifier = Modifier
                         .weight(1f)
                         .onFocusChanged { isFocused = it.isFocused }
                 )
 
-                // 입시 기관, 강사 등 추천 목록을 텍스트 입력창 내부, 'x' 버튼 옆에 배치
+                // 강좌 제공처, 강사 등 추천 목록을 텍스트 입력창 내부, 'x' 버튼 옆에 배치
                 if (!readOnly && suggestions.isNotEmpty()) {
                     Spacer(modifier = Modifier.width(6.dp))
                     Row(
@@ -459,21 +480,50 @@ internal fun ProgressCountAndSeriesSection(
             if (unitIsProblem) tr("문제", "Q") else tr("회차", "Ep")
         }
     }
-    val toggleUnitClick: (() -> Unit)? = if (!isCourse) {
+    val availableUnitPresets = remember(materialType, selectedPresets, seriesConfig.unitPreset) {
+        EpisodeUnitPreset.optionsFor(
+            materialType = materialType,
+            selectedKinds = selectedPresets,
+            currentPreset = seriesConfig.unitPreset
+        )
+    }
+    var unitChangeNotice by remember(idPrefix) { mutableStateOf<String?>(null) }
+
+    fun applyUnitPresetChange(nextPreset: EpisodeUnitPreset) {
+        val prevPreset = seriesConfig.unitPreset
+        if (prevPreset == nextPreset) return
+        val hasExistingSeasonValues = seriesConfig.seasons.any {
+            it.hasTotalUnits || it.problemCount > 0
+        }
+        val crossingProblemBoundary =
+            (prevPreset == EpisodeUnitPreset.PROBLEM) != (nextPreset == EpisodeUnitPreset.PROBLEM)
+        unitChangeNotice = if (hasExistingSeasonValues && crossingProblemBoundary) {
+            if (isKo) {
+                "단위를 '${prevPreset.labelKo}'에서 '${nextPreset.labelKo}'(으)로 변경했습니다. 기존 입력값은 그대로 유지되니 각 시즌의 수치와 문제 수가 의도와 맞는지 확인해 주세요."
+            } else {
+                "Unit changed from ${prevPreset.labelEn} to ${nextPreset.labelEn}. Existing values were kept—please verify season counts and problem counts."
+            }
+        } else {
+            null
+        }
+        onSeriesConfigChange(seriesConfig.copy(unitPreset = nextPreset))
+    }
+
+    val toggleUnitClick: (() -> Unit)? = if (!isCourse && EpisodeUnitPreset.PROBLEM in availableUnitPresets) {
         {
             val nextPreset = if (seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM) {
                 EpisodeUnitPreset.ROUND_STEP
             } else {
                 EpisodeUnitPreset.PROBLEM
             }
-            onSeriesConfigChange(seriesConfig.copy(unitPreset = nextPreset))
+            applyUnitPresetChange(nextPreset)
         }
     } else null
 
     val firstSeason = seriesConfig.seasons.firstOrNull() ?: SeriesSeasonSpec(
         id = "season_1",
-        name = if (isKo) "시즌 1" else "Season 1",
-        totalUnits = singleCountValue.toIntOrNull()?.coerceAtLeast(0) ?: 0
+        name = "",
+        totalUnits = null
     )
 
     val showPrimaryRow = showSingleCountField || seriesConfig.enabled
@@ -567,6 +617,7 @@ internal fun ProgressCountAndSeriesSection(
                                             onSeriesConfigChange(seriesConfig.copy(seasons = updated))
                                         },
                                         label = tr("시즌명", "Season"),
+                                        placeholder = tr("시즌 1", "Season 1"),
                                         modifier = Modifier.testTag("${idPrefix}_season_name_input_0")
                                     )
                                 } else {
@@ -588,20 +639,20 @@ internal fun ProgressCountAndSeriesSection(
                             ClothPillTextField(
                                 id = "${idPrefix}_primary_count_field",
                                 value = if (seriesConfig.enabled) {
-                                    firstSeason.totalUnits.takeIf { it > 0 }?.toString().orEmpty()
+                                    firstSeason.totalUnits?.takeIf { it > 0 }?.toString().orEmpty()
                                 } else {
                                     singleCountValue
                                 },
                                 onValueChange = { raw ->
                                     val digits = raw.filter { it.isDigit() }
                                     if (seriesConfig.enabled) {
-                                        val parsed = digits.toIntOrNull() ?: 0
+                                        val parsed: Int? = digits.toIntOrNull()?.takeIf { it > 0 }
                                         val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
                                         val updated = base.mapIndexed { i, s ->
                                             if (i == 0) {
                                                 s.copy(
                                                     totalUnits = parsed,
-                                                    completedUnitIndices = if (parsed > 0) {
+                                                    completedUnitIndices = if (parsed != null) {
                                                         s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
                                                     } else {
                                                         emptySet()
@@ -650,6 +701,7 @@ internal fun ProgressCountAndSeriesSection(
                                             onSeriesConfigChange(seriesConfig.copy(seasons = updated))
                                         },
                                         label = tr("시즌명", "Season"),
+                                        placeholder = tr("시즌 1", "Season 1"),
                                         modifier = Modifier
                                             .requiredWidth(targetLeftWidth)
                                             .testTag("${idPrefix}_season_name_input_0")
@@ -664,20 +716,20 @@ internal fun ProgressCountAndSeriesSection(
                             ClothPillTextField(
                                 id = "${idPrefix}_primary_count_field",
                                 value = if (seriesConfig.enabled) {
-                                    firstSeason.totalUnits.takeIf { it > 0 }?.toString().orEmpty()
+                                    firstSeason.totalUnits?.takeIf { it > 0 }?.toString().orEmpty()
                                 } else {
                                     singleCountValue
                                 },
                                 onValueChange = { raw ->
                                     val digits = raw.filter { it.isDigit() }
                                     if (seriesConfig.enabled) {
-                                        val parsed = digits.toIntOrNull() ?: 0
+                                        val parsed: Int? = digits.toIntOrNull()?.takeIf { it > 0 }
                                         val base = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
                                         val updated = base.mapIndexed { i, s ->
                                             if (i == 0) {
                                                 s.copy(
                                                     totalUnits = parsed,
-                                                    completedUnitIndices = if (parsed > 0) {
+                                                    completedUnitIndices = if (parsed != null) {
                                                         s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
                                                     } else {
                                                         emptySet()
@@ -841,6 +893,7 @@ internal fun ProgressCountAndSeriesSection(
                                             onSeriesConfigChange(seriesConfig.copy(seasons = updated))
                                         },
                                         label = tr("시즌명", "Season"),
+                                        placeholder = tr("시즌 ${idx + 1}", "Season ${idx + 1}"),
                                         modifier = Modifier
                                             .width(leftWidth)
                                             .testTag("${idPrefix}_season_name_input_$idx")
@@ -848,15 +901,15 @@ internal fun ProgressCountAndSeriesSection(
                                     Spacer(modifier = Modifier.width(gap))
                                     ClothPillTextField(
                                         id = "${idPrefix}_season_count_$idx",
-                                        value = if (season.totalUnits > 0) season.totalUnits.toString() else "",
+                                        value = season.totalUnits?.takeIf { it > 0 }?.toString().orEmpty(),
                                         onValueChange = { raw ->
                                             val digits = raw.filter { it.isDigit() }
-                                            val parsed = digits.toIntOrNull() ?: 0
+                                            val parsed: Int? = digits.toIntOrNull()?.takeIf { it > 0 }
                                             val updated = seriesConfig.seasons.mapIndexed { i, s ->
                                                 if (i == idx) {
                                                     s.copy(
                                                         totalUnits = parsed,
-                                                        completedUnitIndices = if (parsed > 0) {
+                                                        completedUnitIndices = if (parsed != null) {
                                                             s.completedUnitIndices.filterTo(linkedSetOf()) { it in 1..parsed }
                                                         } else {
                                                             emptySet()
@@ -967,16 +1020,13 @@ internal fun ProgressCountAndSeriesSection(
                         onClick = {
                             val baseSeasons = seriesConfig.seasons.ifEmpty { listOf(firstSeason) }
                             val nextIndex = baseSeasons.size + 1
-                            val lastSeason = baseSeasons.lastOrNull()
-                            val defaultTotal = lastSeason?.totalUnits?.takeIf { it > 0 } ?: 0
-                            val defaultPage = lastSeason?.pageCount?.takeIf { it > 0 } ?: 0
-                            val defaultProblem = lastSeason?.problemCount?.takeIf { it > 0 } ?: 0
+                            // 새 시즌 추가 시 직전 시즌 값을 복사하지 않고 빈 시즌으로 생성
                             val nextSeason = SeriesSeasonSpec(
                                 id = "season_${System.currentTimeMillis()}_$nextIndex",
-                                name = if (isKo) "시즌 $nextIndex" else "Season $nextIndex",
-                                totalUnits = defaultTotal,
-                                pageCount = defaultPage,
-                                problemCount = defaultProblem
+                                name = "",
+                                totalUnits = null,
+                                pageCount = 0,
+                                problemCount = 0
                             )
                             onSeriesConfigChange(
                                 seriesConfig.copy(seasons = baseSeasons + nextSeason)
@@ -998,7 +1048,7 @@ internal fun ProgressCountAndSeriesSection(
 
                     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
                         Text(
-                            text = tr("호 설정", "Issue Format"),
+                            text = tr("회차·단위 설정", "Unit Format"),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             color = colorScheme.onSurfaceVariant
                         )
@@ -1007,16 +1057,45 @@ internal fun ProgressCountAndSeriesSection(
                             horizontalArrangement = Arrangement.spacedBy(8.dp),
                             verticalArrangement = Arrangement.spacedBy(8.dp)
                         ) {
-                            EpisodeUnitPreset.entries.forEach { preset ->
+                            availableUnitPresets.forEach { preset ->
                                 ClothPillChip(
                                     id = "${idPrefix}_unit_preset_${preset.name}",
                                     text = if (isKo) preset.labelKo else preset.labelEn,
                                     selected = seriesConfig.unitPreset == preset,
-                                    onClick = {
-                                        onSeriesConfigChange(seriesConfig.copy(unitPreset = preset))
-                                    },
+                                    onClick = { applyUnitPresetChange(preset) },
                                     modifier = Modifier.testTag("${idPrefix}_unit_preset_${preset.name.lowercase()}")
                                 )
+                            }
+                        }
+
+                        unitChangeNotice?.let { notice ->
+                            Surface(
+                                shape = RoundedCornerShape(16.dp),
+                                color = colorScheme.secondaryContainer.copy(alpha = 0.65f),
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .testTag("${idPrefix}_unit_change_notice")
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Text(
+                                        text = notice,
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.weight(1f)
+                                    )
+                                    TextButton(
+                                        onClick = { unitChangeNotice = null },
+                                        modifier = Modifier.heightIn(min = 48.dp)
+                                    ) {
+                                        Text(tr("확인", "OK"))
+                                    }
+                                }
                             }
                         }
                     }
@@ -1056,22 +1135,21 @@ internal fun ProgressCountAndSeriesSection(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isCourse) {
-                        tr("시즌 설정", "Season Settings")
-                    } else {
-                        tr("시즌 · 호 설정", "Seasons & Issues")
-                    },
+                    text = tr("시즌 설정", "Season Settings"),
                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                     color = colorScheme.onSurface
                 )
-                if (seriesConfig.enabled && seriesConfig.totalUnitsCount > 0) {
+                if (seriesConfig.enabled && seriesConfig.activeSeasons.isNotEmpty()) {
                     val activeSeasons = seriesConfig.activeSeasons
-                    val totalCountText = seriesConfig.formatTotalCountText(
-                        isKo = isKo,
-                        materialType = materialType
-                    )
                     val parts = mutableListOf<String>()
-                    parts.add(totalCountText)
+                    if (seriesConfig.totalUnitsCount > 0) {
+                        parts.add(
+                            seriesConfig.formatTotalCountText(
+                                isKo = isKo,
+                                materialType = materialType
+                            )
+                        )
+                    }
                     if (materialType == MaterialType.BOOK) {
                         if (seriesConfig.totalPagesCount > 0) {
                             parts.add(if (isKo) "총 ${seriesConfig.totalPagesCount}쪽" else "${seriesConfig.totalPagesCount} pages")
@@ -1081,52 +1159,54 @@ internal fun ProgressCountAndSeriesSection(
                         }
                     }
                     val combinedTotals = parts.joinToString(" · ")
-                    val summaryText = if (activeSeasons.size > 1) {
-                        tr(
+                    val summaryText = when {
+                        activeSeasons.size > 1 && combinedTotals.isNotEmpty() -> tr(
                             "시즌 ${activeSeasons.size}개 · $combinedTotals",
                             "${activeSeasons.size} seasons · $combinedTotals"
                         )
-                    } else {
-                        val singleSeasonName = activeSeasons.firstOrNull()?.name?.trim().orEmpty()
-                        if (singleSeasonName.isNotEmpty()) {
-                            "$singleSeasonName · $combinedTotals"
-                        } else {
-                            combinedTotals
+                        activeSeasons.size > 1 -> tr(
+                            "시즌 ${activeSeasons.size}개",
+                            "${activeSeasons.size} seasons"
+                        )
+                        else -> {
+                            val singleSeasonName = activeSeasons.firstOrNull()?.name?.trim().orEmpty()
+                            when {
+                                singleSeasonName.isNotEmpty() && combinedTotals.isNotEmpty() -> "$singleSeasonName · $combinedTotals"
+                                combinedTotals.isNotEmpty() -> combinedTotals
+                                singleSeasonName.isNotEmpty() -> singleSeasonName
+                                else -> ""
+                            }
                         }
                     }
-                    Text(
-                        text = summaryText,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colorScheme.primary
-                    )
+                    if (summaryText.isNotEmpty()) {
+                        Text(
+                            text = summaryText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = colorScheme.primary
+                        )
+                    }
                 }
             }
             Switch(
                 checked = seriesConfig.enabled,
                 onCheckedChange = { checked ->
                     val nextSeasons = if (checked) {
-                        val seededCount = singleCountValue.toIntOrNull()?.coerceAtLeast(0) ?: 0
-                        when {
-                            seriesConfig.seasons.isEmpty() -> listOf(
+                        if (seriesConfig.seasons.isEmpty()) {
+                            // 시즌 설정을 켜면 빈 시즌 1개 생성 (이름/회차/페이지/문제 수 모두 빈 상태)
+                            listOf(
                                 SeriesSeasonSpec(
                                     id = "season_1",
-                                    name = if (isKo) "시즌 1" else "Season 1",
-                                    totalUnits = seededCount
+                                    name = "",
+                                    totalUnits = null,
+                                    pageCount = 0,
+                                    problemCount = 0
                                 )
                             )
-                            seriesConfig.seasons.size == 1 -> listOf(
-                                seriesConfig.seasons[0].copy(
-                                    totalUnits = seededCount,
-                                    completedUnitIndices = if (seededCount > 0) {
-                                        seriesConfig.seasons[0].completedUnitIndices.filterTo(linkedSetOf()) { it in 1..seededCount }
-                                    } else {
-                                        emptySet()
-                                    }
-                                )
-                            )
-                            else -> seriesConfig.seasons
+                        } else {
+                            seriesConfig.seasons
                         }
                     } else {
+                        unitChangeNotice = null
                         seriesConfig.seasons
                     }
                     onSeriesConfigChange(

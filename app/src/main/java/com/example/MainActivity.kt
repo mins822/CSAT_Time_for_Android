@@ -116,6 +116,7 @@ class MainActivity : ComponentActivity() {
 
         val isInitialProcessLaunch = savedInstanceState == null
         val splashScreen = installSplashScreen()
+        enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         AppStateManager.setForegroundVisible(true)
         playUpdateController = PlayAppUpdateController(applicationContext)
@@ -159,8 +160,6 @@ class MainActivity : ComponentActivity() {
 
         // 스플래시 화면은 즉시 통과시키고 메인 화면에서 스켈레톤 및 프레임 분산 배치로 부드럽게 전환
         splashScreen.setKeepOnScreenCondition { false }
-
-        enableEdgeToEdge()
 
         // 1단계(첫 프레임 전): 필수 윈도우 설정 및 비차단 캐시 역량(peekCapabilities)만 사용해 첫 프레임 지연 최소화
         val initialVulkanCapabilities = VulkanRenderEngine.peekCapabilities()

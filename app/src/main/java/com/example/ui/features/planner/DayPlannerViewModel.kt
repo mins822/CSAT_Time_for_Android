@@ -20,6 +20,10 @@ import com.example.data.model.planner.paintCellsWithChip
 import com.example.data.model.planner.persistResolvedChipColors
 import com.example.data.model.planner.reconcileBlocksWithTasks
 import com.example.data.repository.DailyPlanRepository
+import com.example.data.repository.PlannerRepository
+import com.example.data.repository.WeeklyRoutineRepository
+import com.example.ui.screens.buildAutoSyncedWeeklyRoutinesFromBlocks
+import com.example.ui.screens.extractAutoSyncedYearContent
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -32,7 +36,9 @@ import kotlinx.coroutines.launch
  * 일일 플래너 편집 상태 홀더 (v23+: 하루 1장 `planIndex = 0` + 칩 기반 블록 타임테이블).
  */
 class DayPlannerViewModel(
-    private val repository: DailyPlanRepository
+    private val repository: DailyPlanRepository,
+    private val plannerRepository: PlannerRepository? = null,
+    private val weeklyRoutineRepository: WeeklyRoutineRepository? = null
 ) : ViewModel() {
 
     private sealed interface SaveCommand {
@@ -61,7 +67,34 @@ class DayPlannerViewModel(
         ioScope.launch {
             for (cmd in saveQueue) {
                 when (cmd) {
-                    is SaveCommand.Upsert -> runCatching { repository.save(cmd.plan) }
+                    is SaveCommand.Upsert -> {
+                        val savedPlan = cmd.plan
+                        runCatching { repository.save(savedPlan) }
+                        // 일일 → 연간 자동 반영 (수동 content·수동 별표 보존, autoSyncedContent·isDailyStarHighlighted 전용)
+                        plannerRepository?.let { pRepo ->
+                            val autoContent = extractAutoSyncedYearContent(savedPlan)
+                            runCatching {
+                                pRepo.syncAutoContentForDate(
+                                    year = savedPlan.date.year,
+                                    month = savedPlan.date.month,
+                                    day = savedPlan.date.day,
+                                    autoSyncedContent = autoContent,
+                                    isDailyStarHighlighted = savedPlan.hasImportantTask
+                                )
+                            }
+                        }
+                        // 일일 → 주간 자동 반영 (시간표 블록만, originRoutineId == null, 수동 루틴 보존)
+                        weeklyRoutineRepository?.let { wRepo ->
+                            val autoRoutines = buildAutoSyncedWeeklyRoutinesFromBlocks(savedPlan)
+                            runCatching {
+                                wRepo.replaceAutoSyncedForDayOfWeek(
+                                    dayOfWeek = savedPlan.date.dayOfWeekIso,
+                                    sourceDateKey = savedPlan.date.toIsoString(),
+                                    newItems = autoRoutines
+                                )
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -193,11 +226,15 @@ class DayPlannerViewModel(
         super.onCleared()
     }
 
-    class Factory(private val repository: DailyPlanRepository) : ViewModelProvider.Factory {
+    class Factory(
+        private val repository: DailyPlanRepository,
+        private val plannerRepository: PlannerRepository? = null,
+        private val weeklyRoutineRepository: WeeklyRoutineRepository? = null
+    ) : ViewModelProvider.Factory {
         @Suppress("UNCHECKED_CAST")
         override fun <T : ViewModel> create(modelClass: Class<T>): T {
             if (modelClass.isAssignableFrom(DayPlannerViewModel::class.java)) {
-                return DayPlannerViewModel(repository) as T
+                return DayPlannerViewModel(repository, plannerRepository, weeklyRoutineRepository) as T
             }
             throw IllegalArgumentException("Unknown ViewModel class: ${modelClass.name}")
         }

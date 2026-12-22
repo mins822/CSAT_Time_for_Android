@@ -65,7 +65,9 @@ fun AmbientOnlyScreen(
     Scaffold(
         floatingActionButton = {
             Column(
-                modifier = Modifier.padding(bottom = fabBottomPadding, end = fabEndPadding),
+                modifier = Modifier
+                    .imePadding()
+                    .padding(bottom = fabBottomPadding, end = fabEndPadding),
                 horizontalAlignment = Alignment.End,
                 verticalArrangement = Arrangement.spacedBy(4.dp)
             ) {

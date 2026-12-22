@@ -10,8 +10,11 @@ import androidx.room.migration.Migration
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
 import com.example.data.model.SoundSchedule
+import com.example.data.model.planner.AnnualStudyMilestoneEntity
+import com.example.data.model.planner.AnnualStudyPlanEntity
 import com.example.data.model.planner.DailyPlanEntity
 import com.example.data.model.planner.PlannerItem
+import com.example.data.model.routine.WeeklyRoutineCompletionEntity
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.data.model.subject.LearningMaterialEntity
 import com.example.data.model.subject.LearningMaterialRelationEntity
@@ -54,10 +57,13 @@ import org.json.JSONObject
         TimerSessionEntity::class,
         StudyAppEntity::class,
         PlannerItem::class,
+        AnnualStudyPlanEntity::class,
+        AnnualStudyMilestoneEntity::class,
         WeeklyRoutineItem::class,
+        WeeklyRoutineCompletionEntity::class,
         DailyPlanEntity::class
     ],
-    version = 23,
+    version = 25,
     exportSchema = true
 )
 @TypeConverters(Converters::class)
@@ -66,10 +72,133 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun soundDao(): SoundDao
     abstract fun subjectManagementDao(): SubjectManagementDao
     abstract fun plannerItemDao(): PlannerItemDao
+    abstract fun annualStudyPlanDao(): AnnualStudyPlanDao
     abstract fun weeklyRoutineDao(): WeeklyRoutineDao
     abstract fun dailyPlanDao(): DailyPlanDao
 
     companion object {
+        val MIGRATION_24_25 = object : Migration(24, 25) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // 1) planner_items: 일일 중요 별표 자동 반영 컬럼 추가 (수동 isHighlighted 분리 보존)
+                database.execSQL(
+                    "ALTER TABLE `planner_items` ADD COLUMN `isDailyStarHighlighted` INTEGER NOT NULL DEFAULT 0"
+                )
+
+                // 2) weekly_routine_items: 월별 학습 계획 연결 참조 컬럼 추가
+                database.execSQL(
+                    "ALTER TABLE `weekly_routine_items` ADD COLUMN `linkedAnnualPlanId` TEXT"
+                )
+
+                // 3) annual_study_plans: 연간 목표 및 월별 학습 계획 통합 계층 테이블
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `annual_study_plans` (
+                        `id` TEXT NOT NULL,
+                        `year` INTEGER NOT NULL,
+                        `planLevel` TEXT NOT NULL,
+                        `parentPlanId` TEXT,
+                        `targetMonth` INTEGER,
+                        `title` TEXT NOT NULL,
+                        `description` TEXT NOT NULL,
+                        `startDate` TEXT NOT NULL,
+                        `endDate` TEXT NOT NULL,
+                        `subjectId` TEXT,
+                        `subjectNameSnapshot` TEXT NOT NULL,
+                        `materialId` TEXT,
+                        `materialTitleSnapshot` TEXT NOT NULL,
+                        `targetAmount` INTEGER NOT NULL,
+                        `targetUnit` TEXT NOT NULL,
+                        `targetMinutes` INTEGER NOT NULL,
+                        `status` TEXT NOT NULL,
+                        `memo` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_annual_study_plans_year` ON `annual_study_plans` (`year`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_annual_study_plans_parentPlanId` ON `annual_study_plans` (`parentPlanId`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_annual_study_plans_year_planLevel_targetMonth` ON `annual_study_plans` (`year`, `planLevel`, `targetMonth`)"
+                )
+
+                // 4) annual_study_milestones: 세부 목표 / 마일스톤 테이블
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `annual_study_milestones` (
+                        `id` TEXT NOT NULL,
+                        `planId` TEXT NOT NULL,
+                        `title` TEXT NOT NULL,
+                        `targetDate` TEXT,
+                        `targetAmount` INTEGER NOT NULL,
+                        `targetUnit` TEXT NOT NULL,
+                        `targetMinutes` INTEGER NOT NULL,
+                        `isCompleted` INTEGER NOT NULL,
+                        `subjectId` TEXT,
+                        `materialId` TEXT,
+                        `chapterId` TEXT,
+                        `memo` TEXT NOT NULL,
+                        `sortOrder` INTEGER NOT NULL,
+                        `createdAt` INTEGER NOT NULL,
+                        `updatedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`id`),
+                        FOREIGN KEY(`planId`) REFERENCES `annual_study_plans`(`id`) ON UPDATE NO ACTION ON DELETE CASCADE
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_annual_study_milestones_planId` ON `annual_study_milestones` (`planId`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_annual_study_milestones_targetDate` ON `annual_study_milestones` (`targetDate`)"
+                )
+            }
+        }
+
+        val MIGRATION_23_24 = object : Migration(23, 24) {
+            override fun migrate(database: SupportSQLiteDatabase) {
+                // 1) weekly_routine_completions 신규 테이블 (주간 루틴 날짜별 완료 상태)
+                database.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `weekly_routine_completions` (
+                        `routineId` INTEGER NOT NULL,
+                        `dateKey` TEXT NOT NULL,
+                        `completedAt` INTEGER NOT NULL,
+                        PRIMARY KEY(`routineId`, `dateKey`)
+                    )
+                    """.trimIndent()
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_weekly_routine_completions_routineId` ON `weekly_routine_completions` (`routineId`)"
+                )
+                database.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_weekly_routine_completions_dateKey` ON `weekly_routine_completions` (`dateKey`)"
+                )
+
+                // 2) weekly_routine_items: 일일 자동 동기화 구분 컬럼 추가 (기존 수동 루틴은 기본값 0으로 보존)
+                database.execSQL(
+                    "ALTER TABLE `weekly_routine_items` ADD COLUMN `isAutoSynced` INTEGER NOT NULL DEFAULT 0"
+                )
+                database.execSQL(
+                    "ALTER TABLE `weekly_routine_items` ADD COLUMN `sourceDateKey` TEXT"
+                )
+                database.execSQL(
+                    "ALTER TABLE `weekly_routine_items` ADD COLUMN `sourceBlockId` TEXT"
+                )
+
+                // 3) planner_items: 일일 자동 반영 과목 전용 컬럼 추가 (기존 수동 일정 content 무손실 보존)
+                database.execSQL(
+                    "ALTER TABLE `planner_items` ADD COLUMN `autoSyncedContent` TEXT NOT NULL DEFAULT ''"
+                )
+            }
+        }
+
         val MIGRATION_22_23 = object : Migration(22, 23) {
             override fun migrate(database: SupportSQLiteDatabase) {
                 // 1) daily_plans: timeBlocksJson 추가 및 기존 timeGrid 초기화(폐기)
@@ -904,7 +1033,9 @@ abstract class AppDatabase : RoomDatabase() {
                     MIGRATION_19_20,
                     MIGRATION_20_21,
                     MIGRATION_21_22,
-                    MIGRATION_22_23
+                    MIGRATION_22_23,
+                    MIGRATION_23_24,
+                    MIGRATION_24_25
                 )
                 // 초기 미배포·개발 구버전(v1~v5) DB만 안전하게 재성성하고 v6 이상 모든 실데이터는 마이그레이션으로 보존
                 .fallbackToDestructiveMigrationFrom(true, 1, 2, 3, 4, 5)

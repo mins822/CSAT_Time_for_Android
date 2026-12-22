@@ -1333,48 +1333,62 @@ private fun LearningMaterialCard(
                         }
                     }
 
-                    if (item.hasSeriesProgress && seriesCfg != null) {
-                        Surface(
-                            shape = CircleShape,
-                            color = colorScheme.tertiaryContainer.copy(alpha = 0.72f)
-                        ) {
-                            Row(
-                                modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
-                                verticalAlignment = Alignment.CenterVertically
+                    if (item.hasSeriesConfigured && seriesCfg != null) {
+                        val activeSeasonName = seriesCfg.currentActiveSeason()?.name?.trim().orEmpty()
+                        val totalText = if (seriesCfg.totalUnitsCount > 0) {
+                            seriesCfg.formatTotalCountText(
+                                isKo = isKo,
+                                materialType = item.materialType
+                            )
+                        } else {
+                            ""
+                        }
+                        val seriesBadge = buildList {
+                            if (seriesCfg.activeSeasons.size > 1) {
+                                add(
+                                    if (activeSeasonName.isNotEmpty()) {
+                                        tr(
+                                            "시즌 ${seriesCfg.activeSeasons.size} ($activeSeasonName)",
+                                            "${seriesCfg.activeSeasons.size}S ($activeSeasonName)"
+                                        )
+                                    } else {
+                                        tr(
+                                            "시즌 ${seriesCfg.activeSeasons.size}",
+                                            "${seriesCfg.activeSeasons.size}S"
+                                        )
+                                    }
+                                )
+                            } else if (activeSeasonName.isNotEmpty()) {
+                                add(activeSeasonName)
+                            }
+                            if (totalText.isNotEmpty()) {
+                                add(totalText)
+                            }
+                        }.joinToString(" · ")
+                        if (seriesBadge.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = colorScheme.tertiaryContainer.copy(alpha = 0.72f)
                             ) {
-                                Icon(
-                                    imageVector = Icons.Filled.Layers,
-                                    contentDescription = null,
-                                    tint = colorScheme.onTertiaryContainer,
-                                    modifier = Modifier.size(12.dp)
-                                )
-                                Spacer(modifier = Modifier.width(3.dp))
-                                val activeSeasonName = seriesCfg.currentActiveSeason()?.name?.trim().orEmpty()
-                                val totalText = seriesCfg.formatTotalCountText(
-                                    isKo = isKo,
-                                    materialType = item.materialType
-                                )
-                                val seriesBadge = when {
-                                    seriesCfg.activeSeasons.size > 1 && activeSeasonName.isNotEmpty() ->
-                                        tr(
-                                            "시즌 ${seriesCfg.activeSeasons.size} ($activeSeasonName) · $totalText",
-                                            "${seriesCfg.activeSeasons.size}S ($activeSeasonName) · $totalText"
-                                        )
-                                    seriesCfg.activeSeasons.size > 1 ->
-                                        tr(
-                                            "시즌 ${seriesCfg.activeSeasons.size} · $totalText",
-                                            "${seriesCfg.activeSeasons.size}S · $totalText"
-                                        )
-                                    activeSeasonName.isNotEmpty() -> "$activeSeasonName · $totalText"
-                                    else -> totalText
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Filled.Layers,
+                                        contentDescription = null,
+                                        tint = colorScheme.onTertiaryContainer,
+                                        modifier = Modifier.size(12.dp)
+                                    )
+                                    Spacer(modifier = Modifier.width(3.dp))
+                                    Text(
+                                        text = seriesBadge,
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = colorScheme.onTertiaryContainer,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
                                 }
-                                Text(
-                                    text = seriesBadge,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = colorScheme.onTertiaryContainer,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis
-                                )
                             }
                         }
                     }
@@ -1466,7 +1480,7 @@ private fun LearningMaterialCard(
                             color = if (isDarkCard) Color.White.copy(alpha = 0.07f) else Color.Black.copy(alpha = 0.05f)
                         ) {
                             Text(
-                                text = if (isKo) preset.titleKo else preset.titleEn,
+                                text = preset.localizedTitle(item.materialType, isKo),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = colorScheme.onSurfaceVariant,
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 4.dp)
@@ -1581,16 +1595,18 @@ private fun LearningMaterialCard(
                             Color.Black.copy(alpha = 0.035f)
                         }
                         Column(verticalArrangement = Arrangement.spacedBy(if (isCompact) 6.dp else 8.dp)) {
-                            activeSeasons.forEachIndexed { index, season ->
-                                val seasonName = season.name.ifBlank {
-                                    tr("시즌 ${index + 1}", "Season ${index + 1}")
+                            activeSeasons.forEach { season ->
+                                val seasonName = season.name
+                                val seasonRatio = if (season.hasTotalUnits) {
+                                    seriesCfg.formatProgressRatio(
+                                        completed = season.completedCount,
+                                        total = season.safeTotalUnits,
+                                        isKo = isKo,
+                                        materialType = item.materialType
+                                    )
+                                } else {
+                                    ""
                                 }
-                                val seasonRatio = seriesCfg.formatProgressRatio(
-                                    completed = season.completedCount,
-                                    total = season.safeTotalUnits,
-                                    isKo = isKo,
-                                    materialType = item.materialType
-                                )
                                 Surface(
                                     shape = RoundedCornerShape(if (isCompact) 16.dp else 20.dp),
                                     color = seasonBlockColor,
@@ -1620,67 +1636,71 @@ private fun LearningMaterialCard(
                                                 overflow = TextOverflow.Ellipsis,
                                                 modifier = Modifier.weight(1f)
                                             )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "${season.progressPercent}%",
-                                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
-                                                color = colorScheme.primary
-                                            )
-                                        }
-                                        LinearProgressIndicator(
-                                            progress = { season.progressPercent / 100f },
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .height(if (isCompact) 6.dp else 7.dp)
-                                                .clip(CircleShape)
-                                                .testTag("progress_card_season_bar_${item.id}_${season.id}")
-                                        )
-                                        if (isCompact) {
-                                            Text(
-                                                text = seasonRatio,
-                                                style = MaterialTheme.typography.labelSmall,
-                                                color = colorScheme.onSurfaceVariant,
-                                                maxLines = 1,
-                                                overflow = TextOverflow.Ellipsis
-                                            )
-                                            if (QuickProgressTarget.EPISODE in quickTargets) {
-                                                Button(
-                                                    onClick = { onQuickIncrementSeason(season.id) },
-                                                    enabled = season.completedCount < season.safeTotalUnits,
-                                                    shape = CircleShape,
-                                                    modifier = Modifier
-                                                        .fillMaxWidth()
-                                                        .heightIn(min = 48.dp)
-                                                        .testTag("progress_card_plus_season_${item.id}_${season.id}")
-                                                ) {
-                                                    Text("+1 $seriesUnitLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                                }
+                                            if (season.hasTotalUnits) {
+                                                Spacer(modifier = Modifier.width(6.dp))
+                                                Text(
+                                                    text = "${season.progressPercent}%",
+                                                    style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = colorScheme.primary
+                                                )
                                             }
-                                        } else {
-                                            Row(
-                                                modifier = Modifier.fillMaxWidth(),
-                                                horizontalArrangement = Arrangement.SpaceBetween,
-                                                verticalAlignment = Alignment.CenterVertically
-                                            ) {
+                                        }
+                                        if (season.hasTotalUnits) {
+                                            LinearProgressIndicator(
+                                                progress = { season.progressPercent / 100f },
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .height(if (isCompact) 6.dp else 7.dp)
+                                                    .clip(CircleShape)
+                                                    .testTag("progress_card_season_bar_${item.id}_${season.id}")
+                                            )
+                                            if (isCompact) {
                                                 Text(
                                                     text = seasonRatio,
-                                                    style = MaterialTheme.typography.labelMedium,
+                                                    style = MaterialTheme.typography.labelSmall,
                                                     color = colorScheme.onSurfaceVariant,
                                                     maxLines = 1,
-                                                    overflow = TextOverflow.Ellipsis,
-                                                    modifier = Modifier.weight(1f)
+                                                    overflow = TextOverflow.Ellipsis
                                                 )
                                                 if (QuickProgressTarget.EPISODE in quickTargets) {
-                                                    Spacer(modifier = Modifier.width(8.dp))
                                                     Button(
                                                         onClick = { onQuickIncrementSeason(season.id) },
                                                         enabled = season.completedCount < season.safeTotalUnits,
                                                         shape = CircleShape,
                                                         modifier = Modifier
+                                                            .fillMaxWidth()
                                                             .heightIn(min = 48.dp)
                                                             .testTag("progress_card_plus_season_${item.id}_${season.id}")
                                                     ) {
-                                                        Text("+1 $seriesUnitLabel", maxLines = 1)
+                                                        Text("+1 $seriesUnitLabel", maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                                    }
+                                                }
+                                            } else {
+                                                Row(
+                                                    modifier = Modifier.fillMaxWidth(),
+                                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                                    verticalAlignment = Alignment.CenterVertically
+                                                ) {
+                                                    Text(
+                                                        text = seasonRatio,
+                                                        style = MaterialTheme.typography.labelMedium,
+                                                        color = colorScheme.onSurfaceVariant,
+                                                        maxLines = 1,
+                                                        overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.weight(1f)
+                                                )
+                                                    if (QuickProgressTarget.EPISODE in quickTargets) {
+                                                        Spacer(modifier = Modifier.width(8.dp))
+                                                        Button(
+                                                            onClick = { onQuickIncrementSeason(season.id) },
+                                                            enabled = season.completedCount < season.safeTotalUnits,
+                                                            shape = CircleShape,
+                                                            modifier = Modifier
+                                                                .heightIn(min = 48.dp)
+                                                                .testTag("progress_card_plus_season_${item.id}_${season.id}")
+                                                        ) {
+                                                            Text("+1 $seriesUnitLabel", maxLines = 1)
+                                                        }
                                                     }
                                                 }
                                             }

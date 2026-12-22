@@ -1,7 +1,6 @@
 package com.example.ui
 
 import androidx.activity.ComponentActivity
-import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -65,7 +64,6 @@ fun FeatureActivityHost(
 
     LaunchedEffect(activity, requires, shaders) {
         runCatching {
-            activity.enableEdgeToEdge()
             targetRefreshRateHz = VulkanRenderEngine.configureVulkanAcceleratedWindow(activity)
             framePacingController.start(targetRefreshRateHz)
         }

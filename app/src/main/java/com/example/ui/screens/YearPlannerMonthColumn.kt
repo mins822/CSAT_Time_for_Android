@@ -29,12 +29,18 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -42,6 +48,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import kotlin.math.roundToInt
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
 import com.example.ui.components.AppDesignDimensions
@@ -68,6 +75,16 @@ private data class PlannerDayInfo(
  * - 날짜 행 탭: Day Planner 훅이 있으면 이동, 없으면 메모 편집 Dialog.
  * - 날짜 행 길게 누르기: 항상 메모 편집 Dialog.
  */
+/**
+ * 연간 달력의 '이번 달'에서 오늘 날짜를 뷰포트 최상단에 맞추기 위한 목표 스크롤 위치(px)를 계산합니다.
+ * - 한 달 전체가 이미 보이면([maxScrollPx] == 0) 0을 반환해 스크롤하지 않습니다.
+ * - 말일(28~31일)이 화면 맨 아래에 닿으면 [maxScrollPx]에서 멈춰 과도한 공백 스크롤을 방지합니다.
+ */
+internal fun computeTodayScrollTargetPx(todayTopPx: Int, maxScrollPx: Int): Int {
+    if (maxScrollPx <= 0) return 0
+    return todayTopPx.coerceIn(0, maxScrollPx)
+}
+
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun YearPlannerMonthColumn(
@@ -79,6 +96,8 @@ internal fun YearPlannerMonthColumn(
     today: PlannerDate,
     onDateTap: (PlannerDate, PlannerItem?) -> Unit,
     onDateLongPress: (PlannerDate, PlannerItem?) -> Unit,
+    todayScrollTrigger: Int = 0,
+    annualDateMarkers: Map<Int, List<String>> = emptyMap(),
     modifier: Modifier = Modifier
 ) {
     val isKo = isKoreanLocale()
@@ -100,6 +119,23 @@ internal fun YearPlannerMonthColumn(
     val innerContent: @Composable () -> Unit = {
         val scrollState = rememberScrollState()
         BindScrollToClothTracker(scrollState.isScrollInProgress)
+        var todayRowTopPx by remember(year, month, today) { mutableStateOf<Int?>(null) }
+        var hasAutoScrolledToday by remember(year, month, today) { mutableStateOf(false) }
+
+        LaunchedEffect(isCurrentMonth, todayRowTopPx, scrollState.maxValue, todayScrollTrigger) {
+            val topPx = todayRowTopPx ?: return@LaunchedEffect
+            val maxPx = scrollState.maxValue
+            if (!isCurrentMonth || maxPx == Int.MAX_VALUE) return@LaunchedEffect
+            if (!hasAutoScrolledToday || todayScrollTrigger > 0) {
+                val target = computeTodayScrollTargetPx(topPx, maxPx)
+                if (!hasAutoScrolledToday) {
+                    scrollState.scrollTo(target)
+                    hasAutoScrolledToday = true
+                } else {
+                    scrollState.animateScrollTo(target)
+                }
+            }
+        }
 
         Column(
             modifier = Modifier
@@ -152,9 +188,10 @@ internal fun YearPlannerMonthColumn(
                     val planItem = plans[date.day]
                     val isToday = date == today
 
+                    val dateMarkers = annualDateMarkers[date.day].orEmpty()
                     val rowBackgroundColor = when {
                         isToday -> MaterialTheme.colorScheme.primary.copy(alpha = 0.12f)
-                        planItem?.isHighlighted == true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
+                        planItem?.isEffectiveHighlighted == true -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.24f)
                         info.isWeekend -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
                         else -> Color.Transparent
                     }
@@ -163,6 +200,18 @@ internal fun YearPlannerMonthColumn(
                         modifier = Modifier
                             .fillMaxWidth()
                             .heightIn(min = 40.dp)
+                            .then(
+                                if (isToday) {
+                                    Modifier.onGloballyPositioned { coords ->
+                                        val topY = coords.positionInParent().y.roundToInt().coerceAtLeast(0)
+                                        if (todayRowTopPx != topY) {
+                                            todayRowTopPx = topY
+                                        }
+                                    }
+                                } else {
+                                    Modifier
+                                }
+                            )
                             .background(rowBackgroundColor)
                             .combinedClickable(
                                 onClick = { onDateTap(date, planItem) },
@@ -211,27 +260,42 @@ internal fun YearPlannerMonthColumn(
                                 .fillMaxHeight(),
                             contentAlignment = Alignment.CenterStart
                         ) {
-                            if (planItem != null && planItem.content.isNotBlank()) {
-                                val subjectChips = remember(planItem.content) {
-                                    parseYearPlannerSubjects(planItem.content)
+                            val hasPlannerContent = planItem != null && planItem.hasAnyContent
+                            val isEffectiveHighlight = planItem?.isEffectiveHighlighted == true
+                            if (hasPlannerContent || dateMarkers.isNotEmpty()) {
+                                val manualContent = planItem?.content?.trim().orEmpty()
+                                val manualSubjectChips = remember(manualContent) {
+                                    if (manualContent.isNotEmpty()) parseYearPlannerSubjects(manualContent) else emptyList()
                                 }
-                                if (subjectChips.isNotEmpty()) {
+                                val autoSubjectChips = remember(planItem?.autoSyncedContent) {
+                                    parseAutoSyncedYearSubjects(planItem?.autoSyncedContent.orEmpty())
+                                }
+                                val combinedChips = remember(manualSubjectChips, autoSubjectChips) {
+                                    (manualSubjectChips + autoSubjectChips).distinct()
+                                }
+                                val hasSingleManualText = manualContent.isNotEmpty() && manualSubjectChips.isEmpty()
+
+                                if (combinedChips.isNotEmpty() || dateMarkers.isNotEmpty()) {
                                     val fallbackColor = MaterialTheme.colorScheme.primary
                                     val surfaceColor = MaterialTheme.colorScheme.surface
                                     val isDark = surfaceColor.luminance() < 0.5f
-                                    val resolvedChipColors = remember(subjectChips, isDark) {
-                                        val keys = subjectChips.indices.map { idx -> "yr_$idx" }
-                                        val neighbors = TaskChipColorResolver.buildLinearNeighborMap(keys)
-                                        val nodes = subjectChips.mapIndexed { idx, label ->
-                                            val key = keys[idx]
-                                            TaskColorNode(
-                                                taskId = key,
-                                                subject = label,
-                                                neighborIds = neighbors[key].orEmpty()
-                                            )
+                                    val resolvedChipColors = remember(combinedChips, isDark) {
+                                        if (combinedChips.isEmpty()) {
+                                            emptyList()
+                                        } else {
+                                            val keys = combinedChips.indices.map { idx -> "yr_$idx" }
+                                            val neighbors = TaskChipColorResolver.buildLinearNeighborMap(keys)
+                                            val nodes = combinedChips.mapIndexed { idx, label ->
+                                                val key = keys[idx]
+                                                TaskColorNode(
+                                                    taskId = key,
+                                                    subject = label,
+                                                    neighborIds = neighbors[key].orEmpty()
+                                                )
+                                            }
+                                            val assigned = TaskChipColorResolver.assignColors(nodes, darkTheme = isDark)
+                                            keys.map { key -> assigned[key]?.colorHex }
                                         }
-                                        val assigned = TaskChipColorResolver.assignColors(nodes, darkTheme = isDark)
-                                        keys.map { key -> assigned[key]?.colorHex }
                                     }
                                     Row(
                                         modifier = Modifier
@@ -240,7 +304,50 @@ internal fun YearPlannerMonthColumn(
                                         horizontalArrangement = Arrangement.spacedBy(4.dp),
                                         verticalAlignment = Alignment.CenterVertically
                                     ) {
-                                        if (planItem.isHighlighted) {
+                                        if (hasSingleManualText) {
+                                            if (isEffectiveHighlight) {
+                                                Surface(
+                                                    shape = RoundedCornerShape(6.dp),
+                                                    color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
+                                                    border = BorderStroke(
+                                                        0.5.dp,
+                                                        MaterialTheme.colorScheme.primary.copy(alpha = 0.45f)
+                                                    )
+                                                ) {
+                                                    Row(
+                                                        verticalAlignment = Alignment.CenterVertically,
+                                                        modifier = Modifier.padding(horizontal = 6.dp, vertical = 2.dp)
+                                                    ) {
+                                                        Icon(
+                                                            imageVector = Icons.Filled.Star,
+                                                            contentDescription = tr("중요", "Important"),
+                                                            tint = MaterialTheme.colorScheme.primary,
+                                                            modifier = Modifier.size(12.dp)
+                                                        )
+                                                        Spacer(modifier = Modifier.width(3.dp))
+                                                        Text(
+                                                            text = manualContent,
+                                                            style = MaterialTheme.typography.bodySmall.copy(
+                                                                fontWeight = FontWeight.Bold,
+                                                                fontSize = 12.sp
+                                                            ),
+                                                            color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                                            maxLines = 1
+                                                        )
+                                                    }
+                                                }
+                                            } else {
+                                                Text(
+                                                    text = manualContent,
+                                                    style = MaterialTheme.typography.bodySmall.copy(
+                                                        fontWeight = FontWeight.Medium,
+                                                        fontSize = 12.sp
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSurface,
+                                                    maxLines = 1
+                                                )
+                                            }
+                                        } else if (isEffectiveHighlight) {
                                             Icon(
                                                 imageVector = Icons.Filled.Star,
                                                 contentDescription = tr("중요", "Important"),
@@ -248,7 +355,7 @@ internal fun YearPlannerMonthColumn(
                                                 modifier = Modifier.size(12.dp)
                                             )
                                         }
-                                        subjectChips.forEachIndexed { idx, chip ->
+                                        combinedChips.forEachIndexed { idx, chip ->
                                             val chipHex = resolvedChipColors.getOrNull(idx)
                                             val chipColor = if (!chipHex.isNullOrBlank()) {
                                                 UnifiedServiceColors.parseColor(chipHex, fallbackColor)
@@ -287,8 +394,30 @@ internal fun YearPlannerMonthColumn(
                                                 }
                                             }
                                         }
+                                        dateMarkers.forEach { marker ->
+                                            Surface(
+                                                shape = RoundedCornerShape(999.dp),
+                                                color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.85f),
+                                                border = BorderStroke(
+                                                    0.5.dp,
+                                                    MaterialTheme.colorScheme.secondary.copy(alpha = 0.35f)
+                                                )
+                                            ) {
+                                                Text(
+                                                    text = marker,
+                                                    style = MaterialTheme.typography.labelSmall.copy(
+                                                        fontWeight = FontWeight.SemiBold,
+                                                        fontSize = 10.5.sp
+                                                    ),
+                                                    color = MaterialTheme.colorScheme.onSecondaryContainer,
+                                                    maxLines = 1,
+                                                    overflow = TextOverflow.Ellipsis,
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
                                     }
-                                } else if (planItem.isHighlighted) {
+                                } else if (isEffectiveHighlight) {
                                     Surface(
                                         shape = RoundedCornerShape(6.dp),
                                         color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.88f),
@@ -309,7 +438,7 @@ internal fun YearPlannerMonthColumn(
                                             )
                                             Spacer(modifier = Modifier.width(3.dp))
                                             Text(
-                                                text = planItem.content,
+                                                text = manualContent.ifBlank { tr("중요 일정", "Important") },
                                                 style = MaterialTheme.typography.bodySmall.copy(
                                                     fontWeight = FontWeight.Bold,
                                                     fontSize = 12.sp
@@ -322,7 +451,7 @@ internal fun YearPlannerMonthColumn(
                                     }
                                 } else {
                                     Text(
-                                        text = planItem.content,
+                                        text = manualContent,
                                         style = MaterialTheme.typography.bodySmall.copy(fontSize = 12.sp),
                                         color = MaterialTheme.colorScheme.onSurface,
                                         maxLines = 1,
