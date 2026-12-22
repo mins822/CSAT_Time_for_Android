@@ -153,7 +153,7 @@ class BackupV4EngineTest {
             val manifest = JsonDataCodec.decodeManifest(zf.getInputStream(zf.getEntry("manifest.json")).readBytes())
             assertNotNull(manifest)
             assertEquals(4, manifest!!.backupFormatVersion)
-            assertEquals(24, manifest.roomDbVersion)
+            assertEquals(25, manifest.roomDbVersion)
 
             val soundsText = zf.getInputStream(zf.getEntry("domains/sound_library.json")).readBytes().toString(Charsets.UTF_8)
             assertFalse("BOM must not exist", soundsText.startsWith("\uFEFF"))

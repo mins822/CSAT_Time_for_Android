@@ -122,7 +122,7 @@ internal fun YearPlannerPane(
                 AnnualPlanMaterialChoice(
                     id = it.id,
                     title = it.title.trim(),
-                    subjectIds = it.selectedSubjectIds
+                    subjectIds = it.selectedSubjectIds.toList()
                 )
             }
     }

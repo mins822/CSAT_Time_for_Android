@@ -10,11 +10,18 @@ import com.example.data.backup.RestoreOptions
 import com.example.data.backup.domains.PlannerWeekDomain
 import com.example.data.backup.domains.PlannerYearDomain
 import com.example.data.local.AppDatabase
+import com.example.data.model.planner.AnnualPlanLevel
+import com.example.data.model.planner.AnnualPlanStatus
+import com.example.data.model.planner.AnnualStudyMilestoneEntity
+import com.example.data.model.planner.AnnualStudyPlanEntity
 import com.example.data.model.planner.DayPlan
 import com.example.data.model.planner.DayTask
 import com.example.data.model.planner.PlannerDate
 import com.example.data.model.planner.PlannerItem
 import com.example.data.model.planner.StudyBlock
+import com.example.data.model.planner.buildAnnualCalendarDateMarkers
+import com.example.data.model.planner.computeAnnualGoalProgress
+import com.example.data.model.planner.computeSinglePlanProgress
 import com.example.data.model.progress.EpisodeUnitPreset
 import com.example.data.model.progress.ExamAreaId
 import com.example.data.model.progress.LearningMaterialItem
@@ -26,11 +33,18 @@ import com.example.data.model.routine.RoutineType
 import com.example.data.model.routine.WeeklyRoutineCompletionEntity
 import com.example.data.model.routine.WeeklyRoutineItem
 import com.example.data.model.subject.LearningMaterialEntityCodec
+import com.example.data.model.subject.LearningRecordEntity
+import com.example.ui.screens.ExamOperationItemId
+import com.example.ui.screens.LearningManagementItemId
+import com.example.ui.screens.ScheduleManagementItemId
+import com.example.ui.screens.ServiceCategoryId
 import com.example.ui.screens.WeeklyApplyConflictMode
 import com.example.ui.screens.applyWeeklyRoutinesToDayPlan
 import com.example.ui.screens.buildAutoSyncedWeeklyRoutinesFromBlocks
+import com.example.ui.screens.computeTodayScrollTargetPx
 import com.example.ui.screens.extractAutoSyncedYearContent
 import com.example.ui.screens.parseAutoSyncedYearSubjects
+import com.example.ui.utils.resolveAdaptiveNavigationState
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -423,5 +437,258 @@ class UxOverhaulVerificationTest {
         val restoredCompletions = routineDao.getAllCompletionsOnce()
         assertEquals(1, restoredCompletions.size)
         assertEquals("2026-12-21", restoredCompletions.first().dateKey)
+    }
+
+    @Test
+    fun overhaul2_adaptiveNavigationPolicy_distinguishesPhoneFoldableAndTablet() {
+        // 스마트폰 (< 600dp): 하단 바
+        val phone = resolveAdaptiveNavigationState(windowWidthDp = 412, hasFoldableHardware = false, hasActiveFoldingFeature = false)
+        assertFalse(phone.isWideContentLayout)
+        assertFalse(phone.useSidebarNavigation)
+        assertTrue(phone.useBottomNavigation)
+
+        // 접힌 폴더블 (< 600dp): 하단 바
+        val folded = resolveAdaptiveNavigationState(windowWidthDp = 380, hasFoldableHardware = true, hasActiveFoldingFeature = false)
+        assertFalse(folded.isWideContentLayout)
+        assertFalse(folded.useSidebarNavigation)
+        assertTrue(folded.isFoldableDevice)
+
+        // 펼친 폴더블 (>= 600dp, 힌지 하드웨어 또는 FoldingFeature): 넓은 본문 + 하단 바 유지
+        val unfoldedHinge = resolveAdaptiveNavigationState(windowWidthDp = 700, hasFoldableHardware = true, hasActiveFoldingFeature = false)
+        assertTrue(unfoldedHinge.isWideContentLayout)
+        assertFalse(unfoldedHinge.useSidebarNavigation)
+        assertTrue(unfoldedHinge.useBottomNavigation)
+
+        val unfoldedFeature = resolveAdaptiveNavigationState(windowWidthDp = 700, hasFoldableHardware = false, hasActiveFoldingFeature = true)
+        assertTrue(unfoldedFeature.isWideContentLayout)
+        assertFalse(unfoldedFeature.useSidebarNavigation)
+
+        // 태블릿 (>= 600dp, 비폴더블): 사이드바
+        val tablet = resolveAdaptiveNavigationState(windowWidthDp = 840, hasFoldableHardware = false, hasActiveFoldingFeature = false)
+        assertTrue(tablet.isWideContentLayout)
+        assertTrue(tablet.useSidebarNavigation)
+        assertFalse(tablet.useBottomNavigation)
+
+        // 태블릿 분할 화면 (< 600dp): 하단 바 폴백
+        val tabletSplit = resolveAdaptiveNavigationState(windowWidthDp = 420, hasFoldableHardware = false, hasActiveFoldingFeature = false)
+        assertFalse(tabletSplit.isWideContentLayout)
+        assertFalse(tabletSplit.useSidebarNavigation)
+        assertTrue(tabletSplit.useBottomNavigation)
+    }
+
+    @Test
+    fun overhaul2_todayScrollTargetPx_clampsAndSkipsWhenFullMonthFits() {
+        assertEquals(0, computeTodayScrollTargetPx(todayTopPx = 320, maxScrollPx = 0))
+        assertEquals(0, computeTodayScrollTargetPx(todayTopPx = -20, maxScrollPx = 500))
+        assertEquals(320, computeTodayScrollTargetPx(todayTopPx = 320, maxScrollPx = 500))
+        assertEquals(500, computeTodayScrollTargetPx(todayTopPx = 780, maxScrollPx = 500))
+    }
+
+    @Test
+    fun overhaul2_allServicesShortDescriptions_areConciseAndNonBlank() {
+        assertEquals(3, ServiceCategoryId.entries.size)
+        ServiceCategoryId.entries.forEach { cat ->
+            assertTrue(cat.shortDescription.isNotBlank())
+            assertTrue(cat.enShortDescription.isNotBlank())
+            assertTrue(cat.shortDescription.contains("·"))
+        }
+        val allShortDescs = ExamOperationItemId.entries.map { it.shortDescription } +
+            LearningManagementItemId.entries.map { it.shortDescription } +
+            ScheduleManagementItemId.entries.map { it.shortDescription }
+        assertEquals(13, allShortDescs.size)
+        allShortDescs.forEach { desc ->
+            assertTrue(desc.isNotBlank())
+            assertTrue(desc.length <= 36)
+        }
+    }
+
+    @Test
+    fun overhaul2_dailyImportantStar_roundTripsAndSyncsWithoutOverwritingManualYearHighlight() = runBlocking {
+        val date = PlannerDate(2026, 11, 19)
+        val plan = DayPlan.blank(date).copy(
+            tasks = DayPlan.blank(date).tasks.toMutableList().also {
+                it[0] = DayTask(id = "t_star", category = "수학", task = "실모 최종 점검", isImportant = true)
+            }
+        )
+        assertTrue(plan.hasImportantTask)
+        val restored = DayPlan.fromEntity(plan.toEntity())
+        assertTrue(restored.hasImportantTask)
+        assertTrue(restored.tasks[0].isImportant)
+
+        val plannerDao = db.plannerItemDao()
+        // 수동 중요 일정이 이미 있는 날짜에 일일 별표 동기화 -> 둘 다 보존
+        plannerDao.upsertForDate(
+            PlannerItem(year = 2026, month = 11, day = 19, content = "수능 본시험", isHighlighted = true)
+        )
+        plannerDao.syncAutoContentForDate(2026, 11, 19, "수학", isDailyStarHighlighted = true)
+        val both = plannerDao.getItemForDate(2026, 11, 19)!!
+        assertEquals("수능 본시험", both.content)
+        assertTrue(both.isHighlighted)
+        assertTrue(both.isDailyStarHighlighted)
+        assertTrue(both.isEffectiveHighlighted)
+
+        // 일일 별표만 해제해도 수동 중요 일정(isHighlighted)과 메모는 그대로 유지
+        plannerDao.syncAutoContentForDate(2026, 11, 19, "수학", isDailyStarHighlighted = false)
+        val manualStillOn = plannerDao.getItemForDate(2026, 11, 19)!!
+        assertTrue(manualStillOn.isHighlighted)
+        assertFalse(manualStillOn.isDailyStarHighlighted)
+        assertTrue(manualStillOn.isEffectiveHighlighted)
+
+        // 수동 내용이 없는 날짜에 일일 별표만 켠 경우 -> 별표 해제 시 자동 행 정리
+        plannerDao.syncAutoContentForDate(2026, 11, 20, "", isDailyStarHighlighted = true)
+        val dailyOnlyStar = plannerDao.getItemForDate(2026, 11, 20)!!
+        assertFalse(dailyOnlyStar.isHighlighted)
+        assertTrue(dailyOnlyStar.isDailyStarHighlighted)
+        assertTrue(dailyOnlyStar.isEffectiveHighlighted)
+
+        plannerDao.syncAutoContentForDate(2026, 11, 20, "", isDailyStarHighlighted = false)
+        assertNull(plannerDao.getItemForDate(2026, 11, 20))
+    }
+
+    @Test
+    fun overhaul2_annualGoalsMonthlyPlansProgressMarkersRoutineLinkAndBackupV2RoundTrip() = runBlocking {
+        // 1) 예정 시간만 있을 때는 가짜 달성률(0% 또는 임의 %)을 만들지 않고 null 반환
+        val plannedOnly = AnnualStudyPlanEntity(
+            id = "mp_planned_only",
+            year = 2026,
+            planLevel = AnnualPlanLevel.MONTHLY_PLAN,
+            targetMonth = 3,
+            title = "3월 개념 복습",
+            targetMinutes = 600
+        )
+        val plannedSummary = computeSinglePlanProgress(plannedOnly, emptyList(), emptyList())
+        assertNull(plannedSummary.progressPercent)
+        assertEquals(AnnualPlanStatus.PLANNED, plannedSummary.derivedStatus)
+
+        // 2) 마일스톤 기반 & 실제 학습 기록 기반 진행률 계산
+        val goal = AnnualStudyPlanEntity(
+            id = "goal_2026_1",
+            year = 2026,
+            planLevel = AnnualPlanLevel.ANNUAL_GOAL,
+            title = "수능 수학 1등급",
+            startDate = "2026-03-01",
+            endDate = "2026-11-19",
+            subjectId = "math_1",
+            subjectNameSnapshot = "수학"
+        )
+        val monthPlan = AnnualStudyPlanEntity(
+            id = "mp_2026_03",
+            year = 2026,
+            planLevel = AnnualPlanLevel.MONTHLY_PLAN,
+            parentPlanId = goal.id,
+            targetMonth = 3,
+            title = "수학 기출 1회독",
+            startDate = "2026-03-01",
+            endDate = "2026-03-31",
+            subjectId = "math_1",
+            subjectNameSnapshot = "수학",
+            targetAmount = 100,
+            targetUnit = "문제"
+        )
+        val ms1 = AnnualStudyMilestoneEntity(
+            id = "ms_1",
+            planId = monthPlan.id,
+            title = "수1 기출 완료",
+            targetDate = "2026-03-15",
+            isCompleted = true
+        )
+        val ms2 = AnnualStudyMilestoneEntity(
+            id = "ms_2",
+            planId = monthPlan.id,
+            title = "수2 기출 완료",
+            targetDate = "2026-03-30",
+            isCompleted = false
+        )
+        val realRecord = LearningRecordEntity(
+            id = "rec_math_1",
+            subjectId = "math_1",
+            linkedSubjectIdsCsv = "math_1",
+            logDate = "2026-03-10",
+            durationSeconds = 3600L,
+            amountStudied = 50
+        )
+
+        val monthSummary = computeSinglePlanProgress(monthPlan, listOf(ms1, ms2), listOf(realRecord))
+        assertEquals(50, monthSummary.progressPercent)
+        assertEquals(60, monthSummary.recordedMinutes)
+        assertEquals(50, monthSummary.recordedAmount)
+        assertEquals(AnnualPlanStatus.IN_PROGRESS, monthSummary.derivedStatus)
+
+        val goalSummary = computeAnnualGoalProgress(
+            goal = goal,
+            ownMilestones = emptyList(),
+            childMonthlyPlans = listOf(monthPlan),
+            milestonesByPlanId = mapOf(monthPlan.id to listOf(ms1, ms2)),
+            learningRecords = listOf(realRecord)
+        )
+        assertEquals(50, goalSummary.progressPercent)
+        assertEquals(1, goalSummary.totalChildPlans)
+
+        // 3) 달력 날짜 마커 추출
+        val markers = buildAnnualCalendarDateMarkers(
+            year = 2026,
+            plans = listOf(goal, monthPlan),
+            milestones = listOf(ms1, ms2),
+            isKo = true
+        )
+        assertTrue(markers[3]?.get(1)?.any { it.contains("수능 수학 1등급") } == true)
+        assertTrue(markers[3]?.get(15)?.contains("수1 기출 완료") == true)
+        assertTrue(markers[11]?.get(19)?.any { it.contains("마감") } == true)
+
+        // 4) Room 저장 + 주간 루틴 연결 + 백업 v2 왕복 복원
+        db.annualStudyPlanDao().savePlanWithMilestones(goal, emptyList())
+        db.annualStudyPlanDao().savePlanWithMilestones(monthPlan, listOf(ms1, ms2))
+        db.plannerItemDao().upsertForDate(
+            PlannerItem(
+                year = 2026,
+                month = 3,
+                day = 15,
+                content = "중간 점검",
+                isHighlighted = false,
+                isDailyStarHighlighted = true
+            )
+        )
+        db.weeklyRoutineDao().upsert(
+            WeeklyRoutineItem(
+                content = "저녁 수학 기출",
+                dayOfWeek = 3,
+                startHour = 20,
+                startMinute = 0,
+                endHour = 22,
+                endMinute = 0,
+                linkedAnnualPlanId = monthPlan.id
+            )
+        )
+
+        val zipFile = tempFolder.newFile("annual_v2_roundtrip.zip")
+        val exportResult = BackupExporter.exportToFile(
+            context = context,
+            db = db,
+            outputFile = zipFile,
+            selectedDomains = setOf(PlannerYearDomain.ID, PlannerWeekDomain.ID)
+        )
+        assertTrue(exportResult.isSuccess)
+
+        db.annualStudyPlanDao().deleteAllMilestones()
+        db.annualStudyPlanDao().deleteAllPlans()
+        db.plannerItemDao().deleteAll()
+        db.weeklyRoutineDao().deleteAll()
+
+        val restoreResult = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = zipFile,
+            selectedDomains = setOf(PlannerYearDomain.ID, PlannerWeekDomain.ID),
+            options = RestoreOptions(mode = RestoreMode.REPLACE),
+            skipSafetyBackup = true
+        )
+        assertTrue(restoreResult.isSuccess)
+
+        assertEquals(2, db.annualStudyPlanDao().getAllPlansOnce().size)
+        assertEquals(2, db.annualStudyPlanDao().getAllMilestonesOnce().size)
+        val restoredPlanner = db.plannerItemDao().getItemForDate(2026, 3, 15)
+        assertEquals(true, restoredPlanner?.isDailyStarHighlighted)
+        val restoredRoutine = db.weeklyRoutineDao().getAllRoutinesOnce().single()
+        assertEquals(monthPlan.id, restoredRoutine.linkedAnnualPlanId)
     }
 }

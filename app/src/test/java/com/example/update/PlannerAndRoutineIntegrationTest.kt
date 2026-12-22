@@ -230,7 +230,7 @@ class PlannerAndRoutineIntegrationTest {
                 createdAtKst = JsonDataCodec.nowDisplayKst(),
                 createdAt = exportedAt,
                 appVersion = "test",
-                roomDbVersion = 24,
+                roomDbVersion = 25,
                 domains = manifestDomains
             )
             BackupZip.writeHashedEntry(
@@ -273,7 +273,7 @@ class PlannerAndRoutineIntegrationTest {
         )
         assertTrue(exportResult.isSuccess)
         val exportPreview = BackupRestorer.peekFile(exportedZip)
-        assertEquals(24, exportPreview.manifest.roomDbVersion)
+        assertEquals(25, exportPreview.manifest.roomDbVersion)
         assertEquals(1, exportPreview.domainSummaries[PlannerYearDomain.ID]?.itemCount)
         assertEquals(1, exportPreview.domainSummaries[PlannerWeekDomain.ID]?.itemCount)
 
