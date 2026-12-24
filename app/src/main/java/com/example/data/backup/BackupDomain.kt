@@ -16,7 +16,7 @@ import kotlin.reflect.KClass
 
 /**
  * 도메인 내보내기 중 공유되는 상태 (읽기 전용 - DB는 변경하지 않음).
- * `sound_library`가 내보내는 오디오 파일의 경로/파일명 충돌 리매핑을 `reservations`가 참조합니다.
+ * `sound_library`가 내보내는 오디오 파일의 경로/파일명 충돌 리매핑과 `audio_list.json` 메타데이터를 관리합니다.
  */
 class BackupSharedState {
     val exportedSoundLibrary: Boolean
@@ -25,12 +25,14 @@ class BackupSharedState {
     var exportedSoundDomainIncluded: Boolean = false
     val exportedAudioPathRemap: MutableMap<String, String> = linkedMapOf()
     val exportedAudioFileNameRemap: MutableMap<String, String> = linkedMapOf()
+    val exportedAudioMetaByZipPath: MutableMap<String, BackupAudioListEntry> = linkedMapOf()
 }
 
 class BackupContext(
     val context: Context,
     val db: AppDatabase,
     val exportedAtIso: String,
+    val includeAudioFiles: Boolean = true,
     val sharedState: BackupSharedState = BackupSharedState(),
     val warnings: MutableList<BackupWarning> = mutableListOf(),
     val onLog: (suspend (String) -> Unit)? = null
@@ -76,6 +78,7 @@ class RestoreContext(
     val audioDir: File,
     val stagedAudioFiles: Map<String, File>,
     val stagedAudioHashes: Map<String, String>,
+    val audioListEntries: List<BackupAudioListEntry> = emptyList(),
     val warnings: MutableList<BackupWarning> = mutableListOf(),
     val copiedAudioFiles: MutableList<File> = mutableListOf(),
     val groupIdMap: MutableMap<Long, Long> = linkedMapOf(),

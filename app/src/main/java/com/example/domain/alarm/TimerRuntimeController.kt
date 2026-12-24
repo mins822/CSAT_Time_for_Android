@@ -103,11 +103,26 @@ data class TimerRuntimeState(
  */
 class TimerRuntimeController(
     context: Context,
-    private val dao: SubjectManagementDao,
+    daoProvider: () -> SubjectManagementDao,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
     private val elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() },
     private val epochMsProvider: () -> Long = { System.currentTimeMillis() }
 ) {
+    constructor(
+        context: Context,
+        dao: SubjectManagementDao,
+        ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+        elapsedRealtimeProvider: () -> Long = { SystemClock.elapsedRealtime() },
+        epochMsProvider: () -> Long = { System.currentTimeMillis() }
+    ) : this(
+        context = context,
+        daoProvider = { dao },
+        ioDispatcher = ioDispatcher,
+        elapsedRealtimeProvider = elapsedRealtimeProvider,
+        epochMsProvider = epochMsProvider
+    )
+
+    private val dao: SubjectManagementDao by lazy(LazyThreadSafetyMode.SYNCHRONIZED) { daoProvider() }
     private val appContext = context.applicationContext
     private val scope = CoroutineScope(SupervisorJob() + ioDispatcher)
     private val sessionMutex = Mutex()

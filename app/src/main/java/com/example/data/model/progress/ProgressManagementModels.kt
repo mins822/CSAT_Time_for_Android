@@ -301,6 +301,60 @@ data class MaterialSeriesConfig(
             else 0
         }
 
+    /**
+     * 강좌/교재 추가·편집의 시즌 입력 영역 우측 수량 라벨을 반환합니다.
+     * - 강좌: 항상 '강의 수'
+     * - 교재: 사용자가 직접 입력한 단위 또는 선택한 프리셋 단위를 반영(미입력/없음 시 기본 '회차 수' 유지)
+     */
+    fun resolveCountFieldLabel(
+        isKo: Boolean = true,
+        materialType: MaterialType = MaterialType.BOOK
+    ): String {
+        if (materialType == MaterialType.COURSE) {
+            return if (isKo) "강의 수" else "Lectures"
+        }
+        if (!enabled) {
+            return if (isKo) "회차 수" else "Rounds"
+        }
+        val custom = customUnitLabel.trim()
+        val prefix = unitPrefix.trim()
+        return if (isKo) {
+            when (unitPreset) {
+                EpisodeUnitPreset.CUSTOM -> {
+                    when {
+                        custom.isBlank() -> "회차 수"
+                        custom.endsWith("수") -> custom
+                        else -> "$custom 수"
+                    }
+                }
+                EpisodeUnitPreset.NUMBER_ONLY -> {
+                    when {
+                        prefix.isBlank() -> "회차 수"
+                        prefix.endsWith("수") -> prefix
+                        else -> "$prefix 수"
+                    }
+                }
+                else -> {
+                    val unit = unitPreset.suffixKo.ifBlank { unitPreset.labelKo }
+                    if (unit.isBlank()) "회차 수" else if (unit.endsWith("수")) unit else "$unit 수"
+                }
+            }
+        } else {
+            when (unitPreset) {
+                EpisodeUnitPreset.CUSTOM -> custom.ifBlank { "Rounds" }
+                EpisodeUnitPreset.NUMBER_ONLY -> prefix.ifBlank { "Rounds" }
+                EpisodeUnitPreset.PROBLEM -> "Problems"
+                EpisodeUnitPreset.SET -> "Sets"
+                EpisodeUnitPreset.ROUND -> "Rounds"
+                EpisodeUnitPreset.ROUND_STEP -> "Rounds"
+                EpisodeUnitPreset.ISSUE -> "Issues"
+                EpisodeUnitPreset.ISSUE_STEP -> "Issues"
+                EpisodeUnitPreset.WEEK -> "Weeks"
+                EpisodeUnitPreset.VOLUME -> "Volumes"
+            }
+        }
+    }
+
     fun resolvedUnitSuffix(
         isKo: Boolean = true,
         materialType: MaterialType = MaterialType.BOOK
@@ -595,24 +649,34 @@ data class LearningMaterialItem(
         get() = seriesConfig?.enabled == true && seriesConfig.totalUnitsCount > 0
 
     /**
+     * 교재에서 시즌별 진도 옵션이 켜져 있고 시즌 단위(회차/문제 등)가 설정된 경우,
+     * 시즌 합산 전체 진도(페이지/문제 합산)를 함께 노출하지 않고 시즌별 진도만 단독 표시합니다.
+     */
+    val isBookSeasonOnlyProgress: Boolean
+        get() = materialType == MaterialType.BOOK && hasSeriesProgress
+
+    /**
      * 교재에서 시즌 옵션이 켜져 있고 N제이거나 시즌 단위가 '문제'인 경우,
      * 각 시즌 블록의 '+1 문제' 버튼이 문제 진도를 직접 관리하므로
      * 카드 하단의 중복 일반 '+1 문제' 버튼 및 일반 문제 요약을 비활성화합니다.
      */
     val isProblemTrackingHandledBySeasons: Boolean
-        get() = materialType == MaterialType.BOOK &&
-            hasSeriesProgress &&
-            seriesConfig != null && (
-                MaterialKindPreset.N_JE in presetKinds ||
-                    seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM ||
-                    seriesConfig.resolvedUnitSuffix(isKo = true, materialType = materialType) == "문제"
-                )
+        get() = isBookSeasonOnlyProgress || (
+            materialType == MaterialType.BOOK &&
+                hasSeriesProgress &&
+                seriesConfig != null && (
+                    MaterialKindPreset.N_JE in presetKinds ||
+                        seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM ||
+                        seriesConfig.resolvedUnitSuffix(isKo = true, materialType = materialType) == "문제"
+                    )
+            )
 
     val seriesDisplayName: String
         get() = if (hasSeriesProgress) title.trim() else ""
 
     val headlineProgressPercent: Int
         get() = when {
+            isBookSeasonOnlyProgress -> seriesConfig?.seriesProgressPercent ?: 0
             hasMainCountProgress -> progressPercent
             hasSeriesProgress -> seriesConfig?.seriesProgressPercent ?: 0
             hasProblemProgress -> problemProgressPercent
@@ -621,6 +685,10 @@ data class LearningMaterialItem(
 
     val availableQuickActionTargets: List<QuickProgressTarget>
         get() = buildList {
+            if (isBookSeasonOnlyProgress) {
+                add(QuickProgressTarget.EPISODE)
+                return@buildList
+            }
             if (hasMainCountProgress) add(QuickProgressTarget.MAIN)
             if (materialType == MaterialType.BOOK &&
                 (hasProblemProgress || supportsProblemCount) &&
@@ -634,11 +702,19 @@ data class LearningMaterialItem(
     val effectiveQuickActionTargets: List<QuickProgressTarget>
         get() {
             val available = availableQuickActionTargets
+            if (isBookSeasonOnlyProgress) {
+                return if (QuickProgressTarget.EPISODE in quickActionTargets || quickActionTargets.isNotEmpty()) {
+                    available
+                } else {
+                    emptyList()
+                }
+            }
             return available.filter { it in quickActionTargets }
         }
 
     val isCompleted: Boolean
         get() = when {
+            isBookSeasonOnlyProgress -> seriesConfig?.isSeriesCompleted == true
             hasMainCountProgress -> safeCompletedCount >= safeTotalCount
             hasSeriesProgress -> seriesConfig?.isSeriesCompleted == true
             hasProblemProgress -> safeProblemCompletedCount >= safeProblemTotalCount
@@ -647,6 +723,15 @@ data class LearningMaterialItem(
 
     fun resolveCardProgressVisibility(): MaterialCardProgressVisibility {
         val selected = effectiveQuickActionTargets
+        if (isBookSeasonOnlyProgress) {
+            val showSeries = hasSeriesProgress && QuickProgressTarget.EPISODE in selected
+            return MaterialCardProgressVisibility(
+                showMain = false,
+                showProblem = false,
+                showSeries = showSeries,
+                headlinePercent = seriesConfig?.seriesProgressPercent ?: 0
+            )
+        }
         val showMain = hasMainCountProgress && QuickProgressTarget.MAIN in selected
         val showProblem = !isProblemTrackingHandledBySeasons &&
             QuickProgressTarget.PROBLEM in selected &&

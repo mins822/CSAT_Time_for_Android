@@ -145,8 +145,8 @@ class SoundViewModel(
     private val appContainer = com.example.data.local.AppContainer.get(application)
     private val appSettingsRepository = appContainer.appSettingsRepository
     private val scheduleDraftRepository = appContainer.scheduleDraftRepository
-    private val timerRuntimeController = appContainer.timerRuntimeController
-    private val repository: SoundRepository = appContainer.soundRepository
+    private val timerRuntimeController by lazy { appContainer.timerRuntimeController }
+    private val repository: SoundRepository by lazy { appContainer.soundRepository }
     private var testMediaPlayer: MediaPlayer? = null
     private var testToneGenerator: ToneGenerator? = null
 
@@ -327,34 +327,34 @@ class SoundViewModel(
     private val _backupProgress = MutableStateFlow<com.example.data.backup.BackupProgress?>(null)
     val backupProgress: StateFlow<com.example.data.backup.BackupProgress?> = _backupProgress.asStateFlow()
 
-    // --- Realtime Timer & Stopwatch State (Application 범위 TimerRuntimeController 위임) ---
-    val timerTotalSeconds: StateFlow<Long> = timerRuntimeController.state
-        .map { it.countdownTotalSeconds }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownTotalSeconds)
+    // --- Realtime Timer & Stopwatch State (Application 범위 TimerRuntimeController 위임, 지연 구독) ---
+    val timerTotalSeconds: StateFlow<Long> = flow {
+        timerRuntimeController.state.collect { emit(it.countdownTotalSeconds) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0L)
 
-    val timerRemainingSeconds: StateFlow<Long> = timerRuntimeController.state
-        .map { it.countdownRemainingSeconds }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownRemainingSeconds)
+    val timerRemainingSeconds: StateFlow<Long> = flow {
+        timerRuntimeController.state.collect { emit(it.countdownRemainingSeconds) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0L)
 
-    val isTimerRunning: StateFlow<Boolean> = timerRuntimeController.state
-        .map { it.countdownRunning }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownRunning)
+    val isTimerRunning: StateFlow<Boolean> = flow {
+        timerRuntimeController.state.collect { emit(it.countdownRunning) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
-    val isTimerPaused: StateFlow<Boolean> = timerRuntimeController.state
-        .map { it.countdownPaused }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownPaused)
+    val isTimerPaused: StateFlow<Boolean> = flow {
+        timerRuntimeController.state.collect { emit(it.countdownPaused) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
-    val timerLabel: StateFlow<String> = timerRuntimeController.state
-        .map { it.countdownLabel }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.countdownLabel)
+    val timerLabel: StateFlow<String> = flow {
+        timerRuntimeController.state.collect { emit(it.countdownLabel) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), "타이머")
 
-    val stopwatchElapsedMillis: StateFlow<Long> = timerRuntimeController.state
-        .map { it.stopwatchElapsedMs }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.stopwatchElapsedMs)
+    val stopwatchElapsedMillis: StateFlow<Long> = flow {
+        timerRuntimeController.state.collect { emit(it.stopwatchElapsedMs) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), 0L)
 
-    val isStopwatchRunning: StateFlow<Boolean> = timerRuntimeController.state
-        .map { it.isStopwatchRunning }
-        .stateIn(viewModelScope, SharingStarted.Eagerly, timerRuntimeController.state.value.isStopwatchRunning)
+    val isStopwatchRunning: StateFlow<Boolean> = flow {
+        timerRuntimeController.state.collect { emit(it.isStopwatchRunning) }
+    }.distinctUntilChanged().stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), false)
 
     val nextScheduledSoundText: StateFlow<String>
 
@@ -369,9 +369,10 @@ class SoundViewModel(
         PlaybackLogger.logEventIfEnabled(application, "APP_VIEWMODEL_INIT", "SoundViewModel 초기화 시작 (공용 Container Repository 바인딩)")
 
         // P0-2: 테이블별 단일 공유 Room 원본 Flow (중복 Room Flow 구독·중복 쿼리 제거)
-        // 실제 DB 최초 방출 여부(_schedulesLoaded, _groupsReady)와 세대 번호(dataRevision)를 원자적으로 추적합니다.
-        val sharedRevisionedSchedulesFlow: SharedFlow<RevisionedSchedules> = repository.allSchedules
-            .map { schedules ->
+        // 콜드 스타트 최적화: flow { emitAll(repository.*) }.flowOn(IO) + SharingStarted.Lazily로 구성하여
+        // 타종 탭(1) 최초 실행 시 SoundViewModel 생성자에서 메인 스레드 Room DB 생성·쿼리가 전혀 발생하지 않습니다.
+        val sharedRevisionedSchedulesFlow: SharedFlow<RevisionedSchedules> = flow {
+            repository.allSchedules.collect { schedules ->
                 val rev = dataRevisionGenerator.incrementAndGet()
                 _latestDataRevision.value = rev
                 if (!_schedulesLoaded.value) {
@@ -385,12 +386,14 @@ class SoundViewModel(
                         )
                     }
                 }
-                RevisionedSchedules(rev, schedules)
+                emit(RevisionedSchedules(rev, schedules))
             }
-            .shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
+        }
+            .flowOn(Dispatchers.IO)
+            .shareIn(viewModelScope, SharingStarted.Lazily, replay = 1)
 
-        val sharedGroupsFlow: SharedFlow<List<SoundGroup>> = repository.allGroups
-            .onEach { groups ->
+        val sharedGroupsFlow: SharedFlow<List<SoundGroup>> = flow {
+            repository.allGroups.collect { groups ->
                 if (!_groupsReady.value) {
                     _groupsReady.value = true
                     if (_playbackLoggingEnabled.value) {
@@ -402,12 +405,15 @@ class SoundViewModel(
                         )
                     }
                 }
+                emit(groups)
             }
-            .shareIn(viewModelScope, SharingStarted.Eagerly, replay = 1)
+        }
+            .flowOn(Dispatchers.IO)
+            .shareIn(viewModelScope, SharingStarted.Lazily, replay = 1)
 
         allSchedules = sharedRevisionedSchedulesFlow
             .map { it.schedules }
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
         allGroups = combine(sharedGroupsFlow, _testGroupPositionMode) { groups, positionMode ->
             when (positionMode) {
@@ -417,13 +423,13 @@ class SoundViewModel(
             }
         }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Eagerly, emptyList())
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
         // P1-1: 커스텀 음원 목록은 초기 사운드 알람 탭 진입 시 즉시 조회하지 않고(SharingStarted.Lazily),
         // 사운드 라이브러리/편집창/검색 진입 시 최초 1회 구독 후 ViewModel에 캐시해 재사용합니다.
         var initialCustomSoundsLogged = false
-        allCustomSounds = repository.allCustomSounds
-            .onEach { sounds ->
+        allCustomSounds = flow {
+            repository.allCustomSounds.collect { sounds ->
                 if (_playbackLoggingEnabled.value) {
                     if (!initialCustomSoundsLogged) {
                         initialCustomSoundsLogged = true
@@ -438,7 +444,10 @@ class SoundViewModel(
                         PlaybackLogger.logEventIfEnabled(application, "DATA_SIZE: 음원 데이터 목록 로드 완료 (총 ${sounds.size}개, 추정 용량: $totalSize Bytes)")
                     }
                 }
+                emit(sounds)
             }
+        }
+            .flowOn(Dispatchers.IO)
             .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
 
         // P1: 1단계 — 단일 공유 Flow에서 일정 변경 시에만 그룹별 버킷을 1회 계산 (매분 시간 갱신과 완전 분리)
@@ -456,7 +465,7 @@ class SoundViewModel(
                 )
             }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Eagerly, GroupedSoundData(0L, emptyMap()))
+            .stateIn(viewModelScope, SharingStarted.Lazily, GroupedSoundData(0L, emptyMap()))
 
         // P1: 2단계 — 포그라운드 분 경계 갱신 시에는 경량 시간 요약만 갱신
         val currentMinuteTickFlow = flow {
@@ -522,7 +531,7 @@ class SoundViewModel(
             buildPreparedGroupBucketsFromGrouped(grouped.schedulesByGroup, nowMinutes)
         }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Eagerly, PreparedGroupBuckets.EMPTY)
+            .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000L), PreparedGroupBuckets.EMPTY)
 
         // P1: 3단계 — ScheduleListSnapshot은 groupedSoundDataFlow + 필터 + 정렬에만 의존 (매분 재정렬 0건)
         @OptIn(ExperimentalCoroutinesApi::class)
@@ -551,7 +560,7 @@ class SoundViewModel(
                 }
             }
             .flowOn(Dispatchers.Default)
-            .stateIn(viewModelScope, SharingStarted.Eagerly, ScheduleListSnapshot.EMPTY)
+            .stateIn(viewModelScope, SharingStarted.Lazily, ScheduleListSnapshot.EMPTY)
 
         // P0: 데이터 세대 번호(dataRevision == preparedRevision)와 그룹 준비 완료가 모두 일치할 때만 준비 완료 판정
         soundTabReadyState = combine(
@@ -569,7 +578,13 @@ class SoundViewModel(
             )
         }
             .distinctUntilChanged()
-            .stateIn(viewModelScope, SharingStarted.Eagerly, SoundTabReadyState.INITIAL)
+            .onEach { state ->
+                if (state.isReady && !_isInitialDataLoaded.value) {
+                    ScrollPerfTrace.instant(PerfettoTraceCategories.SOUND_TAB_READY_TRANSITION)
+                    _isInitialDataLoaded.value = true
+                }
+            }
+            .stateIn(viewModelScope, SharingStarted.Lazily, SoundTabReadyState.INITIAL)
 
         @OptIn(ExperimentalCoroutinesApi::class)
         pagedSchedules = combine(_selectedGroupFilter, _selectedSortOptionName) { filter, sortName ->
@@ -580,43 +595,6 @@ class SoundViewModel(
                 repository.getPagedSchedules(pageSize = 30, filterGroupId = filter, sortOptionName = sortName)
             }
             .cachedIn(viewModelScope)
-
-        // 공유 원본 Flow 기반 세대 일치 완료 시점에 초기 데이터 준비 플래그 전환 (중복 repository.allGroups.first() 제거)
-        viewModelScope.launch(Dispatchers.Default) {
-            soundTabReadyState.first { it.isReady }
-            ScrollPerfTrace.instant(PerfettoTraceCategories.SOUND_TAB_READY_TRANSITION)
-            _isInitialDataLoaded.value = true
-        }
-
-        // UI 데이터 방출 완료 후 유휴 백그라운드(Dispatchers.Default)에서 비동기로 용량 및 시스템 메모리 로깅 처리
-        // 내장 수능 타종 37개 음원 DB 등록은 첫 프레임 표시 후 warmUpAfterFirstFrame()에서 1회 실행
-        viewModelScope.launch(Dispatchers.Default) {
-            _isInitialDataLoaded.first { it }
-            launch(Dispatchers.IO) {
-                runCatching {
-                    repository.cleanupOrphanedStorageFiles(minAgeMs = 30_000L)
-                    _managedStorageSnapshot.value = repository.inspectManagedStorage()
-                }
-            }
-            launch {
-                allSchedules.collect { list ->
-                    if (PlaybackLogger.isCategoryLoggingActive(LogCategory.DATA_SIZE) && list.isNotEmpty()) {
-                        val totalSize = list.sumOf { PlaybackLogger.calculateEstimatedRamUsage(it) }
-                        PlaybackLogger.logEventIfEnabled(application, "DATA_SIZE: 알람 데이터 목록 로드 완료 (총 ${list.size}개, 추정 용량: $totalSize Bytes)")
-                        logSystemUsage("알람 데이터 목록 로드")
-                    }
-                }
-            }
-            launch {
-                allGroups.collect { list ->
-                    if (PlaybackLogger.isCategoryLoggingActive(LogCategory.DATA_SIZE) && list.isNotEmpty()) {
-                        val totalSize = list.sumOf { PlaybackLogger.calculateEstimatedRamUsage(it) }
-                        PlaybackLogger.logEventIfEnabled(application, "DATA_SIZE: 그룹 데이터 목록 로드 완료 (총 ${list.size}개, 추정 용량: $totalSize Bytes)")
-                        logSystemUsage("그룹 데이터 목록 로드")
-                    }
-                }
-            }
-        }
 
         nextScheduledSoundText = combine(allSchedules, allGroups) { schedules, groups ->
             calculateNextAlarmText(schedules, groups)
@@ -714,13 +692,17 @@ class SoundViewModel(
         if (hasSyncedBundledCsatBells.compareAndSet(false, true)) {
             viewModelScope.launch(Dispatchers.IO) {
                 ensureBundledCsatBellsRegistered()
+                // 고아 파일 정리 및 저장공간 스캔은 시작 직후가 아니라 충분한 유휴 시간 이후 실행
+                delay(10_000L)
+                runCatching {
+                    repository.cleanupOrphanedStorageFiles(minAgeMs = 30_000L)
+                    _managedStorageSnapshot.value = repository.inspectManagedStorage()
+                }
             }
         }
-        // 진단 전용 작업: 중복 Room Flow 구독이나 allCustomSounds 강제 구독 없이
-        // 이미 공유 Flow에 로드된 메모리 상태만 읽어 RAM 추정치를 기록합니다.
-        if (!_playbackLoggingEnabled.value) return
+        // 진단 전용 작업: 로깅이 켜져 있을 때만 현재 로드된 메모리 상태의 RAM 추정치를 기록합니다.
+        if (!PlaybackLogger.isAnyLoggingActive()) return
         viewModelScope.launch(Dispatchers.Default) {
-            _isInitialDataLoaded.first { it }
             val initialSchedules = allSchedules.value
             val initialGroups = allGroups.value
             val initialCustomSounds = allCustomSounds.value
@@ -1490,6 +1472,31 @@ class SoundViewModel(
         }
     }
 
+    private fun collectReferencedUserSoundIds(schedules: Collection<SoundSchedule>): Set<String> {
+        if (schedules.isEmpty()) return emptySet()
+        val refUris = hashSetOf<String>()
+        val refFileNames = hashSetOf<String>()
+        schedules.forEach { sched ->
+            if (sched.soundUri.isNotBlank()) {
+                refUris.add(sched.soundUri)
+                refFileNames.add(sched.soundUri.substringAfterLast('/').substringAfterLast('\\'))
+            }
+            sched.soundTracks.forEach { tr ->
+                if (tr.soundUri.isNotBlank()) {
+                    refUris.add(tr.soundUri)
+                    refFileNames.add(tr.soundUri.substringAfterLast('/').substringAfterLast('\\'))
+                }
+            }
+        }
+        return allCustomSounds.value
+            .filter(com.example.data.backup.domains.SoundLibraryDomain::isUserAdded)
+            .filter { sound ->
+                val lastSeg = sound.uriPath.substringAfterLast('/').substringAfterLast('\\')
+                sound.uriPath in refUris || (lastSeg.isNotBlank() && lastSeg in refFileNames)
+            }
+            .mapTo(linkedSetOf()) { it.id.toString() }
+    }
+
     fun exportSchedulesByIds(
         context: android.content.Context,
         scheduleIds: Set<Long>,
@@ -1499,11 +1506,25 @@ class SoundViewModel(
             onResult(false)
             return
         }
+        val targetSchedules = allSchedules.value.filter { it.id in scheduleIds }
+        val referencedSoundKeys = collectReferencedUserSoundIds(targetSchedules)
         val keys = scheduleIds.mapTo(linkedSetOf()) { it.toString() }
+        val domains = buildSet {
+            if (referencedSoundKeys.isNotEmpty()) {
+                add(com.example.data.backup.domains.SoundLibraryDomain.ID)
+            }
+            add(com.example.data.backup.domains.ReservationsDomain.ID)
+        }
+        val itemKeys = buildMap<String, Set<String>?> {
+            if (referencedSoundKeys.isNotEmpty()) {
+                put(com.example.data.backup.domains.SoundLibraryDomain.ID, referencedSoundKeys)
+            }
+            put(com.example.data.backup.domains.ReservationsDomain.ID, keys)
+        }
         exportBackupDomains(
             context = context,
-            selectedDomains = setOf(com.example.data.backup.domains.ReservationsDomain.ID),
-            selectedItemKeysByDomain = mapOf(com.example.data.backup.domains.ReservationsDomain.ID to keys),
+            selectedDomains = domains,
+            selectedItemKeysByDomain = itemKeys,
             onResult = onResult
         )
     }
@@ -1513,16 +1534,22 @@ class SoundViewModel(
         groupId: Long,
         onResult: (Boolean) -> Unit = {}
     ) {
-        val scheduleKeys = allSchedules.value
-            .filter { it.groupId == groupId }
-            .mapTo(linkedSetOf()) { it.id.toString() }
+        val groupSchedules = allSchedules.value.filter { it.groupId == groupId }
+        val scheduleKeys = groupSchedules.mapTo(linkedSetOf()) { it.id.toString() }
+        val referencedSoundKeys = collectReferencedUserSoundIds(groupSchedules)
         val domains = buildSet {
+            if (referencedSoundKeys.isNotEmpty()) {
+                add(com.example.data.backup.domains.SoundLibraryDomain.ID)
+            }
             add(com.example.data.backup.domains.ReservationGroupsDomain.ID)
             if (scheduleKeys.isNotEmpty()) {
                 add(com.example.data.backup.domains.ReservationsDomain.ID)
             }
         }
         val itemKeys = buildMap<String, Set<String>?> {
+            if (referencedSoundKeys.isNotEmpty()) {
+                put(com.example.data.backup.domains.SoundLibraryDomain.ID, referencedSoundKeys)
+            }
             put(com.example.data.backup.domains.ReservationGroupsDomain.ID, setOf(groupId.toString()))
             if (scheduleKeys.isNotEmpty()) {
                 put(com.example.data.backup.domains.ReservationsDomain.ID, scheduleKeys)
@@ -1566,22 +1593,31 @@ class SoundViewModel(
                 isFinished = false
             )
             val db = AppDatabase.getDatabase(application)
-            val result = com.example.data.backup.BackupRestorer.restore(
-                context = context,
-                db = db,
-                uri = uri,
-                selectedDomains = selectedDomains,
-                selectedItemKeysByDomain = selectedItemKeysByDomain,
-                options = options
-            ) { msg ->
-                appendBackupLog(restoringTitle, msg, null)
+            val result = try {
+                com.example.data.backup.BackupRestorer.restore(
+                    context = context,
+                    db = db,
+                    uri = uri,
+                    selectedDomains = selectedDomains,
+                    selectedItemKeysByDomain = selectedItemKeysByDomain,
+                    options = options
+                ) { msg ->
+                    appendBackupLog(restoringTitle, msg, null)
+                }
+            } finally {
+                withContext(Dispatchers.IO) {
+                    com.example.data.backup.BackupZip.releaseStagedIncomingUri(context, uri)
+                }
             }
-            if (result.isSuccess && (
-                    com.example.data.backup.domains.AppSettingsDomain.ID in result.restoredDomains ||
-                        com.example.data.backup.domains.TimerSettingsDomain.ID in result.restoredDomains
-                    )
-            ) {
-                refreshSettingsStatesAfterRestore()
+            if (result.isSuccess) {
+                if (com.example.data.backup.domains.AppSettingsDomain.ID in result.restoredDomains ||
+                    com.example.data.backup.domains.TimerSettingsDomain.ID in result.restoredDomains
+                ) {
+                    refreshSettingsStatesAfterRestore()
+                }
+                withContext(Dispatchers.IO) {
+                    _managedStorageSnapshot.value = repository.inspectManagedStorage()
+                }
             }
             val finishedTitle = when (result.status) {
                 com.example.data.backup.BackupOperationStatus.SUCCESS -> context.tr("복원 완료", "Restore Complete")
@@ -1617,41 +1653,136 @@ class SoundViewModel(
                 isFinished = false
             )
             val result = withContext(Dispatchers.IO) {
-                val handle = com.example.data.backup.BackupZip.ArchiveHandle.open(context, uri)
-                    ?: return@withContext com.example.data.backup.BackupOperationResult(
-                        isExport = false,
-                        status = com.example.data.backup.BackupOperationStatus.FAILED,
-                        errorMessage = context.tr("백업 파일을 열 수 없습니다.", "Unable to open backup file.")
-                    )
-                handle.use { h ->
-                    val manifestBytes = h.readEntryBytes(com.example.data.backup.BackupFormatConstants.MANIFEST_ENTRY)
-                    val v4 = manifestBytes?.let { com.example.data.backup.JsonDataCodec.decodeManifest(it) }
-                    val legacy = if (v4 == null) com.example.data.backup.legacy.LegacyBackupReader.read(h) else null
-                    val schedEnvelope = when {
-                        v4 != null -> {
-                            val entry = v4.domains[com.example.data.backup.domains.ReservationsDomain.ID]
-                            entry?.let { e -> h.readEntryBytes(e.file)?.let { com.example.data.backup.JsonDataCodec.decodeEnvelope(it) } }
-                        }
-                        legacy != null -> legacy.envelopes[com.example.data.backup.domains.ReservationsDomain.ID]
-                        else -> null
-                    } ?: return@use com.example.data.backup.BackupOperationResult(
-                        isExport = false,
-                        status = com.example.data.backup.BackupOperationStatus.FAILED,
-                        errorMessage = context.tr("백업 파일에 예약 항목이 없습니다.", "No reservations found in this backup.")
-                    )
+                val stagedUri = com.example.data.backup.BackupZip.stageIncomingUri(context, uri)
+                try {
+                    val handle = com.example.data.backup.BackupZip.ArchiveHandle.open(context, stagedUri)
+                        ?: return@withContext com.example.data.backup.BackupOperationResult(
+                            isExport = false,
+                            status = com.example.data.backup.BackupOperationStatus.FAILED,
+                            errorMessage = context.tr("백업 파일을 열 수 없습니다.", "Unable to open backup file.")
+                        )
+                    handle.use { h ->
+                        val manifestBytes = h.readEntryBytes(com.example.data.backup.BackupFormatConstants.MANIFEST_ENTRY)
+                        val v4 = manifestBytes?.let { com.example.data.backup.JsonDataCodec.decodeManifest(it) }
+                        val legacy = if (v4 == null) com.example.data.backup.legacy.LegacyBackupReader.read(h) else null
+                        val schedEnvelope = when {
+                            v4 != null -> {
+                                val entry = v4.domains[com.example.data.backup.domains.ReservationsDomain.ID]
+                                entry?.let { e -> h.readEntryBytes(e.file)?.let { com.example.data.backup.JsonDataCodec.decodeEnvelope(it) } }
+                            }
+                            legacy != null -> legacy.envelopes[com.example.data.backup.domains.ReservationsDomain.ID]
+                            else -> h.readEntryBytes("domains/reservations.json")
+                                ?.let { com.example.data.backup.JsonDataCodec.decodeEnvelope(it) }
+                        } ?: return@use com.example.data.backup.BackupOperationResult(
+                            isExport = false,
+                            status = com.example.data.backup.BackupOperationStatus.FAILED,
+                            errorMessage = context.tr("백업 파일에 예약 항목이 없습니다.", "No reservations found in this backup.")
+                        )
 
-                    val schedules = com.example.data.backup.domains.DomainRowParsers.parseTypedList(
-                        schedEnvelope.data,
-                        com.example.data.backup.domains.DomainRowParsers::parseSoundSchedule
-                    )
-                    schedules.forEach { s ->
-                        repository.insertSchedule(s.copy(id = 0L, groupId = targetGroupId, imageUri = null))
+                        val schedules = com.example.data.backup.domains.DomainRowParsers.parseTypedList(
+                            schedEnvelope.data,
+                            com.example.data.backup.domains.DomainRowParsers::parseSoundSchedule
+                        )
+                        if (schedules.isEmpty()) {
+                            return@use com.example.data.backup.BackupOperationResult(
+                                isExport = false,
+                                status = com.example.data.backup.BackupOperationStatus.FAILED,
+                                errorMessage = context.tr("불러올 예약 항목이 없습니다.", "No valid schedules to import.")
+                            )
+                        }
+
+                        // 백업 내 포함된 커스텀 음원 파일 추출 및 매핑 (예약 음원 누락 방지)
+                        val audioDir = com.example.data.local.AppStorageManager.getManagedAudioDir(context)
+                        val db = AppDatabase.getDatabase(application)
+                        val existingCustomPaths = db.soundDao().getAllCustomSoundsSync().mapTo(hashSetOf()) { it.uriPath }
+                        val audioMap = linkedMapOf<String, String>()
+                        val candidateEntries: Map<String, String> = if (legacy != null) {
+                            legacy.audioEntryMap
+                        } else {
+                            h.entryNames.filter {
+                                it.startsWith(com.example.data.backup.BackupFormatConstants.FILES_AUDIO_DIR) &&
+                                    !it.endsWith(".json", ignoreCase = true)
+                            }.associateWith { it }
+                        }
+
+                        suspend fun resolveImportedAudioUri(rawUri: String, soundTitle: String): String {
+                            if (rawUri.isBlank() || com.example.data.local.AppStorageManager.isBuiltInOrAssetPath(rawUri)) {
+                                return rawUri
+                            }
+                            audioMap[rawUri]?.let { return it }
+                            val cleanName = rawUri.substringAfterLast('/').substringAfterLast('\\')
+                            audioMap[cleanName]?.let { return it }
+                            val localExisting = java.io.File(audioDir, cleanName)
+                            if (localExisting.exists() && localExisting.isFile) {
+                                return localExisting.name
+                            }
+                            val cleanTitle = com.example.data.backup.BackupZip.sanitizeFileName(soundTitle, fallback = "")
+                            val matchedEntry = candidateEntries.entries.firstOrNull { (vPath, _) ->
+                                val fn = vPath.substringAfterLast('/')
+                                fn.equals(cleanName, ignoreCase = true) ||
+                                    (cleanTitle.isNotBlank() && (
+                                        fn.equals(cleanTitle, ignoreCase = true) ||
+                                            com.example.data.backup.BackupZip.splitFileName(fn).first.equals(cleanTitle, ignoreCase = true)
+                                        ))
+                            }
+                            if (matchedEntry != null) {
+                                val dest = com.example.data.backup.BackupZip.allocateUniqueDiskFile(
+                                    audioDir,
+                                    matchedEntry.key.substringAfterLast('/')
+                                )
+                                val copied = h.copyEntryToFileAndHash(matchedEntry.value, dest)
+                                if (copied != null && dest.exists()) {
+                                    audioMap[rawUri] = dest.name
+                                    audioMap[cleanName] = dest.name
+                                    if (dest.name !in existingCustomPaths) {
+                                        existingCustomPaths.add(dest.name)
+                                        db.soundDao().insertCustomSound(
+                                            CustomSound(
+                                                name = soundTitle.ifBlank { com.example.data.backup.BackupZip.splitFileName(dest.name).first },
+                                                uriPath = dest.name,
+                                                isBuiltIn = false
+                                            )
+                                        )
+                                    }
+                                    return dest.name
+                                }
+                            }
+                            return com.example.data.backup.domains.ReservationsDomain.DEFAULT_SOUND_URI
+                        }
+
+                        schedules.forEach { s ->
+                            val mappedUri = resolveImportedAudioUri(s.soundUri, s.soundTitle)
+                            val mappedTitle = if (mappedUri == com.example.data.backup.domains.ReservationsDomain.DEFAULT_SOUND_URI &&
+                                !com.example.data.local.AppStorageManager.isBuiltInOrAssetPath(s.soundUri)
+                            ) {
+                                com.example.data.backup.domains.ReservationsDomain.DEFAULT_SOUND_TITLE
+                            } else {
+                                s.soundTitle
+                            }
+                            val mappedTracks = s.soundTracks.map { tr ->
+                                val trUri = resolveImportedAudioUri(tr.soundUri, tr.soundTitle)
+                                tr.copy(soundUri = trUri)
+                            }
+                            repository.insertSchedule(
+                                s.copy(
+                                    id = 0L,
+                                    groupId = targetGroupId,
+                                    soundUri = mappedUri,
+                                    soundTitle = mappedTitle,
+                                    soundTracks = mappedTracks,
+                                    imageUri = null
+                                )
+                            )
+                        }
+                        _managedStorageSnapshot.value = repository.inspectManagedStorage()
+                        com.example.data.backup.BackupOperationResult(
+                            isExport = false,
+                            status = com.example.data.backup.BackupOperationStatus.SUCCESS,
+                            restoredDomains = listOf(com.example.data.backup.domains.ReservationsDomain.ID)
+                        )
                     }
-                    com.example.data.backup.BackupOperationResult(
-                        isExport = false,
-                        status = com.example.data.backup.BackupOperationStatus.SUCCESS,
-                        restoredDomains = listOf(com.example.data.backup.domains.ReservationsDomain.ID)
-                    )
+                } finally {
+                    com.example.data.backup.BackupZip.releaseStagedIncomingUri(context, stagedUri)
                 }
             }
             val finishedTitle = if (result.isSuccess) {

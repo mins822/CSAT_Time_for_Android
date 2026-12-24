@@ -1,9 +1,13 @@
 package com.example.data.backup.domains
 
+import android.net.Uri
+import com.example.data.backup.BackupAudioListEntry
 import com.example.data.backup.BackupCategory
 import com.example.data.backup.BackupContext
 import com.example.data.backup.BackupDomain
+import com.example.data.backup.BackupFormatConstants
 import com.example.data.backup.BackupWarning
+import com.example.data.backup.BackupZip
 import com.example.data.backup.DomainItemPreview
 import com.example.data.backup.DomainReader
 import com.example.data.backup.DomainResult
@@ -16,9 +20,13 @@ import com.example.data.backup.RestoreMode
 import com.example.data.backup.Selection
 import com.example.data.local.AppContainer
 import com.example.data.local.AppStorageManager
+import com.example.data.model.CustomSound
 import com.example.data.model.SoundSchedule
 import com.google.gson.JsonArray
 import java.io.File
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import java.io.InputStream
 import java.util.Locale
 import kotlin.reflect.KClass
 
@@ -45,18 +53,9 @@ class ReservationsDomain : BackupDomain {
         val schedules = ctx.soundDao.getAllSchedulesSync()
             .filter { selection.includes(it.id.toString()) }
             .map { sched ->
-                val remapSound = ctx.sharedState.exportedSoundDomainIncluded
-                val mappedUri = if (remapSound) {
-                    remapExportedAudioUri(ctx, sched.soundUri)
-                } else {
-                    sched.soundUri
-                }
-                val mappedTracks = if (remapSound) {
-                    sched.soundTracks.map { tr ->
-                        tr.copy(soundUri = remapExportedAudioUri(ctx, tr.soundUri))
-                    }
-                } else {
-                    sched.soundTracks
+                val mappedUri = remapOrPackScheduleAudioUri(ctx, out, sched.soundUri, sched.soundTitle)
+                val mappedTracks = sched.soundTracks.map { tr ->
+                    tr.copy(soundUri = remapOrPackScheduleAudioUri(ctx, out, tr.soundUri, tr.soundTitle))
                 }
                 // D-6: imageUri는 항상 null
                 sched.copy(
@@ -89,7 +88,9 @@ class ReservationsDomain : BackupDomain {
         val existingGroups = ctx.soundDao.getAllGroupsSync().mapTo(hashSetOf()) { it.id }
         val knownGroupIds = existingGroups + ctx.validGroupIds
 
-        val existingUserSounds = ctx.soundDao.getAllCustomSoundsSync()
+        val existingCustomSounds = ctx.soundDao.getAllCustomSoundsSync()
+        val existingCustomPaths = existingCustomSounds.mapTo(hashSetOf()) { it.uriPath }
+        val existingUserSounds = existingCustomSounds
             .filter(SoundLibraryDomain::isUserAdded)
             .mapNotNull { sound ->
                 val cleanName = sound.uriPath.substringAfterLast('/').substringAfterLast('\\')
@@ -141,6 +142,7 @@ class ReservationsDomain : BackupDomain {
                 uri = sched.soundUri,
                 title = sched.soundTitle,
                 existingUserAudioNames = existingUserSounds,
+                existingCustomPaths = existingCustomPaths,
                 zipAudioNames = zipAudioNames
             )
             if (fallbackTriggered) {
@@ -161,6 +163,7 @@ class ReservationsDomain : BackupDomain {
                     uri = tr.soundUri,
                     title = tr.soundTitle,
                     existingUserAudioNames = existingUserSounds,
+                    existingCustomPaths = existingCustomPaths,
                     zipAudioNames = zipAudioNames
                 )
                 if (trFallback) {
@@ -212,23 +215,68 @@ class ReservationsDomain : BackupDomain {
     }
 
     /**
-     * 명세서 5.3절: 제목(soundTitle)이 아닌 `uriPath`와 파일명(마지막 경로 조각)만으로 리매핑.
+     * `sound_library`에서 이미 압축된 음원은 해당 파일명으로 리매핑하고,
+     * 단독 예약/그룹 내보내기 등에서 아직 포함되지 않은 로컬 사용자 음원은 자동으로 `files/audio/`에 함께 패킹합니다.
      */
-    private fun remapExportedAudioUri(ctx: BackupContext, uri: String): String {
-        if (uri.isBlank() || AppStorageManager.isBuiltInOrAssetPath(uri)) return uri
+    private fun remapOrPackScheduleAudioUri(
+        ctx: BackupContext,
+        out: DomainWriter,
+        uri: String,
+        title: String
+    ): String {
+        if (uri.isBlank() || AppStorageManager.isBuiltInOrAssetPath(uri) || uri.startsWith("/system/")) {
+            return uri
+        }
         ctx.sharedState.exportedAudioPathRemap[uri]?.let { return it }
         val lastSeg = uri.substringAfterLast('/').substringAfterLast('\\')
         if (lastSeg.isNotBlank()) {
             ctx.sharedState.exportedAudioFileNameRemap[lastSeg]?.let { return it }
         }
+
+        // sound_library가 함께 선택되지 않은 부분 백업이거나 custom_sounds 미등록 직접 참조 음원인 경우 자동 패킹
+        if (!ctx.includeAudioFiles) {
+            return lastSeg.ifBlank { uri }
+        }
+        val directFile = SoundLibraryDomain.resolveExportSourceFile(ctx.context, uri)
+        val streamOpener: (() -> InputStream?)? = when {
+            directFile != null -> { { runCatching { FileInputStream(directFile) }.getOrNull() } }
+            uri.startsWith("content://") -> {
+                { runCatching { ctx.context.contentResolver.openInputStream(Uri.parse(uri)) }.getOrNull() }
+            }
+            else -> null
+        }
+        if (streamOpener != null) {
+            val fallbackRawName = directFile?.name
+                ?: lastSeg.takeIf { it.contains('.') }
+                ?: "${BackupZip.sanitizeFileName(title, fallback = "schedule_sound")}.mp3"
+            val packedName = out.addAudioFile(fallbackRawName, id, streamOpener)
+            if (packedName != null) {
+                val zipPath = "${BackupFormatConstants.FILES_AUDIO_DIR}$packedName"
+                ctx.sharedState.exportedAudioPathRemap[uri] = packedName
+                if (lastSeg.isNotBlank()) {
+                    ctx.sharedState.exportedAudioFileNameRemap[lastSeg] = packedName
+                }
+                ctx.sharedState.exportedAudioMetaByZipPath[zipPath] = BackupAudioListEntry(
+                    soundId = 0L,
+                    name = title.ifBlank { packedName },
+                    fileName = packedName,
+                    zipPath = zipPath,
+                    originalUriPath = uri,
+                    ownerDomain = id,
+                    category = "SOUND"
+                )
+                return packedName
+            }
+        }
         return uri
     }
 
-    private fun resolveRestoredSound(
+    private suspend fun resolveRestoredSound(
         ctx: RestoreContext,
         uri: String,
         title: String,
         existingUserAudioNames: Set<String>,
+        existingCustomPaths: MutableSet<String>,
         zipAudioNames: Set<String>
     ): Triple<String, String, Boolean> {
         if (uri.isBlank()) {
@@ -243,12 +291,17 @@ class ReservationsDomain : BackupDomain {
             return Triple(uri, title, false)
         }
         val cleanName = uri.substringAfterLast('/').substringAfterLast('\\')
-        // 이번 복원에서 매핑된 사용자 음원
+        val cleanTitle = BackupZip.sanitizeFileName(title, fallback = "")
+
+        // 1. 이번 복원(sound_library)에서 매핑된 사용자 음원
         ctx.restoredAudioUriMap[uri]?.let { return Triple(it, title, false) }
         ctx.restoredAudioUriMap[cleanName]?.let { return Triple(it, title, false) }
+        if (cleanTitle.isNotBlank()) {
+            ctx.restoredAudioUriMap[cleanTitle]?.let { return Triple(it, title, false) }
+        }
         if (cleanName in ctx.restoredAudioFileNames) return Triple(cleanName, title, false)
 
-        // 기기에 이미 존재하는 파일 확인
+        // 2. 기기에 이미 존재하는 파일 확인
         val localManaged = File(ctx.audioDir, cleanName)
         if (cleanName in existingUserAudioNames || (localManaged.exists() && localManaged.isFile)) {
             return Triple(cleanName, title, false)
@@ -256,19 +309,95 @@ class ReservationsDomain : BackupDomain {
         val absoluteExists = uri.startsWith("/") && File(uri).exists()
         if (absoluteExists) return Triple(uri, title, false)
 
-        // 백업 안에 파일이 있지만 sound_library를 선택하지 않은 경우에도 참조 오류가 아니면 유지
+        // 3. 부분 백업(예약 단독 내보내기) 등으로 ZIP 내 스테이징된 음원이 있지만 sound_library를 거치지 않은 경우 직접 복사 복원
+        val stagedMatch = findStagedAudioForSchedule(ctx, uri, cleanName, cleanTitle)
+        if (stagedMatch != null) {
+            val copiedName = copyStagedAudioIfNeeded(ctx, stagedMatch.first, stagedMatch.second)
+            if (copiedName != null) {
+                ctx.restoredAudioUriMap[uri] = copiedName
+                ctx.restoredAudioUriMap[cleanName] = copiedName
+                ctx.restoredAudioFileNames.add(copiedName)
+                if (copiedName !in existingCustomPaths) {
+                    existingCustomPaths.add(copiedName)
+                    ctx.soundDao.insertCustomSound(
+                        CustomSound(
+                            name = title.ifBlank { BackupZip.splitFileName(copiedName).first },
+                            uriPath = copiedName,
+                            isBuiltIn = false
+                        )
+                    )
+                }
+                return Triple(copiedName, title, false)
+            }
+        }
+
+        // 4. 깨진 참조 유지 옵션인 경우 원본 유지
         if (!ctx.options.skipBrokenRefs) return Triple(uri, title, false)
 
-        // sound_library가 선택되지 않았는데 zip에 파일이 없고 로컬에도 없는 경우 -> 기본 음원 대체
+        // 5. 백업에도 없고 로컬에도 없는 경우 기본 알람음으로 안전하게 대체
         if (cleanName !in zipAudioNames) {
             return Triple(DEFAULT_SOUND_URI, DEFAULT_SOUND_TITLE, true)
         }
-        // zip에 파일이 있는 상태에서 sound_library를 함께 선택하지 않았으면 기기에 없으므로 기본 음원으로 대체
-        return if (!ctx.isDomainSelected(SoundLibraryDomain.ID)) {
-            Triple(DEFAULT_SOUND_URI, DEFAULT_SOUND_TITLE, true)
-        } else {
-            Triple(DEFAULT_SOUND_URI, DEFAULT_SOUND_TITLE, true)
+        return Triple(DEFAULT_SOUND_URI, DEFAULT_SOUND_TITLE, true)
+    }
+
+    private fun findStagedAudioForSchedule(
+        ctx: RestoreContext,
+        rawUri: String,
+        cleanName: String,
+        cleanTitle: String
+    ): Pair<String, File>? {
+        if (ctx.stagedAudioFiles.isEmpty()) return null
+        if (ctx.audioListEntries.isNotEmpty()) {
+            val entry = ctx.audioListEntries.firstOrNull {
+                (it.originalUriPath.isNotBlank() && it.originalUriPath == rawUri) ||
+                    it.fileName.equals(cleanName, ignoreCase = true)
+            }
+            if (entry != null) {
+                ctx.stagedAudioFiles[entry.zipPath]?.let { return entry.zipPath to it }
+            }
         }
+        val exactKey = "${BackupFormatConstants.FILES_AUDIO_DIR}$cleanName"
+        ctx.stagedAudioFiles[exactKey]?.let { return exactKey to it }
+        ctx.stagedAudioFiles.entries.firstOrNull { (path, _) ->
+            path.substringAfterLast('/').equals(cleanName, ignoreCase = true)
+        }?.let { return it.key to it.value }
+        if (cleanTitle.isNotBlank()) {
+            ctx.stagedAudioFiles.entries.firstOrNull { (path, _) ->
+                val fn = path.substringAfterLast('/')
+                fn.equals(cleanTitle, ignoreCase = true) ||
+                    BackupZip.splitFileName(fn).first.equals(cleanTitle, ignoreCase = true)
+            }?.let { return it.key to it.value }
+        }
+        return null
+    }
+
+    private fun copyStagedAudioIfNeeded(
+        ctx: RestoreContext,
+        virtualPath: String,
+        stagedFile: File
+    ): String? {
+        val targetName = BackupZip.sanitizeFileName(virtualPath.substringAfterLast('/'))
+        val stagedHash = ctx.stagedAudioHashes[virtualPath]
+        val sameNamedLocal = File(ctx.audioDir, targetName).takeIf { it.exists() && it.isFile }
+        val sameNamedHash = sameNamedLocal?.let { runCatching { BackupZip.sha256OfFile(it) }.getOrNull() }
+        if (sameNamedLocal != null && stagedHash != null && sameNamedHash == stagedHash) {
+            return sameNamedLocal.name
+        }
+        val destFile = BackupZip.allocateUniqueDiskFile(ctx.audioDir, targetName)
+        return runCatching {
+            ctx.audioDir.mkdirs()
+            FileInputStream(stagedFile).use { input ->
+                FileOutputStream(destFile).use { output ->
+                    input.copyTo(output, 16 * 1024)
+                    output.flush()
+                }
+            }
+            ctx.copiedAudioFiles.add(destFile)
+            destFile.name
+        }.onFailure {
+            runCatching { destFile.delete() }
+        }.getOrNull()
     }
 
     private fun normalizeReservationType(raw: String?): String {

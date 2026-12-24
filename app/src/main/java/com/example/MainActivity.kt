@@ -42,12 +42,15 @@ import com.example.ui.viewmodel.SoundViewModel
 import androidx.lifecycle.lifecycleScope
 import com.example.update.PlayAppUpdateController
 import com.example.utils.tr
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 class MainActivity : ComponentActivity() {
 
     private val viewModel: SoundViewModel by viewModels()
+    private var pendingRestoreUri by mutableStateOf<Uri?>(null)
     private var targetRefreshRateHz: Float = 60f
     private lateinit var vulkanFramePacingController: VulkanFramePacingController
     private lateinit var playUpdateController: PlayAppUpdateController
@@ -120,14 +123,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         AppStateManager.setForegroundVisible(true)
         playUpdateController = PlayAppUpdateController(applicationContext)
-
-        // Screen On/Off receiver
-        val screenFilter = android.content.IntentFilter().apply {
-            addAction(Intent.ACTION_SCREEN_ON)
-            addAction(Intent.ACTION_SCREEN_OFF)
-        }
-        registerReceiver(screenStateReceiver, screenFilter)
-
+        // 화면 켜짐/꺼짐 리시버 등록(ActivityManager IPC)은 첫 프레임 이후 2단계에서 수행합니다.
         // 1. Log Activity Lifecycle OnCreate
         PlaybackLogger.logEventIfEnabled(
             this,
@@ -172,6 +168,7 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(Unit) {
                 // 2단계(첫 프레임 표시 직후): 저우선순위 백그라운드에서 Vulkan 역량 확정 및 공용 AGSL 셰이더 준비
                 androidx.compose.runtime.withFrameNanos { }
+                registerScreenStateReceiverIfNeeded()
                 VulkanRenderEngine.warmUpVulkanShaders(
                     this@MainActivity,
                     com.example.ui.components.AMBIENT_VULKAN_SHADER_SOURCE,
@@ -191,17 +188,13 @@ class MainActivity : ComponentActivity() {
                     com.example.data.local.AppContainer.Need.TIMER_SESSION
                 )
 
-                // 3단계(유휴 시간): 초기 데이터 표시 완료 후 보조 진단·권한 요청 실행
-                kotlinx.coroutines.withTimeoutOrNull(2_000L) {
-                    viewModel.isInitialDataLoaded.first { it }
-                }
+                // 3단계(유휴 시간): 첫 프레임 표시 후 지연 워밍업 및 보조 진단·권한 요청 실행
+                // (타종 탭 최초 진입 시 예약 탭 데이터 로드를 기다리며 2초 블로킹하지 않음)
+                kotlinx.coroutines.delay(350L)
                 viewModel.warmUpAfterFirstFrame()
-                // 학습 데이터 초기화(레거시 JSON 이관·동기화)는 첫 데이터 표시 이후에 시작해 첫 화면 구간과 경합하지 않게 함.
-                // 학습 화면은 진입 시 스스로 Need.LEARNING을 요청하므로(FeatureActivityHost/LearningDataReadinessBanner) 안전합니다.
-                com.example.data.local.AppContainer.get(this@MainActivity).ensureAsync(
-                    com.example.data.local.AppContainer.Need.LEARNING
-                )
                 kotlinx.coroutines.delay(600)
+                // 권한 요청 팝업(PermissionController Activity)은 권한별로 최초 1회만 띄웁니다.
+                // 이전에는 거부된 권한이 하나라도 있으면 매 실행마다 시스템 Activity가 떠서 onPause→onResume이 반복되었습니다.
                 requestSystemPermissions()
                 if (::playUpdateController.isInitialized) {
                     playUpdateController.registerInstallListener()
@@ -212,6 +205,12 @@ class MainActivity : ComponentActivity() {
                         launcher = playUpdateFlowLauncher
                     )
                 }
+                // 학습 데이터 초기화(레거시 JSON 이관·동기화)는 초기 조작 구간과 IO 경합하지 않도록 충분히 늦춰 시작합니다.
+                // 학습 화면은 진입 시 스스로 Need.LEARNING을 요청하므로(FeatureActivityHost/LearningDataReadinessBanner) 안전합니다.
+                kotlinx.coroutines.delay(LEARNING_WARMUP_DELAY_MS)
+                com.example.data.local.AppContainer.get(this@MainActivity).ensureAsync(
+                    com.example.data.local.AppContainer.Need.LEARNING
+                )
             }
 
             val themeMode by viewModel.themeMode.collectAsStateWithLifecycle()
@@ -225,19 +224,15 @@ class MainActivity : ComponentActivity() {
                         modifier = Modifier.fillMaxSize(),
                         color = MaterialTheme.colorScheme.background
                     ) {
-                    var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
-
                     // Handle Intent data only on fresh launch (not on OS process recreation, so NavigationViewModel's restored tab is preserved)
-                    LaunchedEffect(intent) {
+                    LaunchedEffect(Unit) {
                         if (isInitialProcessLaunch) {
                             val benchSeedCount = intent?.getIntExtra("com.mins822.csattime.BENCHMARK_SEED_COUNT", -1) ?: -1
                             if (benchSeedCount in 10..500) {
                                 viewModel.seedBenchmarkDatasetIfRequested(benchSeedCount)
                             }
                             handleInternalTabIntent(intent)
-                            handleIntent(intent) { uri ->
-                                pendingRestoreUri = uri
-                            }
+                            dispatchIncomingBackupIntent(intent)
                         }
                     }
 
@@ -322,12 +317,25 @@ class MainActivity : ComponentActivity() {
     override fun onNewIntent(intent: android.content.Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
+        com.example.alarm.ActivityLogTracker.logNewIntent(this, intent)
         PlaybackLogger.logEventIfEnabled(
             this,
             "APP_LAUNCH_NEW_INTENT",
             "MainActivity onNewIntent 수신 (Action: ${intent.action})"
         )
         handleInternalTabIntent(intent)
+        dispatchIncomingBackupIntent(intent)
+    }
+
+    private fun dispatchIncomingBackupIntent(sourceIntent: android.content.Intent?) {
+        handleIntent(sourceIntent) { uri ->
+            lifecycleScope.launch(Dispatchers.IO) {
+                val staged = com.example.data.backup.BackupZip.stageIncomingUri(this@MainActivity, uri)
+                withContext(Dispatchers.Main) {
+                    pendingRestoreUri = staged
+                }
+            }
+        }
     }
 
     private fun handleInternalTabIntent(intent: android.content.Intent?) {
@@ -425,8 +433,37 @@ class MainActivity : ComponentActivity() {
         )
 
         if (ungrantedPermissions.isNotEmpty()) {
-            systemPermissionsLauncher.launch(ungrantedPermissions.toTypedArray())
+            val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
+            val alreadyPrompted = prefs.getStringSet(PREF_PROMPTED_PERMISSIONS, emptySet()).orEmpty()
+            val notYetPrompted = ungrantedPermissions.filterNot { it in alreadyPrompted }
+            if (notYetPrompted.isEmpty()) {
+                PlaybackLogger.logEventIfEnabled(
+                    this,
+                    "APP_PERMISSION_PROMPT_SKIPPED",
+                    "미동의 권한은 이미 1회 요청됨 → 시스템 권한 Activity 재실행 생략 ($ungrantedPermissions)"
+                )
+                return
+            }
+            prefs.edit().putStringSet(PREF_PROMPTED_PERMISSIONS, alreadyPrompted + notYetPrompted).apply()
+            systemPermissionsLauncher.launch(notYetPrompted.toTypedArray())
         }
+    }
+
+    private var screenReceiverRegistered = false
+
+    private fun registerScreenStateReceiverIfNeeded() {
+        if (screenReceiverRegistered || isFinishing || isDestroyed) return
+        val screenFilter = android.content.IntentFilter().apply {
+            addAction(Intent.ACTION_SCREEN_ON)
+            addAction(Intent.ACTION_SCREEN_OFF)
+        }
+        registerReceiver(screenStateReceiver, screenFilter)
+        screenReceiverRegistered = true
+    }
+
+    private companion object {
+        const val PREF_PROMPTED_PERMISSIONS = "runtime_permissions_prompted_v1"
+        const val LEARNING_WARMUP_DELAY_MS = 5_000L
     }
 
     fun openPromotedNotificationSettings() {
@@ -561,10 +598,13 @@ class MainActivity : ComponentActivity() {
         if (::vulkanFramePacingController.isInitialized) {
             vulkanFramePacingController.stop()
         }
-        try {
-            unregisterReceiver(screenStateReceiver)
-        } catch (e: Exception) {
-            e.printStackTrace()
+        if (screenReceiverRegistered) {
+            try {
+                unregisterReceiver(screenStateReceiver)
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+            screenReceiverRegistered = false
         }
         PlaybackLogger.logEventIfEnabled(
             this,

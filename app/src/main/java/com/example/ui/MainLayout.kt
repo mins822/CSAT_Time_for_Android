@@ -166,6 +166,28 @@ fun MainLayout(
                 persistentCsatTimerVm.warmUpAfterFirstFrame()
             }
 
+            val activityLogCtx = androidx.compose.ui.platform.LocalContext.current
+            LaunchedEffect(selectedTab, allServicesDestinationKey, selectedSettingsCategoryId, mobileSettingsDetailCategoryId) {
+                val screenLabel = when (selectedTab) {
+                    NavigationViewModel.RESERVATION_TAB_INDEX -> "Reservation"
+                    NavigationViewModel.BELL_TAB_INDEX -> "BellClock"
+                    NavigationViewModel.STOPWATCH_TAB_INDEX -> "Stopwatch"
+                    NavigationViewModel.GROUP_MANAGEMENT_TAB_INDEX -> "GroupManagement"
+                    NavigationViewModel.SOUND_LIBRARY_TAB_INDEX -> "SoundLibrary"
+                    NavigationViewModel.ALL_SERVICES_TAB_INDEX -> {
+                        val dest = allServicesDestinationKey?.takeIf { it.isNotBlank() } ?: "Hub"
+                        if (dest == "SETTINGS") {
+                            val cat = mobileSettingsDetailCategoryId ?: selectedSettingsCategoryId
+                            if (cat.isNullOrBlank()) "AllServices:Settings" else "AllServices:Settings:$cat"
+                        } else {
+                            "AllServices:$dest"
+                        }
+                    }
+                    else -> "Tab$selectedTab"
+                }
+                com.example.alarm.ActivityLogTracker.setCurrentScreen(activityLogCtx, screenLabel)
+            }
+
             ProvideUnifiedViscoelasticEngine {
     val selectedGroupFilter by viewModel.selectedGroupFilter.collectAsStateWithLifecycle()
     val isTestingSound by viewModel.isTestingSound.collectAsStateWithLifecycle()
@@ -1740,21 +1762,32 @@ private fun MainContentScreen(
     }
     var showRestoreSelectionDialog by remember { mutableStateOf(false) }
     var pendingRestoreUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    val restoreStagingScope = rememberCoroutineScope()
+
+    val stageAndOpenRestoreDialog: (android.net.Uri) -> Unit = { incomingUri ->
+        restoreStagingScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+            val staged = com.example.data.backup.BackupZip.stageIncomingUri(localCtx, incomingUri)
+            kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                pendingRestoreUri = staged
+                showRestoreSelectionDialog = true
+            }
+        }
+    }
 
     LaunchedEffect(initialPendingRestoreUri) {
         if (initialPendingRestoreUri != null) {
-            pendingRestoreUri = initialPendingRestoreUri
-            showRestoreSelectionDialog = true
+            val incoming = initialPendingRestoreUri
             onClearPendingRestoreUri()
+            stageAndOpenRestoreDialog(incoming)
         }
     }
 
     val filePickerLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
-        contract = androidx.activity.result.contract.ActivityResultContracts.GetContent()
+        contract = androidx.activity.result.contract.ActivityResultContracts.OpenDocument()
     ) { uri ->
-        if (uri != null) {
-            pendingRestoreUri = uri as? android.net.Uri
-            showRestoreSelectionDialog = true
+        val picked = uri as? android.net.Uri
+        if (picked != null) {
+            stageAndOpenRestoreDialog(picked)
         }
     }
     val folderImportLauncher = androidx.activity.compose.rememberLauncherForActivityResult(
@@ -2036,10 +2069,9 @@ private fun MainContentScreen(
                         android.widget.Toast.makeText(localCtx, msg, android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
-                onImportBackup = { filePickerLauncher.launch("*/*") },
+                onImportBackup = { filePickerLauncher.launch(arrayOf("*/*")) },
                 onRestoreFileSelected = { uri ->
-                    pendingRestoreUri = uri
-                    showRestoreSelectionDialog = true
+                    stageAndOpenRestoreDialog(uri)
                 },
                 themeMode = themeMode,
                 onThemeModeSelected = { viewModel.setThemeMode(it) },
@@ -2137,8 +2169,12 @@ private fun MainContentScreen(
                 pendingRestoreUri = null
             },
             onDismiss = {
+                val toRelease = pendingRestoreUri
                 showRestoreSelectionDialog = false
                 pendingRestoreUri = null
+                restoreStagingScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    com.example.data.backup.BackupZip.releaseStagedIncomingUri(localCtx, toRelease)
+                }
             }
         )
     }

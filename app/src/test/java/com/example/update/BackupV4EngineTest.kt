@@ -411,4 +411,242 @@ class BackupV4EngineTest {
         assertEquals("dark", timerPrefs.getString("themePref", null))
         assertEquals(0.9f, timerPrefs.getFloat("bellVolume", -1f), 0.001f)
     }
+
+    @Test
+    fun exportV4_writesAudioListJson_andPartialReservationsExportBundlesReferencedCustomAudio() = runBlocking {
+        val audioDir = AppStorageManager.getManagedAudioDir(context)
+        val audioFile = File(audioDir, "morning_bell.m4a").apply { writeBytes("M4A_PAYLOAD_777".toByteArray()) }
+
+        val soundId = db.soundDao().insertCustomSound(
+            CustomSound(name = "아침 예비령", uriPath = audioFile.name, isBuiltIn = false, durationSeconds = 12)
+        )
+        db.soundDao().insertSchedule(
+            SoundSchedule(
+                title = "아침 타종",
+                hour = 8,
+                minute = 10,
+                soundUri = audioFile.absolutePath,
+                soundTitle = "아침 예비령",
+                reservationType = "SOUND"
+            )
+        )
+
+        // 1) 전체 내보내기 시 audio_list.json 및 manifest.files 상세 메타 검증
+        val fullZip = tempFolder.newFile("full_with_audio_list.zip")
+        val fullExp = BackupExporter.exportToFile(context, db, fullZip)
+        assertTrue(fullExp.isSuccess)
+        ZipFile(fullZip).use { zf ->
+            val audioListEntry = zf.getEntry(BackupFormatConstants.AUDIO_LIST_ENTRY)
+            assertNotNull("audio_list.json must be written when audio is exported", audioListEntry)
+            val audioList = JsonDataCodec.decodeAudioList(zf.getInputStream(audioListEntry).readBytes())
+            assertNotNull(audioList)
+            assertEquals(1, audioList!!.count)
+            assertEquals(soundId, audioList.items.first().soundId)
+            assertEquals("아침 예비령", audioList.items.first().name)
+            assertEquals("files/audio/morning_bell.m4a", audioList.items.first().zipPath)
+        }
+
+        // 2) 예약(reservations) 단독 내보내기 시에도 참조된 로컬 음원이 files/audio/ + audio_list.json에 자동 포함되고 복원 시 유지되는지 검증
+        val partialZip = tempFolder.newFile("partial_reservations_only.zip")
+        val partialExp = BackupExporter.exportToFile(
+            context = context,
+            db = db,
+            outputFile = partialZip,
+            selectedDomains = setOf(ReservationsDomain.ID)
+        )
+        assertTrue(partialExp.isSuccess)
+
+        // 로컬 음원과 DB를 모두 비운 뒤 예약 단독 백업 복원
+        audioFile.delete()
+        db.soundDao().deleteAllSchedules()
+        db.soundDao().deleteCustomSoundsByIds(listOf(soundId))
+
+        val partialRes = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = partialZip,
+            selectedDomains = setOf(ReservationsDomain.ID),
+            skipSafetyBackup = true
+        )
+        assertTrue(partialRes.isSuccess)
+        val restoredSchedule = db.soundDao().getAllSchedulesSync().first()
+        assertEquals("morning_bell.m4a", restoredSchedule.soundUri)
+        assertTrue("Audio file must be restored to managed audio dir", File(audioDir, "morning_bell.m4a").exists())
+    }
+
+    @Test
+    fun standaloneJsonFiles_domainEnvelopeLegacyBackupAndBellSettings_allPeekAndRestore() = runBlocking {
+        // 1) v4 단일 도메인 JSON 파일 (.json)
+        val domainJsonFile = tempFolder.newFile("single_domain.json")
+        domainJsonFile.writeBytes(
+            JsonDataCodec.encodeEnvelopeBytes(
+                domainId = PlannerDayDomain.ID,
+                schemaVersion = 1,
+                exportedAt = "2026-12-23T15:00:00+09:00",
+                count = 1,
+                data = JsonDataCodec.parseText("""[{"year":2026,"month":12,"day":23,"planIndex":0,"memo":"단독JSON복원"}]""")
+            )
+        )
+        val domainPreview = BackupRestorer.peekFile(domainJsonFile)
+        assertEquals(BackupIntegrityStatus.VERIFIED, domainPreview.integrityStatus)
+        val domainRes = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = domainJsonFile,
+            selectedDomains = setOf(PlannerDayDomain.ID),
+            skipSafetyBackup = true
+        )
+        assertTrue(domainRes.isSuccess)
+        assertEquals("단독JSON복원", db.dailyPlanDao().getAllOnce().first().memo)
+
+        // 2) 구버전 통합 BackupData 단독 .json (인라인 learningData 포함)
+        val legacyJsonFile = tempFolder.newFile("legacy_standalone.json")
+        legacyJsonFile.writeText(
+            """
+            {
+              "version": 4,
+              "groups": [{"id": 7, "name": "JSON그룹"}],
+              "schedules": [{"id": 9, "groupId": 7, "title": "JSON알람", "hour": 6, "minute": 30, "soundUri": "builtin_chime"}],
+              "learningData": {
+                "subjects": [{"id": "kor_1", "areaId": "KOREAN", "name": "화법과 작문"}]
+              }
+            }
+            """.trimIndent(),
+            Charsets.UTF_8
+        )
+        val legacyPreview = BackupRestorer.peekFile(legacyJsonFile)
+        assertTrue(legacyPreview.isLegacy)
+        val legacyRes = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = legacyJsonFile,
+            selectedDomains = setOf(
+                ReservationGroupsDomain.ID,
+                ReservationsDomain.ID,
+                com.example.data.backup.domains.SubjectsDomain.ID
+            ),
+            skipSafetyBackup = true
+        )
+        assertTrue(legacyRes.isSuccess)
+        assertEquals("JSON그룹", db.soundDao().getAllGroupsSync().first().name)
+        assertEquals("화법과 작문", db.subjectManagementDao().getAllSubjectsOnce().first().name)
+
+        // 3) 타종 관리 내보내기 단독 JSON (csat_bell_settings.json)
+        val bellJsonFile = tempFolder.newFile("csat_bell_settings.json")
+        bellJsonFile.writeText(
+            """
+            {
+              "exportedAt": "2026-12-23T15:00:00+09:00",
+              "customConfig": {"selectedIds": ["003", "005"], "intervalSecMap": {}, "mutedIds": []},
+              "bookmarks": [],
+              "bookmarkFolders": [],
+              "themePref": "sepia",
+              "bellVolume": 0.8,
+              "englishVolume": 0.7
+            }
+            """.trimIndent(),
+            Charsets.UTF_8
+        )
+        val bellPreview = BackupRestorer.peekFile(bellJsonFile)
+        assertEquals(BackupIntegrityStatus.VERIFIED, bellPreview.integrityStatus)
+        val bellRes = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = bellJsonFile,
+            selectedDomains = setOf(TimerSettingsDomain.ID),
+            skipSafetyBackup = true
+        )
+        assertTrue(bellRes.isSuccess)
+        val timerPrefs = context.getSharedPreferences(CsatTimerViewModel.PREFS_NAME, Context.MODE_PRIVATE)
+        assertEquals("sepia", timerPrefs.getString("themePref", null))
+    }
+
+    @Test
+    fun nestedRezippedFolder_manifestlessDomainsZip_cp949KoreanAudio_andOrphanStudyPlanItem_allSucceed() = runBlocking {
+        // 1) 압축 해제 후 상위 폴더째 재압축된 ZIP + 매니페스트 누락 상태 복원 검증
+        val nestedZip = tempFolder.newFile("rezipped_folder.zip")
+        val planDataJson = """
+            {
+              "study_plans": [
+                {"id": "plan_valid", "title": "미적분 기출", "subjectId": "math_calc", "plannedDurationMinutes": 50, "plannedAmount": 10}
+              ],
+              "study_plan_items": [
+                {"id": "orphan_item_99", "planId": "non_existent_plan", "subjectId": "math_calc", "targetAmount": 5}
+              ]
+            }
+        """.trimIndent()
+        val envBytes = JsonDataCodec.encodeEnvelopeBytes(
+            domainId = com.example.data.backup.domains.StudyPlansDomain.ID,
+            schemaVersion = 1,
+            exportedAt = "2026-12-23T15:10:00+09:00",
+            count = 2,
+            data = JsonDataCodec.parseText(planDataJson)
+        )
+        ZipOutputStream(FileOutputStream(nestedZip)).use { zos ->
+            zos.putNextEntry(ZipEntry("MyUnzippedFolder/domains/study_plans.json"))
+            zos.write(envBytes)
+            zos.closeEntry()
+        }
+
+        val nestedPreview = BackupRestorer.peekFile(nestedZip)
+        assertEquals(BackupIntegrityStatus.NO_MANIFEST, nestedPreview.integrityStatus)
+        assertEquals(1, nestedPreview.domainSummaries[com.example.data.backup.domains.StudyPlansDomain.ID]?.itemCount)
+
+        val nestedRes = BackupRestorer.restoreFromFile(
+            context = context,
+            db = db,
+            file = nestedZip,
+            selectedDomains = setOf(com.example.data.backup.domains.StudyPlansDomain.ID),
+            skipSafetyBackup = true
+        )
+        assertTrue("Orphan study_plan_item must not crash FK transaction", nestedRes.isSuccess)
+        assertEquals(1, db.subjectManagementDao().getAllStudyPlansOnce().size)
+        // 단일 연결 구버전 plan_valid에 대해 기본 세부 항목 item_plan_valid가 자동 생성되고 고아 항목은 격리됨
+        val restoredItems = db.subjectManagementDao().getAllStudyPlanItemsOnce()
+        assertEquals(1, restoredItems.size)
+        assertEquals("item_plan_valid", restoredItems.first().id)
+        assertTrue(db.subjectManagementDao().getAllQuarantinesOnce().any { it.sourceId == "orphan_item_99" })
+
+        // 2) Windows/구버전 CP949(MS949) 한글 파일명 ZIP + sound.name 기반 음원 매칭 검증
+        val cp949Charset = runCatching { java.nio.charset.Charset.forName("MS949") }.getOrNull()
+        if (cp949Charset != null) {
+            val cp949Zip = tempFolder.newFile("cp949_korean_audio.zip")
+            ZipOutputStream(FileOutputStream(cp949Zip), cp949Charset).use { zos ->
+                zos.putNextEntry(ZipEntry("alarms_backup.json"))
+                zos.write(
+                    """
+                    {
+                      "version": 3,
+                      "customSounds": [
+                        {"id": 55, "name": "수능예비령벨", "uriPath": "content://media/external/audio/media/999", "isBuiltIn": false}
+                      ],
+                      "schedules": [
+                        {"id": 1, "title": "한글음원알람", "hour": 8, "minute": 5, "soundUri": "수능예비령벨.mp3", "soundTitle": "수능예비령벨"}
+                      ]
+                    }
+                    """.trimIndent().toByteArray(Charsets.UTF_8)
+                )
+                zos.closeEntry()
+
+                zos.putNextEntry(ZipEntry("수능예비령벨.mp3"))
+                zos.write("KOREAN_CP949_AUDIO_BYTES".toByteArray())
+                zos.closeEntry()
+            }
+
+            val cp949Preview = BackupRestorer.peekFile(cp949Zip)
+            assertTrue(cp949Preview.isLegacy)
+            val cp949Res = BackupRestorer.restoreFromFile(
+                context = context,
+                db = db,
+                file = cp949Zip,
+                selectedDomains = setOf(SoundLibraryDomain.ID, ReservationsDomain.ID),
+                skipSafetyBackup = true
+            )
+            assertTrue(cp949Res.isSuccess)
+            val restoredUserSounds = db.soundDao().getAllCustomSoundsSync().filter(SoundLibraryDomain::isUserAdded)
+            assertEquals(1, restoredUserSounds.size)
+            assertEquals("수능예비령벨.mp3", restoredUserSounds.first().uriPath)
+            assertEquals("수능예비령벨.mp3", db.soundDao().getAllSchedulesSync().first().soundUri)
+        }
+    }
 }

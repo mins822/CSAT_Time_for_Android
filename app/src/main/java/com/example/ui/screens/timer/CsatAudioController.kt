@@ -83,12 +83,18 @@ class CsatAudioController(
          * 비압축 FD 직접 연결을 우선 시도하고, 기기/압축 환경에 따라 openFd 예외 발생 시 캐시 파일로 폴백합니다.
          */
         fun openAssetPathIntoPlayer(context: Context, player: MediaPlayer, assetPath: String): Boolean {
+            val startMs = android.os.SystemClock.elapsedRealtime()
             val cleanPath = assetPath.removePrefix("asset:///").removePrefix("file:///android_asset/").trimStart('/')
             if (cleanPath.isEmpty()) return false
 
             val openedDirect = runCatching {
                 context.assets.openFd(cleanPath).use { afd ->
                     player.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                    com.example.alarm.ActivityLogTracker.logFileIo(
+                        context,
+                        "FILE_IO_ASSET_OPEN",
+                        "에셋 직접 FD 열기: $cleanPath (${com.example.alarm.ActivityLogTracker.formatBytes(afd.length)}, ${android.os.SystemClock.elapsedRealtime() - startMs}ms)"
+                    )
                 }
                 true
             }.getOrDefault(false)
@@ -98,7 +104,8 @@ class CsatAudioController(
                 val cacheDir = File(context.cacheDir, "csat_bells_cache").apply { mkdirs() }
                 val safeName = normalizeNfc(cleanPath.substringAfterLast('/'))
                 val cachedFile = File(cacheDir, safeName)
-                if (!cachedFile.exists() || cachedFile.length() == 0L) {
+                val cacheHit = cachedFile.exists() && cachedFile.length() > 0L
+                if (!cacheHit) {
                     context.assets.open(cleanPath).use { input ->
                         FileOutputStream(cachedFile).use { output ->
                             input.copyTo(output)
@@ -106,6 +113,11 @@ class CsatAudioController(
                     }
                 }
                 player.setDataSource(cachedFile.absolutePath)
+                com.example.alarm.ActivityLogTracker.logFileIo(
+                    context,
+                    "FILE_IO_ASSET_CACHE_OPEN",
+                    "에셋 캐시 열기(hit=$cacheHit): $safeName (${com.example.alarm.ActivityLogTracker.formatBytes(cachedFile.length())}, ${android.os.SystemClock.elapsedRealtime() - startMs}ms)"
+                )
                 true
             }.getOrDefault(false)
         }

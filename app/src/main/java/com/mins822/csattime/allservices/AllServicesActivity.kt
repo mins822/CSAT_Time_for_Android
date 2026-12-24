@@ -31,6 +31,7 @@ import com.example.ui.screens.timer.CsatTimerViewModel
 import com.example.ui.viewmodel.NavigationViewModel
 import com.example.ui.viewmodel.SoundViewModel
 import com.example.utils.tr
+import kotlinx.coroutines.launch
 
 /**
  * 전체 서비스(All Services) 독립 실행 Activity.
@@ -96,6 +97,17 @@ class AllServicesActivity : ComponentActivity() {
 
             var pendingRestoreUri by remember { mutableStateOf<Uri?>(null) }
             var showRestoreSelectionDialog by remember { mutableStateOf(false) }
+            val restoreStagingScope = androidx.compose.runtime.rememberCoroutineScope()
+
+            val stageAndOpenRestoreDialog: (Uri) -> Unit = { incomingUri ->
+                restoreStagingScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                    val staged = com.example.data.backup.BackupZip.stageIncomingUri(localCtx, incomingUri)
+                    kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Main) {
+                        pendingRestoreUri = staged
+                        showRestoreSelectionDialog = true
+                    }
+                }
+            }
 
             val audioPickerLauncher = rememberLauncherForActivityResult(
                 contract = ActivityResultContracts.GetMultipleContents()
@@ -140,11 +152,10 @@ class AllServicesActivity : ComponentActivity() {
             }
 
             val filePickerLauncher = rememberLauncherForActivityResult(
-                contract = ActivityResultContracts.GetContent()
+                contract = ActivityResultContracts.OpenDocument()
             ) { uri: Uri? ->
                 if (uri != null) {
-                    pendingRestoreUri = uri
-                    showRestoreSelectionDialog = true
+                    stageAndOpenRestoreDialog(uri)
                 }
             }
 
@@ -245,10 +256,9 @@ class AllServicesActivity : ComponentActivity() {
                                 Toast.makeText(localCtx, msg, Toast.LENGTH_SHORT).show()
                             }
                         },
-                        onImportBackup = { filePickerLauncher.launch("*/*") },
+                        onImportBackup = { filePickerLauncher.launch(arrayOf("*/*")) },
                         onRestoreFileSelected = { uri ->
-                            pendingRestoreUri = uri
-                            showRestoreSelectionDialog = true
+                            stageAndOpenRestoreDialog(uri)
                         },
                         themeMode = themeMode,
                         onThemeModeSelected = { soundViewModel.setThemeMode(it) },
@@ -340,8 +350,12 @@ class AllServicesActivity : ComponentActivity() {
                                 pendingRestoreUri = null
                             },
                             onDismiss = {
+                                val toRelease = pendingRestoreUri
                                 showRestoreSelectionDialog = false
                                 pendingRestoreUri = null
+                                restoreStagingScope.launch(kotlinx.coroutines.Dispatchers.IO) {
+                                    com.example.data.backup.BackupZip.releaseStagedIncomingUri(localCtx, toRelease)
+                                }
                             }
                         )
                     }

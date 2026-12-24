@@ -320,6 +320,24 @@ object DomainRowParsers {
                 cleanMatId == null -> LearningRecordSourceType.DIRECT.name
                 else -> LearningRecordSourceType.MATERIAL_LOG.name
             }
+        val startedAt = o.longOrNull("startedAt")
+        val completedAt = o.longOrNull("completedAt")
+        val createdAt = o.longOrDefault("createdAt", now)
+        val rawLogDate = o.stringOrDefault("logDate", "").trim()
+        val resolvedLogDate = rawLogDate.ifEmpty {
+            val fallbackTs = listOfNotNull(
+                createdAt.takeIf { it > 0L },
+                completedAt?.takeIf { it > 0L },
+                startedAt?.takeIf { it > 0L }
+            ).firstOrNull()
+            if (fallbackTs != null) {
+                java.text.SimpleDateFormat("yyyy-MM-dd", Locale.US).apply {
+                    timeZone = java.util.TimeZone.getTimeZone("Asia/Seoul")
+                }.format(java.util.Date(fallbackTs))
+            } else {
+                ""
+            }
+        }
         return LearningRecordEntity(
             id = id,
             materialId = cleanMatId,
@@ -328,13 +346,13 @@ object DomainRowParsers {
             linkedSubjectIdsCsv = o.stringOrDefault("linkedSubjectIdsCsv", ""),
             linkedMaterialIdsCsv = o.stringOrDefault("linkedMaterialIdsCsv", ""),
             chapterId = o.stringOrNull("chapterId")?.trim()?.takeIf { it.isNotEmpty() },
-            startedAt = o.longOrNull("startedAt"),
-            completedAt = o.longOrNull("completedAt"),
+            startedAt = startedAt,
+            completedAt = completedAt,
             durationSeconds = o.longOrDefault("durationSeconds", 0L).coerceAtLeast(0L),
             amountStudied = o.intOrDefault("amountStudied", 0).coerceAtLeast(0),
             content = o.stringOrNull("content"),
-            createdAt = o.longOrDefault("createdAt", now),
-            logDate = o.stringOrDefault("logDate", ""),
+            createdAt = createdAt,
+            logDate = resolvedLogDate,
             memo = o.stringOrNull("memo"),
             sourceType = sourceType,
             planId = cleanPlanId,

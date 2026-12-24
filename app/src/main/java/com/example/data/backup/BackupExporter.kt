@@ -19,13 +19,15 @@ import java.io.FileInputStream
 import java.io.FileOutputStream
 import java.io.InputStream
 import java.util.Date
+import java.util.Locale
 import java.util.zip.ZipOutputStream
 
 /**
- * Backup Format v4 내보내기 엔진.
+ * Backup Format v4 내보내기 엔진 (업그레이드).
  *
  * - 모든 DB 도메인 읽기는 단일 트랜잭션 스냅샷에서 수행하며 DB를 절대 수정하지 않습니다.
- * - `manifest.json`은 모든 도메인 JSON과 오디오 파일 해시가 확정된 뒤 **마지막**에 기록합니다.
+ * - `domains/<id>.json` (도메인 데이터), `files/audio/<file>` (사용자 음원 파일), `audio_list.json` (음원 파일 매핑 리스트),
+ *   그리고 모든 해시가 확정된 뒤 마지막에 기록하는 `manifest.json`으로 구성됩니다.
  * - 임시 ZIP에 작성 완료 후 목적지(SAF / Downloads / File)로 원자적으로 이동합니다.
  */
 object BackupExporter {
@@ -33,6 +35,7 @@ object BackupExporter {
     private const val MAX_PRE_RESTORE_BACKUPS = 2
     private const val TEMP_DIR = "backup_write_tmp"
     private const val BUFFER_SIZE = 16 * 1024
+    private const val MIN_USABLE_SPACE_FOR_AUDIO_SAFETY_BACKUP = 120L * 1024L * 1024L // 120 MB
 
     suspend fun summarizeAll(
         context: Context,
@@ -58,6 +61,7 @@ object BackupExporter {
         outputFile: File,
         selectedDomains: Set<String> = BackupRegistry.allIds,
         selectedItemKeysByDomain: Map<String, Set<String>?> = emptyMap(),
+        includeAudioFiles: Boolean = true,
         onLog: (suspend (String) -> Unit)? = null
     ): BackupOperationResult = withContext(Dispatchers.IO) {
         val tempDir = File(context.cacheDir, TEMP_DIR).apply { mkdirs() }
@@ -69,8 +73,10 @@ object BackupExporter {
                 tempZip = tempZip,
                 selectedDomains = selectedDomains,
                 selectedItemKeysByDomain = selectedItemKeysByDomain,
+                includeAudioFiles = includeAudioFiles,
                 onLog = onLog
             )
+            if (!buildResult.isSuccess) return@withContext buildResult
             outputFile.parentFile?.mkdirs()
             moveOrCopyAtomically(tempZip, outputFile)
             buildResult.copy(destinationLabel = outputFile.absolutePath)
@@ -93,10 +99,17 @@ object BackupExporter {
         selectedDomains: Set<String> = BackupRegistry.allIds,
         selectedItemKeysByDomain: Map<String, Set<String>?> = emptyMap(),
         archiveFileName: String = BackupZip.buildArchiveFileName(),
+        includeAudioFiles: Boolean = true,
         onLog: (suspend (String) -> Unit)? = null
     ): BackupOperationResult = withContext(Dispatchers.IO) {
+        val startMs = android.os.SystemClock.elapsedRealtime()
         val tempDir = File(context.cacheDir, TEMP_DIR).apply { mkdirs() }
         val tempZip = File(tempDir, "exp_${System.nanoTime()}.zip")
+        com.example.alarm.ActivityLogTracker.logBackup(
+            context,
+            "BACKUP_EXPORT_START",
+            "백업 내보내기 시작: 대상파일=$archiveFileName, 선택도메인=${selectedDomains.size}개(${selectedDomains.sorted().joinToString(",")}), 음원포함=$includeAudioFiles, 사용자폴더=${!customTreeUriStr.isNullOrBlank()}"
+        )
         try {
             val buildResult = buildArchive(
                 context = context,
@@ -104,27 +117,72 @@ object BackupExporter {
                 tempZip = tempZip,
                 selectedDomains = selectedDomains,
                 selectedItemKeysByDomain = selectedItemKeysByDomain,
+                includeAudioFiles = includeAudioFiles,
                 onLog = onLog
             )
-            if (!buildResult.isSuccess) return@withContext buildResult
+            if (!buildResult.isSuccess) {
+                com.example.alarm.ActivityLogTracker.logBackup(
+                    context,
+                    "BACKUP_EXPORT_FAILED",
+                    "백업 아카이브 빌드 실패 (${android.os.SystemClock.elapsedRealtime() - startMs}ms): ${buildResult.errorMessage}"
+                )
+                return@withContext buildResult
+            }
 
             onLog?.invoke("백업 파일을 저장하는 중...")
+            val extraWarnings = mutableListOf<BackupWarning>()
             val savedLabel = writeTempZipToDestination(
                 context = context,
                 tempZip = tempZip,
                 customTreeUriStr = customTreeUriStr,
-                archiveFileName = archiveFileName
-            ) ?: return@withContext BackupOperationResult(
-                isExport = true,
-                status = BackupOperationStatus.FAILED,
-                exportedDomains = buildResult.exportedDomains,
-                warnings = buildResult.warnings,
-                errorMessage = "저장 위치에 파일을 기록할 수 없습니다."
-            )
+                archiveFileName = archiveFileName,
+                onFallbackWarning = { msg ->
+                    extraWarnings.add(
+                        BackupWarning(
+                            code = "EXPORT_FOLDER_FALLBACK",
+                            domain = "export",
+                            message = msg
+                        )
+                    )
+                }
+            ) ?: run {
+                com.example.alarm.ActivityLogTracker.logBackup(
+                    context,
+                    "BACKUP_EXPORT_WRITE_FAILED",
+                    "백업 파일 목적지 저장 실패 (${android.os.SystemClock.elapsedRealtime() - startMs}ms, ZIP크기=${com.example.alarm.ActivityLogTracker.formatBytes(tempZip.length())})"
+                )
+                return@withContext BackupOperationResult(
+                    isExport = true,
+                    status = BackupOperationStatus.FAILED,
+                    exportedDomains = buildResult.exportedDomains,
+                    warnings = buildResult.warnings + extraWarnings,
+                    errorMessage = "저장 위치에 파일을 기록할 수 없습니다."
+                )
+            }
 
+            val allWarnings = buildResult.warnings + extraWarnings
+            val finalStatus = if (allWarnings.isEmpty()) {
+                BackupOperationStatus.SUCCESS
+            } else {
+                BackupOperationStatus.SUCCESS_WITH_WARNINGS
+            }
             onLog?.invoke("백업 저장 완료: $savedLabel")
-            buildResult.copy(destinationLabel = savedLabel)
+            com.example.alarm.ActivityLogTracker.logBackup(
+                context,
+                "BACKUP_EXPORT_COMPLETE",
+                "백업 내보내기 완료 (${android.os.SystemClock.elapsedRealtime() - startMs}ms): 상태=$finalStatus, 크기=${com.example.alarm.ActivityLogTracker.formatBytes(tempZip.length())}, 도메인=${buildResult.exportedDomains.size}개, 경고=${allWarnings.size}건, 경로=$savedLabel"
+            )
+            buildResult.copy(
+                status = finalStatus,
+                warnings = allWarnings,
+                destinationLabel = savedLabel
+            )
         } catch (e: Exception) {
+            com.example.alarm.ActivityLogTracker.logBackup(
+                context,
+                "BACKUP_EXPORT_ERROR",
+                "백업 내보내기 예외 (${android.os.SystemClock.elapsedRealtime() - startMs}ms): ${e.javaClass.simpleName}: ${e.message}"
+            )
             BackupOperationResult(
                 isExport = true,
                 status = BackupOperationStatus.FAILED,
@@ -136,7 +194,8 @@ object BackupExporter {
     }
 
     /**
-     * 복원 직전 전체 v4 안전 백업을 `filesDir/pre_restore/`에 생성하고 최신 2개만 유지합니다.
+     * 복원 직전 v4 안전 백업을 `filesDir/pre_restore/`에 생성하고 최신 2개만 유지합니다.
+     * - 내부 저장소 여유 공간이 부족하거나 음원 포함 백업이 실패하면 자동으로 JSON 전용 경량 안전 백업으로 폴백합니다.
      */
     suspend fun createPreRestoreSafetyBackup(
         context: Context,
@@ -147,14 +206,33 @@ object BackupExporter {
         val fileName = "CSATTime_PreRestore_${JsonDataCodec.nowFileTimestampKst()}.zip"
         val outFile = BackupZip.allocateUniqueDiskFile(dir, fileName)
         onLog?.invoke("복원 전 안전 백업 생성 중...")
-        val result = exportToFile(
+
+        val usableBytes = runCatching { dir.usableSpace }.getOrDefault(Long.MAX_VALUE)
+        val tryWithAudioFirst = usableBytes >= MIN_USABLE_SPACE_FOR_AUDIO_SAFETY_BACKUP
+
+        var result = exportToFile(
             context = context,
             db = db,
             outputFile = outFile,
             selectedDomains = BackupRegistry.allIds,
             selectedItemKeysByDomain = emptyMap(),
+            includeAudioFiles = tryWithAudioFirst,
             onLog = null
         )
+
+        if ((!result.isSuccess || !outFile.exists() || outFile.length() == 0L) && tryWithAudioFirst) {
+            runCatching { outFile.delete() }
+            result = exportToFile(
+                context = context,
+                db = db,
+                outputFile = outFile,
+                selectedDomains = BackupRegistry.allIds,
+                selectedItemKeysByDomain = emptyMap(),
+                includeAudioFiles = false,
+                onLog = null
+            )
+        }
+
         if (!result.isSuccess || !outFile.exists() || outFile.length() == 0L) {
             runCatching { outFile.delete() }
             throw IllegalStateException(result.errorMessage ?: "복원 전 안전 백업 생성 실패")
@@ -179,6 +257,7 @@ object BackupExporter {
         tempZip: File,
         selectedDomains: Set<String>,
         selectedItemKeysByDomain: Map<String, Set<String>?>,
+        includeAudioFiles: Boolean,
         onLog: (suspend (String) -> Unit)?
     ): BackupOperationResult {
         val now = Date()
@@ -197,11 +276,12 @@ object BackupExporter {
             context = context,
             db = db,
             exportedAtIso = exportedAtIso,
+            includeAudioFiles = includeAudioFiles,
             onLog = onLog
         )
 
         val manifestDomains = linkedMapOf<String, BackupManifestDomainEntry>()
-        val manifestFiles = linkedMapOf<String, BackupManifestFileEntry>()
+        val rawWrittenFiles = linkedMapOf<String, Triple<String, String, Long>>() // entryPath -> (ownerDomain, sha256, size)
         val usedAudioNames = linkedSetOf<String>()
         val exportedDomainIds = mutableListOf<String>()
 
@@ -240,19 +320,16 @@ object BackupExporter {
                     ownerDomain: String,
                     openStream: () -> InputStream?
                 ): String? {
+                    if (!ctx.includeAudioFiles) return null
                     val stream = openStream() ?: return null
                     val uniqueName = BackupZip.allocateUniqueEntryFileName(usedAudioNames, rawFileName)
                     val entryPath = "${BackupFormatConstants.FILES_AUDIO_DIR}$uniqueName"
                     return try {
                         val (hash, size) = BackupZip.streamHashedEntry(zos, entryPath, stream)
-                        manifestFiles[entryPath] = BackupManifestFileEntry(
-                            ownerDomain = ownerDomain,
-                            sha256 = hash,
-                            sizeBytes = size
-                        )
+                        rawWrittenFiles[entryPath] = Triple(ownerDomain, hash, size)
                         uniqueName
                     } catch (e: Exception) {
-                        usedAudioNames.remove(uniqueName.lowercase(java.util.Locale.ROOT))
+                        usedAudioNames.remove(uniqueName.lowercase(Locale.ROOT))
                         ctx.addWarning(
                             code = BackupWarning.CODE_AUDIO_COPY_FAILED,
                             domain = ownerDomain,
@@ -277,6 +354,52 @@ object BackupExporter {
                 }
             }
 
+            // manifest.files 및 audio_list.json 구성 (모든 오디오 파일과 메타데이터 리스트 결합)
+            val manifestFiles = linkedMapOf<String, BackupManifestFileEntry>()
+            val audioListItems = mutableListOf<BackupAudioListEntry>()
+
+            rawWrittenFiles.forEach { (entryPath, triple) ->
+                val (ownerDomain, hash, size) = triple
+                val meta = ctx.sharedState.exportedAudioMetaByZipPath[entryPath]
+                val fileName = entryPath.substringAfterLast('/')
+                manifestFiles[entryPath] = BackupManifestFileEntry(
+                    ownerDomain = ownerDomain,
+                    sha256 = hash,
+                    sizeBytes = size,
+                    originalName = meta?.originalUriPath?.substringAfterLast('/')?.substringAfterLast('\\')
+                        ?.ifBlank { fileName } ?: fileName,
+                    soundTitle = meta?.name.orEmpty(),
+                    durationSeconds = meta?.durationSeconds ?: 0
+                )
+                audioListItems.add(
+                    BackupAudioListEntry(
+                        soundId = meta?.soundId ?: 0L,
+                        name = meta?.name?.ifBlank { fileName } ?: fileName,
+                        fileName = fileName,
+                        zipPath = entryPath,
+                        originalUriPath = meta?.originalUriPath?.ifBlank { fileName } ?: fileName,
+                        ownerDomain = ownerDomain,
+                        category = meta?.category?.ifBlank { "SOUND" } ?: "SOUND",
+                        durationSeconds = meta?.durationSeconds ?: 0,
+                        sizeBytes = size,
+                        sha256 = hash
+                    )
+                )
+            }
+
+            // 오디오 파일 또는 음원 도메인이 포함된 경우 명시적 오디오 리스트(audio_list.json) 기록
+            if (audioListItems.isNotEmpty() || ctx.sharedState.exportedSoundDomainIncluded) {
+                val audioListDoc = BackupAudioListDocument(
+                    format = BackupFormatConstants.AUDIO_LIST_FORMAT,
+                    version = 1,
+                    exportedAt = exportedAtIso,
+                    count = audioListItems.size,
+                    items = audioListItems
+                )
+                val audioListBytes = JsonDataCodec.toPrettyJsonBytes(audioListDoc)
+                BackupZip.writeHashedEntry(zos, BackupFormatConstants.AUDIO_LIST_ENTRY, audioListBytes)
+            }
+
             // manifest.json은 모든 해시와 크기가 확정된 마지막에 기록
             val manifest = BackupManifest(
                 format = BackupFormatConstants.BACKUP_FORMAT,
@@ -292,6 +415,18 @@ object BackupExporter {
             val manifestBytes = JsonDataCodec.toPrettyJsonBytes(manifest)
             BackupZip.writeHashedEntry(zos, BackupFormatConstants.MANIFEST_ENTRY, manifestBytes)
             zos.flush()
+
+            val totalAudioBytes = manifestFiles.values.sumOf { it.sizeBytes }
+            val domainSummary = manifestDomains.entries.joinToString(", ") { (id, e) ->
+                "$id=${e.count}건(${com.example.alarm.ActivityLogTracker.formatBytes(e.sizeBytes)})"
+            }
+            com.example.alarm.ActivityLogTracker.logBackup(
+                context,
+                "BACKUP_EXPORT_ARCHIVE_BUILT",
+                "v4 아카이브 구성 완료: ZIP=${com.example.alarm.ActivityLogTracker.formatBytes(tempZip.length())}, " +
+                    "도메인=[$domainSummary], audio_list=${audioListItems.size}건(${com.example.alarm.ActivityLogTracker.formatBytes(totalAudioBytes)}), " +
+                    "경고=${ctx.warnings.size}건"
+            )
         }
 
         val status = if (ctx.warnings.isEmpty()) {
@@ -311,52 +446,102 @@ object BackupExporter {
         context: Context,
         tempZip: File,
         customTreeUriStr: String?,
-        archiveFileName: String
+        archiveFileName: String,
+        onFallbackWarning: ((String) -> Unit)? = null
     ): String? {
-        // 1. 사용자 지정 SAF 폴더 우선
-        if (!customTreeUriStr.isNullOrBlank()) {
-            val saved = runCatching {
-                val treeUri = Uri.parse(customTreeUriStr)
-                val dir = DocumentFile.fromTreeUri(context, treeUri) ?: return@runCatching null
-                val target = dir.createFile("application/zip", archiveFileName) ?: return@runCatching null
-                context.contentResolver.openOutputStream(target.uri)?.use { out ->
-                    FileInputStream(tempZip).use { input ->
-                        input.copyTo(out, BUFFER_SIZE)
-                    }
-                } ?: return@runCatching null
-                archiveFileName
-            }.getOrNull()
-            if (saved != null) return saved
+        val cleanZipName = if (archiveFileName.lowercase(Locale.ROOT).endsWith(".zip")) {
+            archiveFileName
+        } else {
+            "$archiveFileName.zip"
         }
 
-        // 2. Downloads 폴더 (Android 10+ MediaStore)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            return runCatching {
-                val values = ContentValues().apply {
-                    put(MediaStore.Downloads.DISPLAY_NAME, archiveFileName)
-                    put(MediaStore.Downloads.MIME_TYPE, "application/zip")
-                    put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
-                    put(MediaStore.Downloads.IS_PENDING, 1)
-                }
-                val resolver = context.contentResolver
-                val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
-                    ?: return@runCatching null
-                try {
-                    resolver.openOutputStream(uri)?.use { out ->
-                        FileInputStream(tempZip).use { input ->
-                            input.copyTo(out, BUFFER_SIZE)
-                        }
-                    } ?: error("출력 스트림을 열 수 없습니다.")
-                    val complete = ContentValues().apply {
-                        put(MediaStore.Downloads.IS_PENDING, 0)
+        // 1. 사용자 지정 SAF 폴더 우선 (file:// 및 content:// tree URI 모두 지원)
+        if (!customTreeUriStr.isNullOrBlank()) {
+            val saved = runCatching {
+                val parsed = Uri.parse(customTreeUriStr)
+                if (parsed.scheme == "file" && !parsed.path.isNullOrBlank()) {
+                    val f = File(parsed.path!!)
+                    val destFile = if (f.exists() && f.isDirectory || !f.name.contains(".")) {
+                        f.mkdirs()
+                        BackupZip.allocateUniqueDiskFile(f, cleanZipName)
+                    } else {
+                        f.parentFile?.mkdirs()
+                        f
                     }
-                    resolver.update(uri, complete, null, null)
-                    "Downloads/$archiveFileName"
-                } catch (e: Exception) {
-                    runCatching { resolver.delete(uri, null, null) }
-                    throw e
+                    moveOrCopyAtomically(tempZip, destFile)
+                    return@runCatching destFile.absolutePath
                 }
+
+                val dir = DocumentFile.fromTreeUri(context, parsed)
+                    ?.takeIf { it.exists() && it.canWrite() }
+                    ?: return@runCatching null
+
+                // SAF ExternalStorageProvider가 application/zip에 .zip 확장자를 중복 부여하지 않도록 기존 이름 확인
+                var candidateName = cleanZipName
+                val baseNoExt = cleanZipName.removeSuffix(".zip").removeSuffix(".ZIP")
+                var idx = 1
+                while (dir.findFile(candidateName) != null) {
+                    candidateName = "${baseNoExt}_$idx.zip"
+                    idx++
+                }
+
+                val target = dir.createFile("application/zip", candidateName)
+                    ?: dir.createFile("application/octet-stream", candidateName)
+                    ?: return@runCatching null
+
+                var written = 0L
+                context.contentResolver.openOutputStream(target.uri)?.use { out ->
+                    FileInputStream(tempZip).use { input ->
+                        written = input.copyTo(out, BUFFER_SIZE)
+                    }
+                    out.flush()
+                } ?: return@runCatching null
+
+                if (written <= 0L) {
+                    runCatching { target.delete() }
+                    return@runCatching null
+                }
+                target.name ?: candidateName
             }.getOrNull()
+
+            if (saved != null) return saved
+            onFallbackWarning?.invoke("지정한 백업 폴더에 접근할 수 없어 기본 Downloads 폴더에 저장했습니다.")
+        }
+
+        // 2. Downloads 폴더 (Android 10+ MediaStore - 동시간대 중복 이름 자동 회피)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            val baseNoExt = cleanZipName.removeSuffix(".zip").removeSuffix(".ZIP")
+            for (attempt in 0..5) {
+                val candidateName = if (attempt == 0) cleanZipName else "${baseNoExt}_$attempt.zip"
+                val saved = runCatching {
+                    val values = ContentValues().apply {
+                        put(MediaStore.Downloads.DISPLAY_NAME, candidateName)
+                        put(MediaStore.Downloads.MIME_TYPE, "application/zip")
+                        put(MediaStore.Downloads.RELATIVE_PATH, Environment.DIRECTORY_DOWNLOADS)
+                        put(MediaStore.Downloads.IS_PENDING, 1)
+                    }
+                    val resolver = context.contentResolver
+                    val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)
+                        ?: return@runCatching null
+                    try {
+                        resolver.openOutputStream(uri)?.use { out ->
+                            FileInputStream(tempZip).use { input ->
+                                input.copyTo(out, BUFFER_SIZE)
+                            }
+                            out.flush()
+                        } ?: error("출력 스트림을 열 수 없습니다.")
+                        val complete = ContentValues().apply {
+                            put(MediaStore.Downloads.IS_PENDING, 0)
+                        }
+                        resolver.update(uri, complete, null, null)
+                        "Downloads/$candidateName"
+                    } catch (e: Exception) {
+                        runCatching { resolver.delete(uri, null, null) }
+                        throw e
+                    }
+                }.getOrNull()
+                if (saved != null) return saved
+            }
         }
 
         // 3. Android 9 이하 공용 Downloads
@@ -364,7 +549,7 @@ object BackupExporter {
             @Suppress("DEPRECATION")
             val downloadsDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOWNLOADS)
                 .apply { mkdirs() }
-            val dest = BackupZip.allocateUniqueDiskFile(downloadsDir, archiveFileName)
+            val dest = BackupZip.allocateUniqueDiskFile(downloadsDir, cleanZipName)
             moveOrCopyAtomically(tempZip, dest)
             "Downloads/${dest.name}"
         }.getOrNull()

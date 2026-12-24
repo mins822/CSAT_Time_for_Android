@@ -203,6 +203,7 @@ object AppStorageManager {
         displayName: String,
         uriPath: String
     ): ImportAudioResult {
+        val startMs = android.os.SystemClock.elapsedRealtime()
         val targetDir = getManagedAudioDir(context)
         if (isBuiltInOrAssetPath(uriPath)) {
             return ImportAudioResult(storedPath = uriPath, file = null, byteSize = 0L, reusedExisting = true)
@@ -211,12 +212,18 @@ object AppStorageManager {
         // 이미 앱 관리 디렉터리 내부 파일이면 그대로 정규화된 파일명 반환
         val existingManaged = resolveManagedAudioFile(context, uriPath)
         if (existingManaged != null && existingManaged.exists() && existingManaged.isFile) {
-            return ImportAudioResult(
+            val res = ImportAudioResult(
                 storedPath = existingManaged.name,
                 file = existingManaged,
                 byteSize = existingManaged.length(),
                 reusedExisting = true
             )
+            com.example.alarm.ActivityLogTracker.logFileIo(
+                context,
+                "FILE_IO_AUDIO_IMPORT_REUSE",
+                "기존 관리 음원 재사용: ${existingManaged.name} (${com.example.alarm.ActivityLogTracker.formatBytes(res.byteSize)}, ${android.os.SystemClock.elapsedRealtime() - startMs}ms)"
+            )
+            return res
         }
 
         val sanitizedBaseAndExt = resolveCleanFileName(context, displayName, uriPath)
@@ -256,6 +263,11 @@ object AppStorageManager {
             val duplicate = findDuplicateManagedFile(targetDir, tempFile, totalBytes, incomingHash)
             if (duplicate != null) {
                 tempFile.delete()
+                com.example.alarm.ActivityLogTracker.logFileIo(
+                    context,
+                    "FILE_IO_AUDIO_IMPORT_DEDUP",
+                    "동일 해시 음원 중복 방지 재사용: ${duplicate.name} (${com.example.alarm.ActivityLogTracker.formatBytes(duplicate.length())}, ${android.os.SystemClock.elapsedRealtime() - startMs}ms)"
+                )
                 return ImportAudioResult(
                     storedPath = duplicate.name,
                     file = duplicate,
@@ -276,6 +288,11 @@ object AppStorageManager {
             }
 
             if (moved && destFile.exists()) {
+                com.example.alarm.ActivityLogTracker.logFileIo(
+                    context,
+                    "FILE_IO_AUDIO_IMPORT_WRITE",
+                    "음원 파일 복사 저장 완료: ${destFile.name} (${com.example.alarm.ActivityLogTracker.formatBytes(destFile.length())}, ${android.os.SystemClock.elapsedRealtime() - startMs}ms)"
+                )
                 ImportAudioResult(
                     storedPath = destFile.name,
                     file = destFile,
@@ -284,10 +301,20 @@ object AppStorageManager {
                 )
             } else {
                 tempFile.delete()
+                com.example.alarm.ActivityLogTracker.logFileIo(
+                    context,
+                    "FILE_IO_AUDIO_IMPORT_FAILED",
+                    "음원 파일 이동/복사 실패: $displayName (${android.os.SystemClock.elapsedRealtime() - startMs}ms)"
+                )
                 ImportAudioResult(storedPath = uriPath, file = null, byteSize = 0L, reusedExisting = false)
             }
-        } catch (_: Exception) {
+        } catch (e: Exception) {
             runCatching { tempFile.delete() }
+            com.example.alarm.ActivityLogTracker.logFileIo(
+                context,
+                "FILE_IO_AUDIO_IMPORT_ERROR",
+                "음원 파일 가져오기 예외: $displayName (${e.javaClass.simpleName}: ${e.message})"
+            )
             ImportAudioResult(storedPath = uriPath, file = null, byteSize = 0L, reusedExisting = false)
         }
     }
@@ -365,7 +392,13 @@ object AppStorageManager {
             keptBecauseShared = false,
             releasedPersistablePermission = releasedPermission,
             resolvedPath = resolvedPath
-        )
+        ).also { res ->
+            com.example.alarm.ActivityLogTracker.logFileIo(
+                context,
+                "FILE_IO_AUDIO_DELETE",
+                "음원 파일 삭제 결과: deleted=${res.deletedPhysicalFile}, freed=${com.example.alarm.ActivityLogTracker.formatBytes(res.freedBytes)}, target=${resolvedPath?.substringAfterLast(File.separatorChar) ?: targetUriPath}"
+            )
+        }
     }
 
     /**
@@ -413,6 +446,7 @@ object AppStorageManager {
         referencedAudioPaths: Collection<String>,
         referencedImagePaths: Collection<String?>
     ): ManagedStorageSnapshot {
+        val startMs = android.os.SystemClock.elapsedRealtime()
         val audioDir = getManagedAudioDir(context)
         val imageDir = getManagedImageDir(context)
         val logDir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS)
@@ -487,7 +521,18 @@ object AppStorageManager {
             databaseBytes = dbBytes,
             orphanedFileCount = orphanCount,
             orphanedBytes = orphanBytes
-        )
+        ).also { snap ->
+            com.example.alarm.ActivityLogTracker.logFileIo(
+                context,
+                "FILE_IO_STORAGE_SCAN",
+                "저장공간 스캔 완료 (${android.os.SystemClock.elapsedRealtime() - startMs}ms): " +
+                    "음원 ${snap.audioFileCount}개(${com.example.alarm.ActivityLogTracker.formatBytes(snap.audioBytes)}), " +
+                    "이미지 ${snap.imageFileCount}개(${com.example.alarm.ActivityLogTracker.formatBytes(snap.imageBytes)}), " +
+                    "DB ${com.example.alarm.ActivityLogTracker.formatBytes(snap.databaseBytes)}, " +
+                    "로그 ${snap.logFileCount}개(${com.example.alarm.ActivityLogTracker.formatBytes(snap.logBytes)}), " +
+                    "고아 ${snap.orphanedFileCount}개(${com.example.alarm.ActivityLogTracker.formatBytes(snap.orphanedBytes)})"
+            )
+        }
     }
 
     /**

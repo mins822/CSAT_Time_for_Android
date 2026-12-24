@@ -81,6 +81,7 @@ import com.example.data.model.CustomSound
 import com.example.data.model.progress.MaterialType
 import com.example.data.model.progress.ProgressAllDisplayMode
 import com.example.ui.components.ClothLiftShape
+import com.example.ui.findActivity
 import com.example.ui.utils.ViscoelasticAnimatedVisibility
 import com.example.update.PlayUpdateStatus
 import com.example.update.PlayUpdateUiState
@@ -2762,7 +2763,7 @@ fun DragAndDropUploadZone(
                         if (uri != null) {
                             if (uri.scheme == "content") {
                                 try {
-                                    val activity = localContext as? ComponentActivity
+                                    val activity = localContext.findActivity() as? ComponentActivity
                                     val dragPermissions = activity?.requestDragAndDropPermissions(androidEvent)
                                     val inputStream = localContext.contentResolver.openInputStream(uri)
                                     if (inputStream != null) {

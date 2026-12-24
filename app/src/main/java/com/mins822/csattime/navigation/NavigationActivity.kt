@@ -15,12 +15,17 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.lifecycleScope
 import com.example.alarm.AppStateManager
 import com.example.alarm.TimerWakeLockService
+import com.example.data.backup.BackupZip
 import com.example.ui.FeatureActivityHost
 import com.example.ui.features.navigation.NavigationShellHost
 import com.example.ui.viewmodel.SoundViewModel
 import com.example.update.PlayAppUpdateController
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
  * 공통 네비게이션(하단 바 / 사이드바 / 모바일 드로어 / 탭 호스트) 독립 실행 Activity.
@@ -123,12 +128,18 @@ class NavigationActivity : ComponentActivity() {
         }
         val action = sourceIntent.action
         val data = sourceIntent.data
-        if (Intent.ACTION_VIEW == action && data != null) {
-            pendingRestoreUri = data
-        } else if (Intent.ACTION_SEND == action) {
-            val uri = IntentCompat.getParcelableExtra(sourceIntent, Intent.EXTRA_STREAM, Uri::class.java)
-            if (uri != null) {
-                pendingRestoreUri = uri
+        val incomingUri: Uri? = when {
+            Intent.ACTION_VIEW == action && data != null -> data
+            Intent.ACTION_SEND == action ->
+                IntentCompat.getParcelableExtra(sourceIntent, Intent.EXTRA_STREAM, Uri::class.java)
+            else -> null
+        }
+        if (incomingUri != null) {
+            lifecycleScope.launch(Dispatchers.IO) {
+                val staged = BackupZip.stageIncomingUri(this@NavigationActivity, incomingUri)
+                withContext(Dispatchers.Main) {
+                    pendingRestoreUri = staged
+                }
             }
         }
     }

@@ -672,40 +672,40 @@ fun ScheduleManagementStandaloneScreen(
     onOpenReservation: () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val cardShape = remember { RoundedCornerShape(40.dp) }
-    val horizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
-    val activeItem by scheduleViewModel.activeScheduleItem.collectAsStateWithLifecycle()
-
     LaunchedEffect(initialItem) {
         scheduleViewModel.setActiveScheduleItem(initialItem)
     }
 
-    BasePageLayout(horizontalPadding = 0.dp, modifier = modifier.fillMaxSize().testTag("standalone_schedule_management_screen")) {
-        val scrollState = rememberScrollState()
-        BindScrollToClothTracker(scrollState.isScrollInProgress)
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .fadingVerticalScrollEdges(scrollState)
-                .verticalScroll(scrollState)
-                .padding(horizontal = horizontalPadding, vertical = 12.dp)
-        ) {
-            TopSafeZoneSpacer()
-            AllServicesSubDetailHeader(
-                title = activeItem.localizedTitle(),
-                subtitle = activeItem.localizedShortDescription(),
-                icon = activeItem.icon,
-                showBackButton = true,
-                onBack = onBack
-            )
-            Spacer(modifier = Modifier.height(18.dp))
-            ScheduleManagementPlaceholderPane(
-                item = activeItem,
-                cardShape = cardShape,
-                onOpenReservation = onOpenReservation,
-                scheduleViewModel = scheduleViewModel
-            )
-            Spacer(modifier = Modifier.height(36.dp))
-        }
+    when (initialItem) {
+        ScheduleManagementItemId.EXAM_MOCK_SCHEDULE -> ExamScheduleStandaloneScreen(
+            scheduleViewModel = scheduleViewModel,
+            onBack = onBack,
+            onOpenReservation = onOpenReservation,
+            modifier = modifier
+        )
+        ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE -> ClassScheduleStandaloneScreen(
+            scheduleViewModel = scheduleViewModel,
+            onBack = onBack,
+            onOpenReservation = onOpenReservation,
+            modifier = modifier
+        )
+        ScheduleManagementItemId.PERSONAL_SCHEDULE -> PersonalScheduleStandaloneScreen(
+            scheduleViewModel = scheduleViewModel,
+            onBack = onBack,
+            onOpenReservation = onOpenReservation,
+            modifier = modifier
+        )
+        ScheduleManagementItemId.D_DAY -> DdayStandaloneScreen(
+            scheduleViewModel = scheduleViewModel,
+            onBack = onBack,
+            onOpenReservation = onOpenReservation,
+            modifier = modifier
+        )
+        ScheduleManagementItemId.SCHEDULE_ALERTS -> ScheduleNotificationStandaloneScreen(
+            scheduleViewModel = scheduleViewModel,
+            onBack = onBack,
+            onOpenReservation = onOpenReservation,
+            modifier = modifier
+        )
     }
 }

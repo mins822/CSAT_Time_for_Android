@@ -73,9 +73,66 @@ object JsonDataCodec {
     }
 
     fun parseUtf8(bytes: ByteArray): JsonElement {
-        val text = stripBom(bytes.toString(UTF8))
+        val text = decodeTextAutoCharset(bytes)
         return JsonParser.parseString(text)
     }
+
+    fun decodeTextAutoCharset(bytes: ByteArray): String {
+        if (bytes.size >= 3 &&
+            bytes[0] == 0xEF.toByte() &&
+            bytes[1] == 0xBB.toByte() &&
+            bytes[2] == 0xBF.toByte()
+        ) {
+            return String(bytes, 3, bytes.size - 3, UTF8)
+        }
+        if (bytes.size >= 2) {
+            val b0 = bytes[0].toInt() and 0xFF
+            val b1 = bytes[1].toInt() and 0xFF
+            if (b0 == 0xFF && b1 == 0xFE) {
+                return stripBom(String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16LE))
+            }
+            if (b0 == 0xFE && b1 == 0xFF) {
+                return stripBom(String(bytes, 2, bytes.size - 2, StandardCharsets.UTF_16BE))
+            }
+        }
+        return stripBom(bytes.toString(UTF8))
+    }
+
+    fun decodeAudioList(bytes: ByteArray): BackupAudioListDocument? = runCatching {
+        val root = parseUtf8(bytes)
+        if (!root.isJsonObject) return@runCatching null
+        val obj = root.asJsonObject
+        val arr = obj.getAsJsonArray("items") ?: return@runCatching null
+        val items = mutableListOf<BackupAudioListEntry>()
+        arr.forEach { el ->
+            if (!el.isJsonObject) return@forEach
+            val item = el.asJsonObject
+            val fileName = item.stringOrDefault("fileName", "").trim()
+            val zipPath = item.stringOrDefault("zipPath", "").trim()
+            if (fileName.isEmpty() && zipPath.isEmpty()) return@forEach
+            items.add(
+                BackupAudioListEntry(
+                    soundId = item.longOrDefault("soundId", 0L),
+                    name = item.stringOrDefault("name", ""),
+                    fileName = fileName.ifEmpty { zipPath.substringAfterLast('/') },
+                    zipPath = zipPath.ifEmpty { "${BackupFormatConstants.FILES_AUDIO_DIR}$fileName" },
+                    originalUriPath = item.stringOrDefault("originalUriPath", ""),
+                    ownerDomain = item.stringOrDefault("ownerDomain", ""),
+                    category = item.stringOrDefault("category", "SOUND"),
+                    durationSeconds = item.intOrDefault("durationSeconds", 0),
+                    sizeBytes = item.longOrDefault("sizeBytes", 0L),
+                    sha256 = item.stringOrDefault("sha256", "")
+                )
+            )
+        }
+        BackupAudioListDocument(
+            format = obj.stringOrDefault("format", BackupFormatConstants.AUDIO_LIST_FORMAT),
+            version = obj.intOrDefault("version", 1),
+            exportedAt = obj.stringOrDefault("exportedAt", ""),
+            count = items.size,
+            items = items
+        )
+    }.getOrNull()
 
     fun parseText(text: String): JsonElement =
         JsonParser.parseString(stripBom(text))
@@ -168,7 +225,10 @@ object JsonDataCodec {
             filesMap[path] = BackupManifestFileEntry(
                 ownerDomain = f.stringOrNull("ownerDomain").orEmpty(),
                 sha256 = f.stringOrNull("sha256").orEmpty(),
-                sizeBytes = f.longOrDefault("sizeBytes", 0L)
+                sizeBytes = f.longOrDefault("sizeBytes", 0L),
+                originalName = f.stringOrNull("originalName").orEmpty(),
+                soundTitle = f.stringOrNull("soundTitle").orEmpty(),
+                durationSeconds = f.intOrDefault("durationSeconds", 0)
             )
         }
 

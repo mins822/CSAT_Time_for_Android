@@ -8,9 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.FeatureActivityHost
+import com.example.ui.ScheduleActivityEmbedding
 import com.example.ui.features.schedule.ScheduleViewModel
+import com.example.ui.screens.ClassScheduleStandaloneScreen
 import com.example.ui.screens.ScheduleManagementItemId
-import com.example.ui.screens.ScheduleManagementStandaloneScreen
 
 /**
  * 일정 관리 > 수업 및 학원 일정 독립 실행 Activity.
@@ -31,8 +32,7 @@ class ClassScheduleActivity : ComponentActivity() {
                 requires = emptySet(),
                 shaders = setOf(com.example.ui.ShaderKind.AMBIENT, com.example.ui.ShaderKind.CLOTH_LIFT)
             ) {
-                ScheduleManagementStandaloneScreen(
-                    initialItem = ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE,
+                ClassScheduleStandaloneScreen(
                     scheduleViewModel = scheduleViewModel,
                     onBack = { finish() },
                     onOpenReservation = {
@@ -41,5 +41,15 @@ class ClassScheduleActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ScheduleActivityEmbedding.onScheduleActivityResumed(this, ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE)
+    }
+
+    override fun onDestroy() {
+        ScheduleActivityEmbedding.onScheduleActivityDestroyed(this, ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE)
+        super.onDestroy()
     }
 }

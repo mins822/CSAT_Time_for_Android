@@ -61,6 +61,7 @@ fun SoundLibraryStandaloneScreen(
     val customSounds by soundLibraryViewModel.customSounds.collectAsStateWithLifecycle()
     val isTestingSound by soundViewModel.isTestingSound.collectAsStateWithLifecycle()
     val testingSoundUri by soundViewModel.testingSoundUri.collectAsStateWithLifecycle()
+    val backupProgress by soundViewModel.backupProgress.collectAsStateWithLifecycle()
 
     val audioPickerLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.GetMultipleContents()
@@ -120,5 +121,12 @@ fun SoundLibraryStandaloneScreen(
                 }
             }
         )
+
+        backupProgress?.let { progressState ->
+            com.example.ui.components.BackupProgressDialog(
+                state = progressState,
+                onDismiss = { soundViewModel.dismissBackupProgress() }
+            )
+        }
     }
 }

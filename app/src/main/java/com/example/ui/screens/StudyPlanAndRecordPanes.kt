@@ -167,15 +167,13 @@ internal enum class StudyPlanMode(val ko: String, val en: String) {
 /**
  * 학습 관리 > 학습 계획(STUDY_PLAN) 통합 진입 래퍼:
  * - 일일 / 주간 / 연간 3탭으로 구성되며 기본 활성 탭은 일일(DAY)입니다.
- * - 상단 공통 영역에서 과목 관리 · 진도 관리 · 학습 기록 바로가기를 모든 탭에서 즉시 열 수 있습니다.
  */
-@OptIn(ExperimentalLayoutApi::class)
 @Composable
 internal fun StudyPlanPane(
     @Suppress("UNUSED_PARAMETER") cardShape: Shape,
     contentHorizontalPadding: Dp = 0.dp,
-    onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,
-    onOpenProgressManagement: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenSubjectManagement: ((subjectId: String?) -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenProgressManagement: (() -> Unit)? = null,
     onOpenStudyRecords: (() -> Unit)? = null,
     onOpenYearPlanner: (() -> Unit)? = null,
     onOpenWeeklyRoutine: (() -> Unit)? = null,
@@ -266,70 +264,6 @@ internal fun StudyPlanPane(
                                 }
                             )
                         }
-                    }
-                }
-            }
-        }
-
-        // 3개 탭 공통 상단 바로가기 (과목 관리 · 진도 관리 · 학습 기록)
-        if (onOpenSubjectManagement != null || onOpenProgressManagement != null || onOpenStudyRecords != null) {
-            FlowRow(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = contentHorizontalPadding)
-                    .testTag("study_plan_shared_shortcuts"),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                if (onOpenSubjectManagement != null) {
-                    OutlinedButton(
-                        onClick = { onOpenSubjectManagement(null) },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("study_plan_shortcut_subjects")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.MenuBook,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("과목 관리", "Subjects"), maxLines = 1)
-                    }
-                }
-                if (onOpenProgressManagement != null) {
-                    OutlinedButton(
-                        onClick = onOpenProgressManagement,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("study_plan_shortcut_progress")
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Filled.TrendingUp,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("진도 관리", "Progress"), maxLines = 1)
-                    }
-                }
-                if (onOpenStudyRecords != null) {
-                    OutlinedButton(
-                        onClick = onOpenStudyRecords,
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .heightIn(min = 48.dp)
-                            .testTag("study_plan_shortcut_records")
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Timer,
-                            contentDescription = null,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("학습 기록", "Study Records"), maxLines = 1)
                     }
                 }
             }

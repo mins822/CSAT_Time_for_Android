@@ -4,6 +4,7 @@ import android.content.Context
 import com.example.data.backup.BackupCategory
 import com.example.data.backup.BackupContext
 import com.example.data.backup.BackupDomain
+import com.example.data.backup.BackupWarning
 import com.example.data.backup.DomainReader
 import com.example.data.backup.DomainResult
 import com.example.data.backup.DomainSummary
@@ -13,6 +14,7 @@ import com.example.data.backup.LocalizedText
 import com.example.data.backup.RestoreContext
 import com.example.data.backup.RestoreMode
 import com.example.data.backup.Selection
+import com.example.data.local.LegacyProgressImporter
 import com.example.data.model.planner.AnnualStudyMilestoneEntity
 import com.example.data.model.planner.AnnualStudyPlanEntity
 import com.example.data.model.planner.DailyPlanEntity
@@ -24,6 +26,8 @@ import com.example.data.model.subject.LearningMaterialRelationEntity
 import com.example.data.model.subject.LearningRecordEntity
 import com.example.data.model.subject.LearningRecordSubjectEntity
 import com.example.data.model.subject.MigrationQuarantineEntity
+import com.example.data.model.subject.MigrationStateEntity
+import com.example.data.model.subject.MigrationStateStatus
 import com.example.data.model.subject.StudyAppEntity
 import com.example.data.model.subject.StudyPlanEntity
 import com.example.data.model.subject.StudyPlanItemEntity
@@ -43,12 +47,23 @@ private fun <T> encodeArray(items: List<T>): JsonArray = JsonArray().apply {
 private fun JsonObject.tableArray(tableName: String): JsonArray? =
     get(tableName)?.takeIf { it.isJsonArray }?.asJsonArray
 
-private fun markLearningMigrationDone(context: Context) {
+private suspend fun markLearningMigrationDone(ctx: RestoreContext) {
+    val now = System.currentTimeMillis()
     runCatching {
-        context.getSharedPreferences("learning_migration_prefs", Context.MODE_PRIVATE)
+        ctx.context.getSharedPreferences("learning_migration_prefs", Context.MODE_PRIVATE)
             .edit()
             .putBoolean("progress_json_v2_migrated_to_room", true)
             .apply()
+    }
+    runCatching {
+        ctx.subjectDao.upsertMigrationState(
+            MigrationStateEntity(
+                key = LegacyProgressImporter.MIGRATION_KEY_PROGRESS_V2,
+                status = MigrationStateStatus.COMPLETED,
+                detailsJson = """{"source":"backup_restore"}""",
+                updatedAt = now
+            )
+        )
     }
 }
 
@@ -144,7 +159,7 @@ class SubjectsDomain : BackupDomain {
     }
 
     override suspend fun afterRestore(ctx: RestoreContext) {
-        markLearningMigrationDone(ctx.context)
+        markLearningMigrationDone(ctx)
         reloadProgressRepository(ctx.context)
     }
 
@@ -221,7 +236,7 @@ class MaterialsDomain : BackupDomain {
     }
 
     override suspend fun afterRestore(ctx: RestoreContext) {
-        markLearningMigrationDone(ctx.context)
+        markLearningMigrationDone(ctx)
         reloadProgressRepository(ctx.context)
     }
 
@@ -280,23 +295,110 @@ class StudyPlansDomain : BackupDomain {
             ?: return DomainResult(domainId = id)
         val now = System.currentTimeMillis()
         val plans = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_PLANS)) { DomainRowParsers.parseStudyPlan(it, now) }
-        val items = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_PLAN_ITEMS)) { DomainRowParsers.parseStudyPlanItem(it) }
+        val rawItems = DomainRowParsers.parseTypedList(obj.tableArray(TABLE_PLAN_ITEMS)) { DomainRowParsers.parseStudyPlanItem(it) }
+        val warnings = mutableListOf<BackupWarning>()
+        var skipped = 0
+
+        val preservedLocalItems = if (mode == RestoreMode.MERGE && plans.isNotEmpty()) {
+            val incomingPlanIds = plans.mapTo(hashSetOf()) { it.id }
+            ctx.subjectDao.getAllStudyPlanItemsOnce().filter { it.planId in incomingPlanIds }
+        } else {
+            emptyList()
+        }
 
         if (mode == RestoreMode.REPLACE) {
             ctx.subjectDao.deleteAllStudyPlanItems()
             ctx.subjectDao.deleteAllStudyPlans()
         }
-        if (plans.isNotEmpty()) ctx.subjectDao.upsertStudyPlans(plans)
-        if (items.isNotEmpty()) ctx.subjectDao.upsertStudyPlanItems(items)
+
+        val validPlanIds = mutableSetOf<String>()
+        if (plans.isNotEmpty()) {
+            ctx.subjectDao.upsertStudyPlans(plans)
+            plans.forEach { validPlanIds.add(it.id) }
+        }
+        if (mode == RestoreMode.MERGE) {
+            ctx.subjectDao.getAllStudyPlansOnce().forEach { validPlanIds.add(it.id) }
+        }
+
+        // FK(StudyPlanItemEntity -> StudyPlanEntity) 위반 방지를 위해 부모 계획이 없는 고아 항목은 격리 및 건너뜀
+        val validItems = mutableListOf<StudyPlanItemEntity>()
+        val orphanQuarantines = mutableListOf<MigrationQuarantineEntity>()
+        rawItems.forEach { item ->
+            if (item.planId in validPlanIds) {
+                validItems.add(item)
+            } else {
+                skipped++
+                warnings.add(
+                    BackupWarning(
+                        code = BackupWarning.CODE_INVALID_ROW_SKIPPED,
+                        domain = id,
+                        itemName = item.id,
+                        message = "상위 학습 계획(${item.planId})이 없는 세부 항목을 격리 보관 후 건너뜀"
+                    )
+                )
+                orphanQuarantines.add(
+                    MigrationQuarantineEntity(
+                        id = "backup_orphan_plan_item_${item.id}",
+                        migrationKey = "backup_restore",
+                        sourceType = "BACKUP_STUDY_PLAN_ITEM",
+                        sourceId = item.id,
+                        sourcePayload = JsonDataCodec.gson.toJson(item),
+                        errorCode = "ORPHAN_REFERENCE",
+                        errorMessage = "StudyPlanItem '${item.id}' references missing planId '${item.planId}'",
+                        createdAt = now
+                    )
+                )
+            }
+        }
+        if (orphanQuarantines.isNotEmpty()) {
+            ctx.subjectDao.upsertQuarantines(orphanQuarantines)
+        }
+
+        // 구버전(단일 연결 study_plans) 백업에서 세부 항목이 없을 경우 기본 항목 자동 생성
+        val coveredPlanIds = validItems.mapTo(hashSetOf()) { it.planId }
+        plans.forEach { plan ->
+            val hasSingleLink = plan.subjectId != null || plan.materialId != null || plan.chapterId != null
+            if (hasSingleLink && plan.id !in coveredPlanIds) {
+                validItems.add(
+                    StudyPlanItemEntity(
+                        id = "item_${plan.id}",
+                        planId = plan.id,
+                        sortOrder = 0,
+                        subjectId = plan.subjectId,
+                        materialId = plan.materialId,
+                        chapterId = plan.chapterId,
+                        targetAmount = plan.plannedAmount.coerceAtLeast(0),
+                        targetUnit = "COUNT",
+                        plannedDurationMinutes = plan.plannedDurationMinutes.coerceAtLeast(0),
+                        memo = plan.memo
+                    )
+                )
+            }
+        }
+
+        // MERGE 시 부모 REPLACE로 인해 CASCADE 삭제될 수 있는 기존 로컬 세부 항목 복구
+        if (preservedLocalItems.isNotEmpty()) {
+            val incomingItemIds = validItems.mapTo(hashSetOf()) { it.id }
+            val missingPreserved = preservedLocalItems.filter { it.id !in incomingItemIds && it.planId in validPlanIds }
+            if (missingPreserved.isNotEmpty()) {
+                ctx.subjectDao.insertStudyPlanItemsIgnore(missingPreserved)
+            }
+        }
+
+        if (validItems.isNotEmpty()) {
+            ctx.subjectDao.upsertStudyPlanItems(validItems)
+        }
 
         return DomainResult(
             domainId = id,
-            restoredCount = plans.size + items.size
+            restoredCount = plans.size + validItems.size,
+            skippedCount = skipped,
+            warnings = warnings
         )
     }
 
     override suspend fun afterRestore(ctx: RestoreContext) {
-        markLearningMigrationDone(ctx.context)
+        markLearningMigrationDone(ctx)
         reloadProgressRepository(ctx.context)
     }
 
@@ -384,7 +486,7 @@ class StudyRecordsDomain : BackupDomain {
     }
 
     override suspend fun afterRestore(ctx: RestoreContext) {
-        markLearningMigrationDone(ctx.context)
+        markLearningMigrationDone(ctx)
         reloadProgressRepository(ctx.context)
     }
 
@@ -484,6 +586,13 @@ class PlannerYearDomain : BackupDomain {
             else -> return DomainResult(domainId = id)
         }
 
+        val preservedLocalMilestones = if (mode == RestoreMode.MERGE && plans.isNotEmpty()) {
+            val incomingPlanIds = plans.mapTo(hashSetOf()) { it.id }
+            ctx.annualStudyPlanDao.getAllMilestonesOnce().filter { it.planId in incomingPlanIds }
+        } else {
+            emptyList()
+        }
+
         if (mode == RestoreMode.REPLACE) {
             ctx.annualStudyPlanDao.deleteAllMilestones()
             ctx.annualStudyPlanDao.deleteAllPlans()
@@ -502,6 +611,13 @@ class PlannerYearDomain : BackupDomain {
             ctx.annualStudyPlanDao.getAllPlansOnce().forEach { validPlanIds.add(it.id) }
         }
         val validMilestones = milestones.filter { it.planId in validPlanIds }
+        if (preservedLocalMilestones.isNotEmpty()) {
+            val incomingMilestoneIds = validMilestones.mapTo(hashSetOf()) { it.id }
+            val toKeep = preservedLocalMilestones.filter { it.id !in incomingMilestoneIds && it.planId in validPlanIds }
+            if (toKeep.isNotEmpty()) {
+                ctx.annualStudyPlanDao.upsertMilestones(toKeep)
+            }
+        }
         if (validMilestones.isNotEmpty()) {
             ctx.annualStudyPlanDao.upsertMilestones(validMilestones)
         }

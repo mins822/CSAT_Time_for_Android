@@ -43,10 +43,12 @@ import androidx.compose.material.icons.filled.Today
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -108,7 +110,7 @@ private data class PendingWeeklyApplyConflict(
 internal fun WeeklyRoutinePane(
     contentHorizontalPadding: Dp = 0.dp,
     onOpenDayPlanner: ((PlannerDate) -> Unit)? = null,
-    onOpenStandalone: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenStandalone: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -158,6 +160,12 @@ internal fun WeeklyRoutinePane(
     var showEditor by remember { mutableStateOf(false) }
     var editingItem by remember { mutableStateOf<WeeklyRoutineItem?>(null) }
     var defaultDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeekIso) }
+    var showTodayRoutinePicker by remember { mutableStateOf(false) }
+
+    val todayRoutines = remember(routinesByDay, today.dayOfWeekIso) {
+        routinesByDay[today.dayOfWeekIso].orEmpty()
+    }
+    val hasTodayRoutine = todayRoutines.isNotEmpty()
 
     var showApplyDateDialog by remember { mutableStateOf(false) }
     var applySourceDayOfWeek by rememberSaveable { mutableIntStateOf(today.dayOfWeekIso) }
@@ -291,15 +299,57 @@ internal fun WeeklyRoutinePane(
                         }
                     }
 
-                    Text(
-                        text = tr(
-                            "등록 루틴 ${routines.size}건",
-                            "${routines.size} routines"
+                    FilledIconButton(
+                        onClick = {
+                            viewModel.clearError()
+                            defaultDayOfWeek = today.dayOfWeekIso
+                            when {
+                                todayRoutines.isEmpty() -> {
+                                    editingItem = null
+                                    showEditor = true
+                                }
+                                todayRoutines.size == 1 -> {
+                                    editingItem = todayRoutines.first()
+                                    showEditor = true
+                                }
+                                else -> {
+                                    showTodayRoutinePicker = true
+                                }
+                            }
+                        },
+                        shape = CircleShape,
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = if (hasTodayRoutine) {
+                                MaterialTheme.colorScheme.secondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (hasTodayRoutine) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
+                            }
                         ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
+                        modifier = Modifier
+                            .size(48.dp)
+                            .testTag(
+                                if (hasTodayRoutine) {
+                                    "weekly_routine_today_edit_btn"
+                                } else {
+                                    "weekly_routine_today_add_btn"
+                                }
+                            )
+                    ) {
+                        Icon(
+                            imageVector = if (hasTodayRoutine) Icons.Default.Edit else Icons.Default.Add,
+                            contentDescription = if (hasTodayRoutine) {
+                                tr("오늘 루틴 수정", "Edit today's routine")
+                            } else {
+                                tr("오늘 일일 계획 추가", "Add today's routine")
+                            },
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
                 }
 
                 Row(
@@ -310,23 +360,6 @@ internal fun WeeklyRoutinePane(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Button(
-                        onClick = {
-                            viewModel.clearError()
-                            editingItem = null
-                            defaultDayOfWeek = today.dayOfWeekIso
-                            showEditor = true
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("weekly_routine_add_btn")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("루틴 추가", "Add Routine"), fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-
                     OutlinedButton(
                         onClick = {
                             applySourceDayOfWeek = today.dayOfWeekIso
@@ -341,40 +374,6 @@ internal fun WeeklyRoutinePane(
                         Icon(Icons.Default.DriveFileMove, contentDescription = null, modifier = Modifier.size(16.dp))
                         Spacer(modifier = Modifier.width(6.dp))
                         Text(tr("날짜에 적용", "Apply to Date"), maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            coroutineScope.launch {
-                                listState.animateScrollToItem(weeklyRoutineTargetIndex(PlannerDate.today()))
-                            }
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("weekly_routine_today_btn")
-                    ) {
-                        Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("오늘", "Today"), maxLines = 1)
-                    }
-
-                    if (onOpenStandalone != null) {
-                        OutlinedButton(
-                            onClick = onOpenStandalone,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("weekly_routine_open_standalone_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("전체 화면", "Full Screen"), maxLines = 1)
-                        }
                     }
                 }
             }
@@ -732,6 +731,111 @@ internal fun WeeklyRoutinePane(
                     ) {
                         Text(tr("대체", "Replace"))
                     }
+                }
+            }
+        )
+    }
+
+    if (showTodayRoutinePicker) {
+        val currentTodayRoutines = routinesByDay[today.dayOfWeekIso].orEmpty()
+        AlertDialog(
+            onDismissRequest = { showTodayRoutinePicker = false },
+            modifier = Modifier.testTag("weekly_routine_today_picker_dialog"),
+            title = {
+                Text(
+                    text = tr("오늘 루틴 수정", "Edit Today's Routine"),
+                    style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Text(
+                        text = tr("수정할 오늘 루틴을 선택하세요.", "Select a routine for today to edit."),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    currentTodayRoutines.forEach { item ->
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .heightIn(min = 48.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable {
+                                    showTodayRoutinePicker = false
+                                    viewModel.clearError()
+                                    editingItem = item
+                                    defaultDayOfWeek = item.dayOfWeek
+                                    showEditor = true
+                                }
+                                .testTag("weekly_routine_today_picker_item_${item.id}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Column(
+                                    modifier = Modifier.weight(1f),
+                                    verticalArrangement = Arrangement.spacedBy(2.dp)
+                                ) {
+                                    Text(
+                                        text = formatRoutineTimeRange(item),
+                                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                    Text(
+                                        text = item.content,
+                                        style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                        color = MaterialTheme.colorScheme.onSurface,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis
+                                    )
+                                }
+                                Icon(
+                                    imageVector = Icons.Default.Edit,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp)
+                                )
+                            }
+                        }
+                    }
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showTodayRoutinePicker = false },
+                    modifier = Modifier.heightIn(min = 48.dp)
+                ) {
+                    Text(tr("취소", "Cancel"))
+                }
+            },
+            confirmButton = {
+                OutlinedButton(
+                    onClick = {
+                        showTodayRoutinePicker = false
+                        viewModel.clearError()
+                        editingItem = null
+                        defaultDayOfWeek = today.dayOfWeekIso
+                        showEditor = true
+                    },
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .testTag("weekly_routine_today_picker_add_new_btn")
+                ) {
+                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(16.dp))
+                    Spacer(modifier = Modifier.width(4.dp))
+                    Text(tr("새 루틴 추가", "Add New"))
                 }
             }
         )

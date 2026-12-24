@@ -389,4 +389,12 @@ fun ReservationStandaloneScreen(
             )
         }
     }
+
+    val backupProgress by soundViewModel.backupProgress.collectAsStateWithLifecycle()
+    backupProgress?.let { progressState ->
+        com.example.ui.components.BackupProgressDialog(
+            state = progressState,
+            onDismiss = { soundViewModel.dismissBackupProgress() }
+        )
+    }
 }

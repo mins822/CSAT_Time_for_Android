@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -63,6 +64,7 @@ import com.example.ui.components.ClothLiftShape
 import com.example.ui.components.ExportDataDialog
 import com.example.ui.components.LiveActivityDiagnosticDialog
 import com.example.ui.components.TopSafeZoneSpacer
+import com.example.ui.components.fadingVerticalScrollEdges
 import com.example.ui.screens.timer.CsatAdaptiveMetrics
 import com.example.ui.screens.timer.CsatInfoModal
 import com.example.ui.screens.timer.CsatPalettes
@@ -557,6 +559,7 @@ fun SettingsScreen(
         }
 
         BasePageLayout(
+            horizontalPadding = 0.dp,
             modifier = Modifier
                 .fillMaxSize()
                 .then(
@@ -567,8 +570,9 @@ fun SettingsScreen(
                     }
                 )
         ) {
+            val screenHorizontalPadding = AppDesignDimensions.ScreenHorizontalPadding
             if (isWideScreen) {
-                // 🖥️ 태블릿 및 폴더블 내부 대화면: 상단 공통 헤더 아래에서 좌측(7대 카테고리)과 우측(하위 세부정보) 수평 라인 1:1 정렬
+                // 🖥️ 태블릿 및 폴더블 내부 대화면: 전체 서비스와 동일한 헤더·좌우 분할(40:60)·여백 기준 1:1 정렬
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
@@ -578,7 +582,7 @@ fun SettingsScreen(
                     SettingsRootHeader(
                         isWideScreen = true,
                         onBackToAllServices = if (hideInlineBackButtons) null else onBackToAllServices,
-                        modifier = Modifier.padding(horizontal = 8.dp)
+                        modifier = Modifier.padding(horizontal = screenHorizontalPadding)
                     )
                     Spacer(modifier = Modifier.height(2.dp))
 
@@ -586,9 +590,9 @@ fun SettingsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .weight(1f),
-                        horizontalArrangement = Arrangement.spacedBy(24.dp)
+                        horizontalArrangement = Arrangement.spacedBy(0.dp)
                     ) {
-                        // 좌측 영역 (상위 영역): 7대 설정 카테고리 목록
+                        // 좌측 영역 (상위 영역): 전체 서비스 목록과 동일한 위치·너비(weight 0.40, 268~420dp, start 24dp / end 12dp)
                         SettingsMasterListPane(
                             categories = visibleCategories,
                             selectedCategory = resolvedWideCategory,
@@ -598,15 +602,17 @@ fun SettingsScreen(
                             onSelectCategory = { cat -> updateSelectedCategory(cat) },
                             onBackToAllServices = if (hideInlineBackButtons) null else onBackToAllServices,
                             cardShape = cardShape,
+                            startContentPadding = screenHorizontalPadding,
+                            endContentPadding = 12.dp,
                             topContentPadding = 24.dp,
                             bottomContentPadding = 44.dp,
                             modifier = Modifier
                                 .weight(0.40f)
-                                .widthIn(min = 268.dp, max = 396.dp)
+                                .widthIn(min = 268.dp, max = 420.dp)
                                 .fillMaxHeight()
                         )
 
-                        // 우측 영역 (하위 영역): 최상단 라인을 좌측 최상단 카드와 1:1 정렬
+                        // 우측 영역 (하위 영역): 전체 서비스 우측 세부 패널과 동일한 시작/끝 여백 정렬
                         Box(
                             modifier = Modifier
                                 .weight(0.60f)
@@ -630,8 +636,14 @@ fun SettingsScreen(
                                     Column(
                                         modifier = Modifier
                                             .fillMaxSize()
+                                            .fadingVerticalScrollEdges(detailScrollState)
                                             .verticalScroll(detailScrollState)
-                                            .padding(start = 8.dp, end = 8.dp, top = 24.dp, bottom = 52.dp)
+                                            .padding(
+                                                start = screenHorizontalPadding,
+                                                end = screenHorizontalPadding,
+                                                top = 24.dp,
+                                                bottom = 52.dp
+                                            )
                                     ) {
                                         SettingsDetailBannerHeader(
                                             category = activeCategory,
@@ -646,7 +658,7 @@ fun SettingsScreen(
                     }
                 }
             } else {
-                // 📱 스마트폰 화면: 단일 영역(Single-Pane) 목록 → 세부정보 전환 구조
+                // 📱 스마트폰 화면: 전체 서비스 목록과 동일한 헤더·카드 좌우/상단 위치 정렬
                 BackHandler(enabled = resolvedMobileDetailCategory != null && !csatState.isBuilderOpen && !csatState.isInfoModalOpen) {
                     updateMobileDetailCategory(null)
                 }
@@ -672,6 +684,8 @@ fun SettingsScreen(
                             onSelectCategory = { cat -> updateMobileDetailCategory(cat) },
                             onBackToAllServices = if (hideInlineBackButtons) null else onBackToAllServices,
                             cardShape = cardShape,
+                            startContentPadding = screenHorizontalPadding,
+                            endContentPadding = screenHorizontalPadding,
                             topContentPadding = 0.dp,
                             bottomContentPadding = AppDesignDimensions.BottomNavContentPadding,
                             modifier = Modifier.fillMaxSize()
@@ -682,8 +696,13 @@ fun SettingsScreen(
                         Column(
                             modifier = Modifier
                                 .fillMaxSize()
+                                .fadingVerticalScrollEdges(mobileDetailScroll)
                                 .verticalScroll(mobileDetailScroll)
-                                .padding(bottom = AppDesignDimensions.BottomNavContentPadding)
+                                .padding(
+                                    start = screenHorizontalPadding,
+                                    end = screenHorizontalPadding,
+                                    bottom = AppDesignDimensions.BottomNavContentPadding
+                                )
                         ) {
                             TopSafeZoneSpacer()
                             Spacer(modifier = Modifier.height(6.dp))
@@ -742,6 +761,11 @@ fun SettingsScreen(
     }
 }
 
+/**
+ * 설정 상단 헤더:
+ * - 모바일·태블릿 모두 [AllServicesHeader]("전체 서비스")와 제목·부제 텍스트의 좌측·상단 위치 및
+ *   48dp 타이틀 행 높이를 1:1로 일치시켜 탭 전환 시 시각적 위치 흔들림을 제거합니다.
+ */
 @Composable
 private fun SettingsRootHeader(
     isWideScreen: Boolean,
@@ -753,50 +777,63 @@ private fun SettingsRootHeader(
     } else {
         tr("원하는 항목을 선택하여 세부 설정을 변경합니다.", "Select a category to adjust its settings.")
     }
-    if (onBackToAllServices == null) {
-        BasePageHeader(
-            title = tr("설정", "Settings"),
-            description = description,
-            modifier = modifier
-        )
-    } else {
-        val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+    val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
+
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(bottom = 12.dp)
+    ) {
         Row(
-            modifier = modifier
+            modifier = Modifier
                 .fillMaxWidth()
-                .padding(bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
+                .heightIn(min = 48.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            FilledTonalIconButton(
-                onClick = onBackToAllServices,
-                colors = IconButtonDefaults.filledTonalIconButtonColors(
-                    containerColor = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF),
-                    contentColor = MaterialTheme.colorScheme.onSurface
+            Text(
+                text = tr("설정", "Settings"),
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    fontWeight = FontWeight.ExtraBold,
+                    fontSize = 28.sp
                 ),
-                modifier = Modifier
-                    .size(48.dp)
-                    .minimumInteractiveComponentSize()
-                    .settingsClothPill(
-                        id = "settings_back_to_all_services_btn",
-                        lift = 0.58f,
-                        shape = ClothLiftShape.Circle
-                    )
-                    .testTag("settings_back_to_all_services_btn")
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Filled.ArrowBack,
-                    contentDescription = tr("전체 서비스로 돌아가기", "Back to All Services")
-                )
-            }
-            Spacer(modifier = Modifier.width(12.dp))
-            BasePageHeader(
-                title = tr("설정", "Settings"),
-                description = description,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(bottom = 0.dp)
+                    .padding(end = 8.dp)
             )
+            if (onBackToAllServices != null) {
+                FilledTonalIconButton(
+                    onClick = onBackToAllServices,
+                    colors = IconButtonDefaults.filledTonalIconButtonColors(
+                        containerColor = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF),
+                        contentColor = MaterialTheme.colorScheme.onSurface
+                    ),
+                    modifier = Modifier
+                        .size(48.dp)
+                        .minimumInteractiveComponentSize()
+                        .settingsClothPill(
+                            id = "settings_back_to_all_services_btn",
+                            lift = 0.58f,
+                            shape = ClothLiftShape.Circle
+                        )
+                        .testTag("settings_back_to_all_services_btn")
+                ) {
+                    Icon(
+                        imageVector = Icons.AutoMirrored.Filled.ArrowBack,
+                        contentDescription = tr("전체 서비스로 돌아가기", "Back to All Services")
+                    )
+                }
+            }
         }
+        Spacer(modifier = Modifier.height(4.dp))
+        Text(
+            text = description,
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -810,6 +847,8 @@ private fun SettingsMasterListPane(
     onSelectCategory: (SettingsCategoryId?) -> Unit,
     onBackToAllServices: (() -> Unit)?,
     cardShape: Shape,
+    startContentPadding: androidx.compose.ui.unit.Dp = AppDesignDimensions.ScreenHorizontalPadding,
+    endContentPadding: androidx.compose.ui.unit.Dp = AppDesignDimensions.ScreenHorizontalPadding,
     topContentPadding: androidx.compose.ui.unit.Dp = 0.dp,
     bottomContentPadding: androidx.compose.ui.unit.Dp,
     modifier: Modifier = Modifier
@@ -821,10 +860,12 @@ private fun SettingsMasterListPane(
 
     LazyColumn(
         state = masterListState,
-        modifier = modifier.testTag("settings_master_list"),
+        modifier = modifier
+            .fadingVerticalScrollEdges(masterListState)
+            .testTag("settings_master_list"),
         contentPadding = PaddingValues(
-            start = if (isTwoPane) 8.dp else 0.dp,
-            end = if (isTwoPane) 8.dp else 0.dp,
+            start = startContentPadding,
+            end = endContentPadding,
             top = topContentPadding,
             bottom = bottomContentPadding
         ),
@@ -837,6 +878,8 @@ private fun SettingsMasterListPane(
                     isWideScreen = false,
                     onBackToAllServices = onBackToAllServices
                 )
+                // AllServicesHubListPane(spacedBy 26dp)와 첫 카드 상단 시작 위치를 1:1 일치시킴 (18 + 8 = 26dp)
+                Spacer(modifier = Modifier.height(8.dp))
             }
         }
 

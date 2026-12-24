@@ -6,9 +6,11 @@ object BackupFormatConstants {
     const val BACKUP_FORMAT = "csat-time.backup"
     const val BACKUP_FORMAT_VERSION = 4
     const val DOMAIN_FORMAT = "csat-time.domain"
+    const val AUDIO_LIST_FORMAT = "csat-time.audio-list"
     const val DOMAINS_DIR = "domains/"
     const val FILES_AUDIO_DIR = "files/audio/"
     const val MANIFEST_ENTRY = "manifest.json"
+    const val AUDIO_LIST_ENTRY = "audio_list.json"
 }
 
 data class BackupManifestDomainEntry(
@@ -22,7 +24,31 @@ data class BackupManifestDomainEntry(
 data class BackupManifestFileEntry(
     val ownerDomain: String = "",
     val sha256: String = "",
-    val sizeBytes: Long = 0L
+    val sizeBytes: Long = 0L,
+    val originalName: String = "",
+    val soundTitle: String = "",
+    val durationSeconds: Int = 0
+)
+
+data class BackupAudioListEntry(
+    val soundId: Long = 0L,
+    val name: String = "",
+    val fileName: String = "",
+    val zipPath: String = "",
+    val originalUriPath: String = "",
+    val ownerDomain: String = "",
+    val category: String = "SOUND",
+    val durationSeconds: Int = 0,
+    val sizeBytes: Long = 0L,
+    val sha256: String = ""
+)
+
+data class BackupAudioListDocument(
+    val format: String = BackupFormatConstants.AUDIO_LIST_FORMAT,
+    val version: Int = 1,
+    val exportedAt: String = "",
+    val count: Int = 0,
+    val items: List<BackupAudioListEntry> = emptyList()
 )
 
 data class BackupManifest(

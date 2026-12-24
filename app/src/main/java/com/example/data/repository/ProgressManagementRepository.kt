@@ -968,7 +968,7 @@ class ProgressManagementRepository(
             var updatedMaterial: LearningMaterialItem? = null
             val updated = _materials.value.map { item ->
                 if (item.id == materialId) {
-                    val nextItem = if (!item.hasMainCountProgress && item.hasSeriesProgress && applyToProgress && safeAmount > 0) {
+                    val nextItem = if ((item.isBookSeasonOnlyProgress || !item.hasMainCountProgress) && item.hasSeriesProgress && applyToProgress && safeAmount > 0) {
                         val cfg = item.seriesConfig!!
                         val mutableSeasons = cfg.seasons.toMutableList()
                         var remaining = safeAmount
@@ -1091,6 +1091,13 @@ class ProgressManagementRepository(
         supportsProblems: Boolean,
         hasSeries: Boolean
     ): Set<QuickProgressTarget> {
+        if (materialType == MaterialType.BOOK && hasSeries) {
+            return if (raw.isEmpty()) {
+                emptySet()
+            } else {
+                setOf(QuickProgressTarget.EPISODE)
+            }
+        }
         return raw.filterTo(linkedSetOf()) { target ->
             when (target) {
                 QuickProgressTarget.MAIN -> hasMain

@@ -38,7 +38,11 @@ class MainApplication : Application(), ComponentCallbacks2 {
     }
 
     override fun onCreate() {
+        com.example.alarm.ActivityLogTracker.markApplicationOnCreateStart()
         super.onCreate()
+
+        // 0-a. 액티비티별 로그 수집기 설치 (로깅 비활성 시 콜백은 플래그 확인 후 즉시 반환)
+        com.example.alarm.ActivityLogTracker.install(this)
 
         // 0. 시작 경로에서 읽는 SharedPreferences 파일의 디스크 로드를 먼저 병렬로 시작합니다.
         //    getSharedPreferences()는 백그라운드 스레드에서 로드를 시작하고 즉시 반환(비차단)하므로,
@@ -49,8 +53,11 @@ class MainApplication : Application(), ComponentCallbacks2 {
         // 1. Initialize PlaybackLogger System Cache & Settings (최소 필수 전역 초기화만 수행)
         PlaybackLogger.initLogger(this)
 
-        // 1-b. 0단계: 공용 DI 컨테이너 객체만 지연 준비 (학습/타이머 IO 초기화는 각 진입점 requires에서 수행)
+        // 1-b. 0단계: 공용 DI 컨테이너 객체만 준비 (Room DB는 최초 접근 시점까지 지연 생성)
         com.example.data.local.AppContainer.get(this)
+
+        // (일정 관리 5개 탭은 전체 서비스 태블릿 2패널 우측에서 학습 관리 4개 탭과 동일하게 즉시 전환되므로
+        //  Application.onCreate에서 WindowManager Activity Embedding 규칙 로딩/IPC를 수행하지 않습니다.)
 
         // 2. Check First Launch vs Subsequent Launch
         val prefs = getSharedPreferences("app_settings", Context.MODE_PRIVATE)
@@ -69,6 +76,14 @@ class MainApplication : Application(), ComponentCallbacks2 {
                 this,
                 "APP_PROCESS_START",
                 "앱 프로세스 실행 (Application onCreate) - 기존 사용자 론칭 (Android SDK: ${Build.VERSION.SDK_INT})"
+            )
+        }
+
+        com.example.alarm.ActivityLogTracker.markApplicationOnCreateEnd()
+        if (PlaybackLogger.isAnyLoggingActive()) {
+            PlaybackLogger.logEventIfEnabled(
+                this,
+                "STARTUP_APPLICATION_ON_CREATE: Application.onCreate 완료"
             )
         }
     }

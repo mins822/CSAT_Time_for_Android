@@ -117,6 +117,8 @@ object PlaybackLogger {
         }
         categoryFlags = nextFlags
 
+        // 액티비티별 On/Off 및 세부 측정 항목 필터 갱신
+        ActivityLogTracker.reloadFromPrefs(prefs, isLoggingEnabled && isLoggingActive)
         val ctx = appContextRef
         if (isLoggingEnabled && isLoggingActive && isCategoryEnabled(LogCategory.ANDROID_LOGCAT) && ctx != null) {
             ensureLogcatCollectorRunning(ctx)
@@ -515,9 +517,11 @@ object PlaybackLogger {
     }
 
     /**
-     * Primary Logging Entrance with Ultra-Fast Zero-Cost Early Bypass and Granular LogCategory Filtering
+     * Primary Logging Entrance with Ultra-Fast Zero-Cost Early Bypass and Granular LogCategory Filtering.
+     *
+     * @param target 이벤트를 귀속시킬 액티비티. null이면 현재 포그라운드 액티비티(없으면 백그라운드)로 귀속됩니다.
      */
-    fun logEventIfEnabled(context: Context, event: String, uri: String? = null) {
+    fun logEventIfEnabled(context: Context, event: String, uri: String? = null, target: ActivityLogTarget? = null) {
         if (!isInitialized) {
             initLogger(context)
         }
@@ -531,6 +535,11 @@ object PlaybackLogger {
             return
         }
 
+        // 액티비티별 필터 (해당 액티비티 또는 세부 측정 항목이 꺼져 있으면 버립니다)
+        val resolvedTarget = ActivityLogTracker.resolveTarget(category, target) ?: return
+        ActivityLogTracker.countAccepted(resolvedTarget)
+        val taggedEvent = "$event ${ActivityLogTracker.tagFor(resolvedTarget)}"
+
         val appContext = context.applicationContext
         if (isCategoryEnabled(LogCategory.ANDROID_LOGCAT)) {
             ensureLogcatCollectorRunning(appContext)
@@ -538,7 +547,7 @@ object PlaybackLogger {
 
         loggerScope.launch {
             if (isLoggingEnabled && isLoggingActive && isCategoryEnabled(category)) {
-                logEvent(appContext, event, uri)
+                logEvent(appContext, taggedEvent, uri)
             }
         }
     }

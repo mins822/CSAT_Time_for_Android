@@ -24,11 +24,13 @@ import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.ArrowForward
 import androidx.compose.material.icons.automirrored.filled.OpenInNew
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.Today
-import androidx.compose.material3.Button
+import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
@@ -83,7 +85,7 @@ private data class AnnualPlanEditorRequest(
 internal fun YearPlannerPane(
     contentHorizontalPadding: Dp = 0.dp,
     onOpenDayPlanner: ((PlannerDate) -> Unit)? = null,
-    onOpenStandalone: (() -> Unit)? = null,
+    @Suppress("UNUSED_PARAMETER") onOpenStandalone: (() -> Unit)? = null,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
@@ -169,12 +171,32 @@ internal fun YearPlannerPane(
         weeklyRoutines.filter { !it.linkedAnnualPlanId.isNullOrBlank() }.groupBy { it.linkedAnnualPlanId!! }
     }
     val annualDateMarkers = remember(selectedYear, annualPlans, annualMilestones, isKo) {
-        buildAnnualCalendarDateMarkers(
+        val base = buildAnnualCalendarDateMarkers(
             year = selectedYear,
             plans = annualPlans,
             milestones = annualMilestones,
             isKo = isKo
         )
+        val official = com.example.data.model.schedule.OfficialExamSchedules.markersForCalendarYear(selectedYear, isKo)
+        if (official.isEmpty()) {
+            base
+        } else {
+            val merged = mutableMapOf<Int, MutableMap<Int, MutableList<String>>>()
+            official.forEach { (m, dayMap) ->
+                val targetDayMap = merged.getOrPut(m) { mutableMapOf() }
+                dayMap.forEach { (d, labels) ->
+                    targetDayMap.getOrPut(d) { mutableListOf() }.addAll(labels)
+                }
+            }
+            base.forEach { (m, dayMap) ->
+                val targetDayMap = merged.getOrPut(m) { mutableMapOf() }
+                dayMap.forEach { (d, labels) ->
+                    val list = targetDayMap.getOrPut(d) { mutableListOf() }
+                    labels.forEach { label -> if (label !in list) list.add(label) }
+                }
+            }
+            merged
+        }
     }
 
     val months = remember { (1..12).toList() }
@@ -280,117 +302,57 @@ internal fun YearPlannerPane(
                         }
                     }
 
-                    Text(
-                        text = tr(
-                            "목표 ${annualGoals.size} · 일정 ${plannerItems.size}",
-                            "${annualGoals.size} goals · ${plannerItems.size} events"
-                        ),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 1
-                    )
-                }
+                    val quickActionDate = if (today.year == selectedYear) {
+                        today
+                    } else {
+                        PlannerDate(selectedYear, 1, 1)
+                    }
+                    val quickActionItem = plansByMonth[quickActionDate.month]?.get(quickActionDate.day)
+                    val hasQuickActionPlan = quickActionItem != null &&
+                        (quickActionItem.hasManualContent || quickActionItem.autoSyncedContent.isNotBlank() || quickActionItem.isEffectiveHighlighted)
 
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(48.dp)
-                        .horizontalScroll(rememberScrollState()),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Button(
+                    FilledIconButton(
                         onClick = {
-                            val targetDate = if (today.year == selectedYear) {
-                                today
-                            } else {
-                                PlannerDate(selectedYear, 1, 1)
-                            }
                             if (onOpenDayPlanner != null) {
-                                onOpenDayPlanner(targetDate)
+                                onOpenDayPlanner(quickActionDate)
                             } else {
                                 viewModel.clearError()
-                                editingDate = targetDate
-                                editingItem = plansByMonth[targetDate.month]?.get(targetDate.day)
+                                editingDate = quickActionDate
+                                editingItem = quickActionItem
                             }
                         },
                         shape = CircleShape,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("year_planner_new_btn")
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("새 일정", "New Plan"), fontWeight = FontWeight.Bold, maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val targetDate = if (today.year == selectedYear) {
-                                today
+                        colors = IconButtonDefaults.filledIconButtonColors(
+                            containerColor = if (hasQuickActionPlan) {
+                                MaterialTheme.colorScheme.secondaryContainer
                             } else {
-                                PlannerDate(selectedYear, 1, 1)
+                                MaterialTheme.colorScheme.primary
+                            },
+                            contentColor = if (hasQuickActionPlan) {
+                                MaterialTheme.colorScheme.onSecondaryContainer
+                            } else {
+                                MaterialTheme.colorScheme.onPrimary
                             }
-                            val existing = plansByMonth[targetDate.month]?.get(targetDate.day)
-                            viewModel.clearError()
-                            editingDate = targetDate
-                            editingItem = existing?.copy(isHighlighted = true) ?: PlannerItem(
-                                year = targetDate.year,
-                                month = targetDate.month,
-                                day = targetDate.day,
-                                content = "",
-                                isHighlighted = true
-                            )
-                        },
-                        shape = CircleShape,
+                        ),
                         modifier = Modifier
-                            .height(48.dp)
-                            .testTag("year_planner_highlight_new_btn")
-                    ) {
-                        Icon(Icons.Default.Star, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("중요 일정", "Key Event"), maxLines = 1)
-                    }
-
-                    OutlinedButton(
-                        onClick = {
-                            val now = PlannerDate.today()
-                            selectedMonthlyTab = now.month
-                            todayScrollTrigger++
-                            if (now.year == selectedYear) {
-                                coroutineScope.launch {
-                                    listState.animateScrollToItem(yearPlannerTargetIndex(selectedYear, now))
+                            .size(48.dp)
+                            .testTag(
+                                if (hasQuickActionPlan) {
+                                    "year_planner_today_edit_btn"
+                                } else {
+                                    "year_planner_today_add_btn"
                                 }
-                            } else {
-                                viewModel.changeYear(now.year)
-                            }
-                        },
-                        shape = CircleShape,
-                        modifier = Modifier
-                            .height(48.dp)
-                            .testTag("year_planner_today_btn")
-                    ) {
-                        Icon(Icons.Default.Today, contentDescription = null, modifier = Modifier.size(16.dp))
-                        Spacer(modifier = Modifier.width(6.dp))
-                        Text(tr("오늘", "Today"), maxLines = 1)
-                    }
-
-                    if (onOpenStandalone != null) {
-                        OutlinedButton(
-                            onClick = onOpenStandalone,
-                            shape = CircleShape,
-                            modifier = Modifier
-                                .height(48.dp)
-                                .testTag("year_planner_open_standalone_btn")
-                        ) {
-                            Icon(
-                                imageVector = Icons.AutoMirrored.Filled.OpenInNew,
-                                contentDescription = null,
-                                modifier = Modifier.size(16.dp)
                             )
-                            Spacer(modifier = Modifier.width(6.dp))
-                            Text(tr("전체 화면", "Full Screen"), maxLines = 1)
-                        }
+                    ) {
+                        Icon(
+                            imageVector = if (hasQuickActionPlan) Icons.Default.Edit else Icons.Default.Add,
+                            contentDescription = if (hasQuickActionPlan) {
+                                tr("오늘 일정 수정", "Edit today's plan")
+                            } else {
+                                tr("새 일정 추가", "Add new plan")
+                            },
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 }
             }

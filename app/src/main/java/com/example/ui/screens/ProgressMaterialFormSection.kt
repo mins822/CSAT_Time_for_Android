@@ -623,11 +623,6 @@ internal fun ProgressMaterialFormSection(
                             val updatedCfg = nextCfg
                             seriesConfig = updatedCfg
                             if (!wasEnabled && updatedCfg.enabled) {
-                                val handlesProblemsViaSeason = materialType == MaterialType.BOOK && (
-                                    MaterialKindPreset.N_JE in selectedPresets ||
-                                        updatedCfg.unitPreset == EpisodeUnitPreset.PROBLEM ||
-                                        updatedCfg.resolvedUnitSuffix(isKo = true, materialType = materialType) == "문제"
-                                    )
                                 quickActionTargets = when {
                                     materialType == MaterialType.COURSE -> {
                                         if (QuickProgressTarget.MAIN in quickActionTargets) {
@@ -636,8 +631,9 @@ internal fun ProgressMaterialFormSection(
                                             quickActionTargets
                                         }
                                     }
-                                    handlesProblemsViaSeason -> {
-                                        (quickActionTargets - QuickProgressTarget.PROBLEM) + QuickProgressTarget.EPISODE
+                                    materialType == MaterialType.BOOK -> {
+                                        // 교재에서 시즌 옵션을 켜면 시즌별 진도 빠른 조정(+1 단위)만 활성화
+                                        setOf(QuickProgressTarget.EPISODE)
                                     }
                                     else -> {
                                         quickActionTargets + QuickProgressTarget.EPISODE
@@ -663,6 +659,11 @@ internal fun ProgressMaterialFormSection(
                                         episodeCountInput = ""
                                         quickActionTargets = quickActionTargets - QuickProgressTarget.EPISODE
                                     }
+                                    if (totalCountInput.toIntOrNull()?.let { it > 0 } == true ||
+                                        (materialType == MaterialType.BOOK && quickActionTargets.isEmpty())
+                                    ) {
+                                        quickActionTargets = quickActionTargets + QuickProgressTarget.MAIN
+                                    }
                                     if (MaterialKindPreset.N_JE in selectedPresets || MaterialKindPreset.PAST_QUESTIONS in selectedPresets) {
                                         quickActionTargets = quickActionTargets + QuickProgressTarget.PROBLEM
                                     }
@@ -679,18 +680,14 @@ internal fun ProgressMaterialFormSection(
         }
 
         // 개별 자료별 카드 빠른 +1 버튼 설정
-        val formHasMainCount = if (materialType == MaterialType.COURSE && seriesConfig.enabled) {
+        val formIsBookSeasonMode = materialType == MaterialType.BOOK && seriesConfig.enabled
+        val formHasMainCount = if ((materialType == MaterialType.COURSE || materialType == MaterialType.BOOK) && seriesConfig.enabled) {
             false
         } else {
             (totalCountInput.toIntOrNull() ?: 0) > 0 || !seriesConfig.enabled
         }
         val formHasSeries = seriesConfig.enabled && seriesConfig.totalUnitsCount > 0
-        val formIsSeasonProblemBook = materialType == MaterialType.BOOK &&
-            seriesConfig.enabled && (
-                MaterialKindPreset.N_JE in selectedPresets ||
-                    seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM ||
-                    seriesConfig.resolvedUnitSuffix(isKo = true, materialType = materialType) == "문제"
-                )
+        val formSupportsProblems = materialType == MaterialType.BOOK && !formIsBookSeasonMode
         SettingsClothCard(
             id = "progress_form_quick_targets_card",
             modifier = Modifier.fillMaxWidth(),
@@ -708,7 +705,7 @@ internal fun ProgressMaterialFormSection(
                 QuickProgressTargetsSelector(
                     materialType = materialType,
                     hasMainCount = formHasMainCount,
-                    supportsProblems = materialType == MaterialType.BOOK && !formIsSeasonProblemBook,
+                    supportsProblems = formSupportsProblems,
                     hasSeries = formHasSeries,
                     seriesUnitLabel = seriesConfig.quickButtonUnitLabel(isKo, materialType),
                     selectedTargets = quickActionTargets,
@@ -721,8 +718,7 @@ internal fun ProgressMaterialFormSection(
                     },
                     isKo = isKo
                 )
-                if (materialType == MaterialType.BOOK &&
-                    !formIsSeasonProblemBook &&
+                if (formSupportsProblems &&
                     QuickProgressTarget.PROBLEM in quickActionTargets &&
                     problemTotalCountInput.isBlank()
                 ) {

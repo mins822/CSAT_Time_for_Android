@@ -57,6 +57,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.alarm.LogCategory
 import com.example.alarm.LogCategoryGroup
 import com.example.ui.AllServicesActivityLauncher
+import com.example.ui.ScheduleActivityEmbedding
+import com.example.ui.findActivity
+import com.example.ui.rememberIsActivityEmbeddedInSplit
 import com.example.data.local.AppStorageManager
 import com.example.data.model.CustomSound
 import com.example.data.model.SoundGroup
@@ -283,13 +286,9 @@ fun AllServicesScreen(
             if (SettingsCategoryId.isExamOperationSearchIndex(index)) {
                 val examItem = SettingsCategoryId.examOperationItemForSearchIndex(index)
                     ?: ExamOperationItemId.BELL_MANAGEMENT
-                if (isWideScreen) {
-                    autoExpandPresets = (index == SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
-                    autoExpandJson = (index == SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
-                    onAllServicesDestinationChange(AllServicesDestination.ExamOperation(examItem).serialize())
-                } else {
-                    AllServicesActivityLauncher.launchExamOperation(localContext, examItem)
-                }
+                autoExpandPresets = (index == SettingsCategoryId.SEARCH_INDEX_BELL_PRESETS)
+                autoExpandJson = (index == SettingsCategoryId.SEARCH_INDEX_BELL_JSON)
+                onAllServicesDestinationChange(AllServicesDestination.ExamOperation(examItem).serialize())
                 onResetScrollIndex()
             } else {
                 val targetCategory = SettingsCategoryId.fromSearchScrollIndex(index, developerModeEnabled)
@@ -391,6 +390,31 @@ fun AllServicesScreen(
                     timerVm.openInfoModal()
                 },
                 onOpenBuilder = { timerVm.openBuilder(initialStep = 1) }
+            )
+        }
+    }
+
+    val renderScheduleDetail: @Composable (ScheduleManagementItemId) -> Unit = { scheduleItem ->
+        when (scheduleItem) {
+            ScheduleManagementItemId.EXAM_MOCK_SCHEDULE -> ExamSchedulePane(
+                cardShape = cardShape,
+                onOpenReservation = onOpenReservation
+            )
+            ScheduleManagementItemId.CLASS_ACADEMY_SCHEDULE -> ClassSchedulePane(
+                cardShape = cardShape,
+                onOpenReservation = onOpenReservation
+            )
+            ScheduleManagementItemId.PERSONAL_SCHEDULE -> PersonalSchedulePane(
+                cardShape = cardShape,
+                onOpenReservation = onOpenReservation
+            )
+            ScheduleManagementItemId.D_DAY -> DdayPane(
+                cardShape = cardShape,
+                onOpenReservation = onOpenReservation
+            )
+            ScheduleManagementItemId.SCHEDULE_ALERTS -> ScheduleNotificationPane(
+                cardShape = cardShape,
+                onOpenReservation = onOpenReservation
             )
         }
     }
@@ -721,11 +745,7 @@ fun AllServicesScreen(
                                                     onBack = {}
                                                 )
                                                 Spacer(modifier = Modifier.height(20.dp))
-                                                ScheduleManagementPlaceholderPane(
-                                                    item = activeDest.item,
-                                                    cardShape = cardShape,
-                                                    onOpenReservation = onOpenReservation
-                                                )
+                                                renderScheduleDetail(activeDest.item)
                                             }
                                         }
                                         else -> Spacer(modifier = Modifier.fillMaxSize())
@@ -765,16 +785,49 @@ fun AllServicesScreen(
                                     onOpenSettings = { openSettingsAt(null) },
                                     onOpenReservation = onOpenReservation,
                                     onSelectExamOperationItem = { item ->
-                                        AllServicesActivityLauncher.launchExamOperation(localContext, item)
+                                        onAllServicesDestinationChange(
+                                            AllServicesDestination.ExamOperation(item).serialize()
+                                        )
                                     },
                                     onSelectLearningItem = { item ->
-                                        AllServicesActivityLauncher.launchLearningItem(localContext, item)
+                                        onAllServicesDestinationChange(
+                                            AllServicesDestination.Learning(item).serialize()
+                                        )
                                     },
                                     onSelectScheduleItem = { item ->
-                                        AllServicesActivityLauncher.launchScheduleManagement(localContext, item)
+                                        onAllServicesDestinationChange(
+                                            AllServicesDestination.Schedule(item).serialize()
+                                        )
                                     },
                                     modifier = Modifier.fillMaxSize()
                                 )
+                            }
+                            is AllServicesDestination.Schedule -> {
+                                val mobileScroll = rememberScrollState()
+                                BindScrollToClothTracker(mobileScroll.isScrollInProgress)
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .fadingVerticalScrollEdges(mobileScroll)
+                                        .verticalScroll(mobileScroll)
+                                        .padding(
+                                            start = screenHorizontalPadding,
+                                            end = screenHorizontalPadding,
+                                            bottom = AppDesignDimensions.BottomNavContentPadding
+                                        )
+                                ) {
+                                    TopSafeZoneSpacer()
+                                    Spacer(modifier = Modifier.height(6.dp))
+                                    AllServicesSubDetailHeader(
+                                        title = activeDest.item.localizedTitle(),
+                                        subtitle = activeDest.item.localizedShortDescription(),
+                                        icon = activeDest.item.icon,
+                                        showBackButton = !useFloatingTopExitButton,
+                                        onBack = { onAllServicesDestinationChange(null) }
+                                    )
+                                    Spacer(modifier = Modifier.height(18.dp))
+                                    renderScheduleDetail(activeDest.item)
+                                }
                             }
                             is AllServicesDestination.ExamOperation -> {
                                 val mobileScroll = rememberScrollState()
@@ -860,37 +913,6 @@ fun AllServicesScreen(
                                         onRequestScrollToTop = {
                                             scrollScope.launch { mobileScroll.scrollTo(0) }
                                         }
-                                    )
-                                }
-                            }
-                            is AllServicesDestination.Schedule -> {
-                                val mobileScroll = rememberScrollState()
-                                BindScrollToClothTracker(mobileScroll.isScrollInProgress)
-                                Column(
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .fadingVerticalScrollEdges(mobileScroll)
-                                        .verticalScroll(mobileScroll)
-                                        .padding(
-                                            start = screenHorizontalPadding,
-                                            end = screenHorizontalPadding,
-                                            bottom = AppDesignDimensions.BottomNavContentPadding
-                                        )
-                                ) {
-                                    TopSafeZoneSpacer()
-                                    Spacer(modifier = Modifier.height(6.dp))
-                                    AllServicesSubDetailHeader(
-                                        title = activeDest.item.localizedTitle(),
-                                        subtitle = activeDest.item.localizedShortDescription(),
-                                        icon = activeDest.item.icon,
-                                        showBackButton = !useFloatingTopExitButton,
-                                        onBack = { onAllServicesDestinationChange(null) }
-                                    )
-                                    Spacer(modifier = Modifier.height(18.dp))
-                                    ScheduleManagementPlaceholderPane(
-                                        item = activeDest.item,
-                                        cardShape = cardShape,
-                                        onOpenReservation = onOpenReservation
                                     )
                                 }
                             }

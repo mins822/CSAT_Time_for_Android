@@ -28,6 +28,13 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.example.alarm.ActivityLogFeatureGroup
+import com.example.alarm.ActivityLogScope
+import com.example.alarm.ActivityLogTarget
+import com.example.alarm.ActivityLogTracker
 import com.example.alarm.LogCategory
 import com.example.alarm.LogCategoryGroup
 import com.example.data.model.SoundGroup
@@ -35,6 +42,7 @@ import com.example.ui.components.ClothLiftShape
 import com.example.utils.isKoreanLocale
 import com.example.utils.tr
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 fun DeveloperOptionsSection(
     modifier: Modifier = Modifier,
@@ -464,6 +472,361 @@ fun DeveloperOptionsSection(
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                                 lineHeight = 15.sp
                                             )
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.25f))
+                    Spacer(modifier = Modifier.height(14.dp))
+
+                    // 콜드 스타트 구간별 소요 시간 요약 카드
+                    val startupReport by ActivityLogTracker.startupReport.collectAsStateWithLifecycle()
+                    startupReport?.let { report ->
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.secondaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dev_cold_start_report_card")
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(14.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = tr("최근 콜드 스타트 측정", "Last Cold Start Timing"),
+                                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                    Surface(
+                                        shape = CircleShape,
+                                        color = MaterialTheme.colorScheme.primary.copy(alpha = 0.16f)
+                                    ) {
+                                        Text(
+                                            text = "${report.totalToFirstFrameMs}ms",
+                                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.ExtraBold),
+                                            color = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                        )
+                                    }
+                                }
+                                Text(
+                                    text = tr(
+                                        "프로세스→App ${report.processToAppCreateMs}ms · App.onCreate ${report.appOnCreateMs}ms · App→Activity ${report.appToActivityCreateMs}ms · 첫 프레임 ${report.activityCreateToFirstFrameMs}ms (${report.firstActivity})",
+                                        "Proc→App ${report.processToAppCreateMs}ms · App.onCreate ${report.appOnCreateMs}ms · App→Act ${report.appToActivityCreateMs}ms · FirstFrame ${report.activityCreateToFirstFrameMs}ms (${report.firstActivity})"
+                                    ),
+                                    style = MaterialTheme.typography.labelSmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                    lineHeight = 16.sp
+                                )
+                            }
+                        }
+                        Spacer(modifier = Modifier.height(14.dp))
+                    }
+
+                    // 액티비티별 로그 수집 필터 및 각 액티비티 내부 세부 측정 항목(터치·생명주기·리소스·오디오·파일·백업)
+                    val activityFilterState by ActivityLogTracker.filterState.collectAsStateWithLifecycle()
+                    val totalActivityCount = ActivityLogTarget.entries.size
+                    val enabledActivityCount = remember(activityFilterState) {
+                        ActivityLogTarget.entries.count { activityFilterState.enabledByTarget[it] ?: true }
+                    }
+                    val expandedActivityGroups = remember { mutableStateMapOf<ActivityLogFeatureGroup, Boolean>() }
+                    val expandedActivityTargets = remember { mutableStateMapOf<ActivityLogTarget, Boolean>() }
+
+                    LaunchedEffect(isLoggingActive) {
+                        ActivityLogTracker.refreshCountsSnapshot()
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = tr("액티비티별 로그 수집 및 세부 측정", "Per-Activity Log Collection & Scopes"),
+                                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.75f)
+                            ) {
+                                Text(
+                                    text = "$enabledActivityCount/$totalActivityCount",
+                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                    modifier = Modifier.padding(horizontal = 8.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
+
+                        Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                            TextButton(
+                                onClick = { ActivityLogTracker.setAllTargetsEnabled(localContext, true) },
+                                enabled = enabledActivityCount < totalActivityCount,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("dev_act_log_select_all_btn")
+                            ) {
+                                Text(tr("전체 선택", "All"), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                            }
+                            TextButton(
+                                onClick = { ActivityLogTracker.setAllTargetsEnabled(localContext, false) },
+                                enabled = enabledActivityCount > 0,
+                                contentPadding = PaddingValues(horizontal = 8.dp, vertical = 4.dp),
+                                modifier = Modifier.testTag("dev_act_log_deselect_all_btn")
+                            ) {
+                                Text(tr("전체 해제", "None"), style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold))
+                            }
+                        }
+                    }
+                    Text(
+                        text = tr(
+                            "각 액티비티를 개별 선택하고, 펼쳐서 화면 눌림·생명주기·리소스·오디오 기기·파일 I/O·백업/복원 항목을 액티비티마다 세부 지정할 수 있습니다.",
+                            "Enable individual Activities and expand each one to customize touch, lifecycle, resource, audio device, file I/O, and backup/restore scopes."
+                        ),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(modifier = Modifier.height(6.dp))
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedButton(
+                            onClick = {
+                                ActivityLogTracker.refreshCountsSnapshot()
+                                if (isLoggingActive) {
+                                    com.example.alarm.PlaybackLogger.logEventIfEnabled(
+                                        localContext,
+                                        "ACT_RESOURCE_SNAPSHOT_MANUAL: ${ActivityLogTracker.resourceSnapshot(localContext)}"
+                                    )
+                                    com.example.alarm.PlaybackLogger.logEventIfEnabled(
+                                        localContext,
+                                        "AUDIO_ROUTE_SNAPSHOT_MANUAL: ${ActivityLogTracker.audioSnapshot(localContext)}"
+                                    )
+                                    ActivityLogTracker.refreshCountsSnapshot()
+                                }
+                            },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp),
+                            modifier = Modifier.weight(1f)
+                        ) {
+                            Text(
+                                text = tr("카운트 갱신·스냅샷 기록", "Refresh & Snapshot"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { ActivityLogTracker.resetCounts() },
+                            shape = CircleShape,
+                            contentPadding = PaddingValues(horizontal = 12.dp, vertical = 6.dp)
+                        ) {
+                            Text(
+                                text = tr("카운트 초기화", "Reset Counts"),
+                                style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold)
+                            )
+                        }
+                    }
+                    Spacer(modifier = Modifier.height(10.dp))
+
+                    ActivityLogFeatureGroup.entries.forEachIndexed { groupIdx, actGroup ->
+                        val groupTargets = ActivityLogTarget.grouped[actGroup].orEmpty()
+                        val groupEnabledCount = groupTargets.count { activityFilterState.enabledByTarget[it] ?: true }
+                        val groupEventCount = groupTargets.sumOf { activityFilterState.countByTarget[it] ?: 0 }
+                        val groupState = when {
+                            groupEnabledCount == 0 -> ToggleableState.Off
+                            groupEnabledCount == groupTargets.size -> ToggleableState.On
+                            else -> ToggleableState.Indeterminate
+                        }
+                        val isActGroupExpanded = expandedActivityGroups[actGroup] == true
+
+                        if (groupIdx > 0) Spacer(modifier = Modifier.height(8.dp))
+
+                        SettingsClothSubTile(
+                            id = "settings_dev_act_grp_${actGroup.name.lowercase()}",
+                            onClick = { expandedActivityGroups[actGroup] = !isActGroupExpanded },
+                            shape = RoundedCornerShape(24.dp),
+                            clothShape = ClothLiftShape.RoundedRect(24.dp),
+                            lift = 0.54f,
+                            isSelected = isActGroupExpanded,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .testTag("dev_act_group_${actGroup.name.lowercase()}")
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 8.dp, end = 16.dp, top = 8.dp, bottom = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    modifier = Modifier.weight(1f)
+                                ) {
+                                    TriStateCheckbox(
+                                        state = groupState,
+                                        onClick = {
+                                            ActivityLogTracker.setGroupEnabled(
+                                                localContext,
+                                                actGroup,
+                                                groupState != ToggleableState.On
+                                            )
+                                        }
+                                    )
+                                    Spacer(modifier = Modifier.width(4.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment = Alignment.CenterVertically,
+                                            horizontalArrangement = Arrangement.spacedBy(6.dp)
+                                        ) {
+                                            Text(
+                                                text = actGroup.localizedTitle(isKo),
+                                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                                color = MaterialTheme.colorScheme.onSurface,
+                                                maxLines = 1,
+                                                overflow = TextOverflow.Ellipsis,
+                                                modifier = Modifier.weight(1f, fill = false)
+                                            )
+                                            Surface(
+                                                shape = CircleShape,
+                                                color = if (groupEnabledCount > 0) {
+                                                    MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.65f)
+                                                } else {
+                                                    MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.7f)
+                                                }
+                                            ) {
+                                                Text(
+                                                    text = if (groupEventCount > 0) {
+                                                        "$groupEnabledCount/${groupTargets.size} · ${groupEventCount}건"
+                                                    } else {
+                                                        "$groupEnabledCount/${groupTargets.size}"
+                                                    },
+                                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
+                                                    color = if (groupEnabledCount > 0) {
+                                                        MaterialTheme.colorScheme.primary
+                                                    } else {
+                                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                                    },
+                                                    modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                                Icon(
+                                    imageVector = if (isActGroupExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                    contentDescription = null,
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        ViscoelasticAnimatedVisibility(visible = isActGroupExpanded, expandHeight = true) {
+                            Column(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(start = 10.dp, end = 6.dp, top = 4.dp, bottom = 4.dp),
+                                verticalArrangement = Arrangement.spacedBy(4.dp)
+                            ) {
+                                groupTargets.forEach { target ->
+                                    val isActEnabled = activityFilterState.enabledByTarget[target] ?: true
+                                    val scopeMask = activityFilterState.scopeMaskByTarget[target] ?: ActivityLogScope.ALL_MASK
+                                    val actCount = activityFilterState.countByTarget[target] ?: 0
+                                    val enabledScopeCount = ActivityLogScope.entries.count { (scopeMask and it.bit) != 0 }
+                                    val isScopeRowExpanded = expandedActivityTargets[target] == true
+
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .clip(RoundedCornerShape(16.dp))
+                                            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.25f))
+                                            .padding(horizontal = 6.dp, vertical = 4.dp)
+                                    ) {
+                                        Row(
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .clickable { expandedActivityTargets[target] = !isScopeRowExpanded }
+                                                .padding(vertical = 2.dp)
+                                                .testTag("dev_act_target_${target.id}"),
+                                            verticalAlignment = Alignment.CenterVertically
+                                        ) {
+                                            Checkbox(
+                                                checked = isActEnabled,
+                                                onCheckedChange = { checked ->
+                                                    ActivityLogTracker.setTargetEnabled(localContext, target, checked)
+                                                }
+                                            )
+                                            Column(modifier = Modifier.weight(1f)) {
+                                                Text(
+                                                    text = target.localizedTitle(isKo),
+                                                    style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.SemiBold),
+                                                    color = MaterialTheme.colorScheme.onSurface
+                                                )
+                                                Text(
+                                                    text = "${target.shortTag} · " + tr(
+                                                        "세부 ${enabledScopeCount}/${ActivityLogScope.entries.size}",
+                                                        "Scopes ${enabledScopeCount}/${ActivityLogScope.entries.size}"
+                                                    ) + if (actCount > 0) " · ${actCount}건" else "",
+                                                    style = MaterialTheme.typography.labelSmall,
+                                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                                )
+                                            }
+                                            Icon(
+                                                imageVector = if (isScopeRowExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                                contentDescription = null,
+                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                modifier = Modifier.padding(end = 6.dp)
+                                            )
+                                        }
+
+                                        if (isScopeRowExpanded) {
+                                            FlowRow(
+                                                modifier = Modifier
+                                                    .fillMaxWidth()
+                                                    .padding(start = 10.dp, end = 8.dp, top = 2.dp, bottom = 6.dp),
+                                                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                                                verticalArrangement = Arrangement.spacedBy(6.dp)
+                                            ) {
+                                                ActivityLogScope.entries.forEach { scope ->
+                                                    val scopeChecked = (scopeMask and scope.bit) != 0
+                                                    FilterChip(
+                                                        selected = isActEnabled && scopeChecked,
+                                                        enabled = isActEnabled,
+                                                        onClick = {
+                                                            ActivityLogTracker.setTargetScopeEnabled(
+                                                                localContext,
+                                                                target,
+                                                                scope,
+                                                                !scopeChecked
+                                                            )
+                                                        },
+                                                        label = {
+                                                            Text(
+                                                                text = scope.localizedTitle(isKo),
+                                                                style = MaterialTheme.typography.labelSmall
+                                                            )
+                                                        },
+                                                        modifier = Modifier.testTag("dev_act_scope_${target.id}_${scope.name.lowercase()}")
+                                                    )
+                                                }
+                                            }
                                         }
                                     }
                                 }

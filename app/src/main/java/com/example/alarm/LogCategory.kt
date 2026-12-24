@@ -40,6 +40,12 @@ enum class LogCategoryGroup(
         descriptionKo = "화면 렌더링/레이아웃, Cloth 표면, 물리 모션, 드래그 정렬 및 다중 선택 스윕",
         descriptionEn = "Rendering/layout, cloth surface, physics motion, drag reorder, and multi-select sweep"
     ),
+    ACTIVITY_TELEMETRY(
+        titleKo = "액티비티별 세부 계측 (터치·생명주기·리소스·오디오·파일·백업)",
+        titleEn = "Per-Activity Telemetry (Touch, Lifecycle, Resources, Audio, File, Backup)",
+        descriptionKo = "모든 액티비티에서 자동 수집되는 화면 눌림, 생명주기, 콜드 스타트, 메모리/프레임, 오디오 기기·스피커, 파일 I/O, 백업·불러오기 상세",
+        descriptionEn = "Automatically collected touches, lifecycle, cold start, memory/frames, audio devices, file I/O, and backup/restore details for every Activity"
+    ),
     PERFORMANCE_AND_LOGCAT(
         titleKo = "성능 분석·시스템 Logcat 및 기타",
         titleEn = "Performance, System Logcat & General",
@@ -298,7 +304,65 @@ enum class LogCategory(
         descriptionEn = "Multi-select sweep gesture tracking on schedule and group lists"
     ),
 
-    // 7. 성능 분석·시스템 Logcat 및 기타
+    // 7. 액티비티별 세부 계측
+    ACT_STARTUP(
+        group = LogCategoryGroup.ACTIVITY_TELEMETRY,
+        prefKey = "log_category_act_startup",
+        titleKo = "콜드 스타트·첫 프레임 소요 시간",
+        titleEn = "Cold Start & First Frame Timing",
+        descriptionKo = "프로세스 시작→Application.onCreate→Activity 생성→첫 프레임 표시까지 구간별 ms",
+        descriptionEn = "Per-phase ms from process start to Application.onCreate, Activity creation, and first frame"
+    ),
+    ACT_LIFECYCLE(
+        group = LogCategoryGroup.ACTIVITY_TELEMETRY,
+        prefKey = "log_category_act_lifecycle",
+        titleKo = "액티비티 생명주기·인텐트·화면 전환",
+        titleEn = "Activity Lifecycle, Intents & Transitions",
+        descriptionKo = "모든 액티비티의 Create/Start/Resume/Pause/Stop/Destroy, 체류 시간, 인텐트, 구성 변경",
+        descriptionEn = "Create/Start/Resume/Pause/Stop/Destroy, dwell time, intents, and configuration changes for every Activity"
+    ),
+    ACT_TOUCH(
+        group = LogCategoryGroup.ACTIVITY_TELEMETRY,
+        prefKey = "log_category_act_touch",
+        titleKo = "화면 눌림·제스처·하드웨어 키",
+        titleEn = "Screen Touches, Gestures & Hardware Keys",
+        descriptionKo = "탭/길게 누르기/스와이프 판정, 좌표(dp)·화면 영역·누름 시간, 멀티터치, 뒤로가기·볼륨 키",
+        descriptionEn = "Tap/long-press/swipe detection, dp coordinates, screen region, press duration, multi-touch, back/volume keys"
+    ),
+    ACT_RESOURCE(
+        group = LogCategoryGroup.ACTIVITY_TELEMETRY,
+        prefKey = "log_category_act_resource",
+        titleKo = "시스템 리소스·메모리·프레임 지연",
+        titleEn = "System Resources, Memory & Frame Jank",
+        descriptionKo = "Java/Native 힙, 스레드 수, 주사율, 화면 크기, TrimMemory, 프레임 지연(Jank) 통계",
+        descriptionEn = "Java/native heap, thread count, refresh rate, screen size, TrimMemory, and frame jank statistics"
+    ),
+    ACT_AUDIO_ROUTE(
+        group = LogCategoryGroup.ACTIVITY_TELEMETRY,
+        prefKey = "log_category_act_audio_route",
+        titleKo = "오디오 기기·스피커 연결 및 볼륨 상태",
+        titleEn = "Audio Devices, Speaker Connections & Volume",
+        descriptionKo = "스피커/유선/USB/블루투스 기기 연결·해제 실시간 감지, 스트림 볼륨, 벨소리 모드, 재생 중 여부",
+        descriptionEn = "Real-time speaker/wired/USB/Bluetooth connect/disconnect, stream volumes, ringer mode, and active playback"
+    ),
+    FILE_IO(
+        group = LogCategoryGroup.ACTIVITY_TELEMETRY,
+        prefKey = "log_category_file_io",
+        titleKo = "파일 읽기/쓰기·DB 열기·저장공간 I/O",
+        titleEn = "File Read/Write, DB Open & Storage I/O",
+        descriptionKo = "음원 가져오기/복사/삭제, URI·에셋 열기, Room DB 생성·열기, 저장공간 스캔의 크기·소요 시간",
+        descriptionEn = "Audio import/copy/delete, URI/asset open, Room DB creation/open, and storage scan sizes and timings"
+    ),
+    BACKUP_RESTORE(
+        group = LogCategoryGroup.ACTIVITY_TELEMETRY,
+        prefKey = "log_category_backup_restore",
+        titleKo = "백업 내보내기·불러오기 단계별 상세",
+        titleEn = "Backup Export & Restore Step Details",
+        descriptionKo = "아카이브 스테이징·문자셋·매니페스트·해시 검증, 도메인별 건수, audio_list.json·음원 파일, 경고/오류, 소요 시간",
+        descriptionEn = "Archive staging, charset, manifest/hash checks, per-domain counts, audio_list.json and audio files, warnings/errors, timings"
+    ),
+
+    // 8. 성능 분석·시스템 Logcat 및 기타
     RECOMPOSITION(
         group = LogCategoryGroup.PERFORMANCE_AND_LOGCAT,
         prefKey = "log_category_recomposition",
@@ -368,6 +432,16 @@ enum class LogCategory(
         fun classifyEvent(event: String): LogCategory {
             val trimmed = event.trimStart()
             return when {
+                // 0. 액티비티별 세부 계측 (기존 접두사와 충돌하지 않는 전용 접두사)
+                trimmed.startsWith("STARTUP_") -> ACT_STARTUP
+                trimmed.startsWith("ACT_LIFECYCLE") -> ACT_LIFECYCLE
+                trimmed.startsWith("ACT_TOUCH") ||
+                    trimmed.startsWith("ACT_KEY") -> ACT_TOUCH
+                trimmed.startsWith("ACT_RESOURCE") -> ACT_RESOURCE
+                trimmed.startsWith("AUDIO_ROUTE_") -> ACT_AUDIO_ROUTE
+                trimmed.startsWith("FILE_IO_") -> FILE_IO
+                trimmed.startsWith("BACKUP_") -> BACKUP_RESTORE
+
                 // 1. 기기 프로필 및 화면 모드 (APP_LAUNCH_* 보다 우선 판정)
                 trimmed.startsWith("DEVICE_SYSTEM_PROFILE") -> DEVICE_PROFILE
                 trimmed.startsWith("APP_LAUNCH_DEVICE_MODE") ||

@@ -8,9 +8,10 @@ import androidx.activity.compose.setContent
 import androidx.activity.viewModels
 import com.example.ui.AllServicesActivityLauncher
 import com.example.ui.FeatureActivityHost
+import com.example.ui.ScheduleActivityEmbedding
 import com.example.ui.features.schedule.ScheduleViewModel
+import com.example.ui.screens.DdayStandaloneScreen
 import com.example.ui.screens.ScheduleManagementItemId
-import com.example.ui.screens.ScheduleManagementStandaloneScreen
 
 /**
  * 일정 관리 > D-Day 독립 실행 Activity.
@@ -31,8 +32,7 @@ class DdayActivity : ComponentActivity() {
                 requires = emptySet(),
                 shaders = setOf(com.example.ui.ShaderKind.AMBIENT, com.example.ui.ShaderKind.CLOTH_LIFT)
             ) {
-                ScheduleManagementStandaloneScreen(
-                    initialItem = ScheduleManagementItemId.D_DAY,
+                DdayStandaloneScreen(
                     scheduleViewModel = scheduleViewModel,
                     onBack = { finish() },
                     onOpenReservation = {
@@ -41,5 +41,15 @@ class DdayActivity : ComponentActivity() {
                 )
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        ScheduleActivityEmbedding.onScheduleActivityResumed(this, ScheduleManagementItemId.D_DAY)
+    }
+
+    override fun onDestroy() {
+        ScheduleActivityEmbedding.onScheduleActivityDestroyed(this, ScheduleManagementItemId.D_DAY)
+        super.onDestroy()
     }
 }

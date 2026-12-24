@@ -237,9 +237,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
             _uiState.value.examHallSettings.mySeatCol,
             _uiState.value.examHallSettings.mySeatRow
         )
-        if (_uiState.value.examHallSettings.enabled) {
-            examHallAudioEngine.unlockAudioAsync()
-        }
+        // 시험장 오디오 디코딩(MediaCodec)은 첫 프레임 표시 후 warmUpAfterFirstFrame()에서 수행합니다.
         appPrefs.registerOnSharedPreferenceChangeListener(appPrefsListener)
         prefs.registerOnSharedPreferenceChangeListener(csatPrefsListener)
 
@@ -827,6 +825,9 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 }
             }
             val cur = _uiState.value
+            if (cur.examHallSettings.enabled) {
+                examHallAudioEngine.unlockAudioAsync()
+            }
             if (cur.examHallSchedule.subjectKey.isEmpty()) {
                 val subjKey = cur.examHallRuntime.subjectKey.ifEmpty { "kor" }
                 val sched = CsatExamHallSimulation.buildMainSchedule(subjKey, cur.examHallSettings)
@@ -878,10 +879,15 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
                 .apply()
         } else {
             validCfg = CsatSequenceEngine.validateConfig(parsedCfg)
-            val (loadedBookmarks, loadedFolders) = parseBookmarksAndFolders()
-            bookmarks = loadedBookmarks
-            folders = loadedFolders
-            bookmarksLoaded = true
+            if (loadBookmarksAndSchedule) {
+                val (loadedBookmarks, loadedFolders) = parseBookmarksAndFolders()
+                bookmarks = loadedBookmarks
+                folders = loadedFolders
+                bookmarksLoaded = true
+            } else {
+                bookmarks = emptyList()
+                folders = emptyList()
+            }
         }
 
         val rawExamHall = prefs.getString("examHallSettings", null)

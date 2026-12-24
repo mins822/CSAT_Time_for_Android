@@ -213,7 +213,9 @@ fun RestoreSelectionDialog(
     }
 
     val hasHashWarning = loaded.integrityStatus == BackupIntegrityStatus.HASH_MISMATCH_WARNING
-    val canConfirm = selectedDomainIds.isNotEmpty() && (!hasHashWarning || allowHashMismatch)
+    val hasAnyRestorableSelection = selectedDomainIds.isNotEmpty() ||
+        (knownDomains.isEmpty() && hiddenKnownDomainIds.isNotEmpty())
+    val canConfirm = hasAnyRestorableSelection && (!hasHashWarning || allowHashMismatch)
 
     AlertDialog(
         onDismissRequest = onDismiss,
@@ -299,11 +301,21 @@ fun RestoreSelectionDialog(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
+                            if (manifest.files.isNotEmpty()) {
+                                Text(
+                                    text = tr(
+                                        "포함된 사용자 음원 파일: ${manifest.files.size}개",
+                                        "Bundled audio files: ${manifest.files.size}"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.primary
+                                )
+                            }
                         }
                     }
 
-                    // manifest 경고
-                    if (manifest.warnings.isNotEmpty() || loaded.integrityIssues.isNotEmpty()) {
+                    // manifest 경고 및 해시 불일치 즉시 승인 스위치 (상단 배치로 스크롤 없이 바로 확인 가능)
+                    if (manifest.warnings.isNotEmpty() || loaded.integrityIssues.isNotEmpty() || hasHashWarning) {
                         Surface(
                             color = MaterialTheme.colorScheme.errorContainer.copy(alpha = 0.45f),
                             shape = RoundedCornerShape(16.dp),
@@ -327,7 +339,7 @@ fun RestoreSelectionDialog(
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
                                 }
-                                loaded.integrityIssues.take(3).forEach { issue ->
+                                loaded.integrityIssues.take(4).forEach { issue ->
                                     Text(
                                         text = "• $issue",
                                         style = MaterialTheme.typography.bodySmall,
@@ -340,6 +352,35 @@ fun RestoreSelectionDialog(
                                         style = MaterialTheme.typography.bodySmall,
                                         color = MaterialTheme.colorScheme.onErrorContainer
                                     )
+                                }
+                                if (hasHashWarning) {
+                                    HorizontalDivider(
+                                        color = MaterialTheme.colorScheme.error.copy(alpha = 0.25f),
+                                        modifier = Modifier.padding(vertical = 4.dp)
+                                    )
+                                    Row(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(min = 44.dp)
+                                            .clip(RoundedCornerShape(10.dp))
+                                            .clickable { allowHashMismatch = !allowHashMismatch }
+                                            .padding(horizontal = 2.dp)
+                                            .testTag("restore_allow_hash_mismatch_row"),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        Checkbox(
+                                            checked = allowHashMismatch,
+                                            onCheckedChange = { allowHashMismatch = it }
+                                        )
+                                        Text(
+                                            text = tr(
+                                                "해시 불일치를 무시하고 계속 복원",
+                                                "Ignore hash mismatch and continue"
+                                            ),
+                                            style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.SemiBold),
+                                            color = MaterialTheme.colorScheme.error
+                                        )
+                                    }
                                 }
                             }
                         }
@@ -518,28 +559,6 @@ fun RestoreSelectionDialog(
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                         }
-                        if (hasHashWarning) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(min = 48.dp)
-                                    .clip(RoundedCornerShape(12.dp))
-                                    .clickable { allowHashMismatch = !allowHashMismatch }
-                                    .padding(horizontal = 4.dp)
-                                    .testTag("restore_allow_hash_mismatch_row"),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Checkbox(
-                                    checked = allowHashMismatch,
-                                    onCheckedChange = { allowHashMismatch = it }
-                                )
-                                Text(
-                                    text = tr("해시 불일치를 무시하고 계속 복원", "Ignore hash mismatch and continue"),
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = MaterialTheme.colorScheme.error
-                                )
-                            }
-                        }
                     }
                 }
             }
@@ -549,7 +568,9 @@ fun RestoreSelectionDialog(
                 onClick = {
                     val domainsToRestore = linkedSetOf<String>()
                     domainsToRestore.addAll(selectedDomainIds)
-                    if (selectedDomainIds.any { BackupRegistry.find(it)?.category == com.example.data.backup.BackupCategory.STUDY }) {
+                    if (selectedDomainIds.any { BackupRegistry.find(it)?.category == com.example.data.backup.BackupCategory.STUDY } ||
+                        (knownDomains.isEmpty() && hiddenKnownDomainIds.isNotEmpty())
+                    ) {
                         domainsToRestore.addAll(hiddenKnownDomainIds)
                     }
                     val itemSelections = linkedMapOf<String, Set<String>?>()

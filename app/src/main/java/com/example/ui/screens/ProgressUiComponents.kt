@@ -127,31 +127,37 @@ internal fun ClothPillTextField(
         modifier = modifier.fillMaxWidth(),
         verticalArrangement = Arrangement.spacedBy(6.dp)
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(horizontal = 4.dp),
-            horizontalArrangement = Arrangement.SpaceBetween,
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
-                color = if (isFocused) colorScheme.primary else colorScheme.onSurface,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            if (!badgeLabel.isNullOrBlank()) {
-                Surface(
-                    shape = CircleShape,
-                    color = colorScheme.primary.copy(alpha = 0.12f)
-                ) {
+        if (label.isNotBlank() || !badgeLabel.isNullOrBlank()) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 4.dp),
+                horizontalArrangement = Arrangement.SpaceBetween,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                if (label.isNotBlank()) {
                     Text(
-                        text = badgeLabel,
-                        style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
-                        color = colorScheme.primary,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        text = label,
+                        style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                        color = if (isFocused) colorScheme.primary else colorScheme.onSurface,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
+                } else {
+                    Spacer(modifier = Modifier.width(0.dp))
+                }
+                if (!badgeLabel.isNullOrBlank()) {
+                    Surface(
+                        shape = CircleShape,
+                        color = colorScheme.primary.copy(alpha = 0.12f)
+                    ) {
+                        Text(
+                            text = badgeLabel,
+                            style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.SemiBold),
+                            color = colorScheme.primary,
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 3.dp)
+                        )
+                    }
                 }
             }
         }
@@ -466,13 +472,7 @@ internal fun ProgressCountAndSeriesSection(
     val colorScheme = MaterialTheme.colorScheme
     val isCourse = materialType == MaterialType.COURSE
     val unitIsProblem = seriesConfig.unitPreset == EpisodeUnitPreset.PROBLEM
-    val countLabel = if (isCourse) {
-        tr("강의 수", "Lectures")
-    } else if (unitIsProblem) {
-        tr("문제 수", "Problems")
-    } else {
-        tr("회차 수", "Rounds")
-    }
+    val countLabel = seriesConfig.resolveCountFieldLabel(isKo = isKo, materialType = materialType)
     val unitSuffix = if (isCourse) {
         tr("강", "Lec")
     } else {
@@ -892,7 +892,7 @@ internal fun ProgressCountAndSeriesSection(
                                             }
                                             onSeriesConfigChange(seriesConfig.copy(seasons = updated))
                                         },
-                                        label = tr("시즌명", "Season"),
+                                        label = "",
                                         placeholder = tr("시즌 ${idx + 1}", "Season ${idx + 1}"),
                                         modifier = Modifier
                                             .width(leftWidth)
@@ -921,7 +921,7 @@ internal fun ProgressCountAndSeriesSection(
                                             }
                                             onSeriesConfigChange(seriesConfig.copy(seasons = updated))
                                         },
-                                        label = countLabel,
+                                        label = "",
                                         suffixLabel = unitSuffix,
                                         onSuffixClick = toggleUnitClick,
                                         keyboardType = KeyboardType.Number,

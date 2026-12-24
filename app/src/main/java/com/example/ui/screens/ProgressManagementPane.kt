@@ -1518,8 +1518,8 @@ private fun LearningMaterialCard(
             val bottomQuickTargets = quickTargets.filter { target ->
                 when (target) {
                     QuickProgressTarget.EPISODE -> false
-                    QuickProgressTarget.PROBLEM -> !isProblemUnitSeries
-                    QuickProgressTarget.MAIN -> true
+                    QuickProgressTarget.PROBLEM -> !item.isBookSeasonOnlyProgress && !isProblemUnitSeries
+                    QuickProgressTarget.MAIN -> !item.isBookSeasonOnlyProgress
                 }
             }
 
@@ -1804,7 +1804,7 @@ private fun AddMaterialStudyLogDialog(
     onDismiss: () -> Unit,
     onConfirm: (amount: Int, durationMinutes: Int, content: String, memo: String, applyToProgress: Boolean) -> Unit
 ) {
-    val unitLabel = if (!material.hasMainCountProgress && material.hasSeriesProgress) {
+    val unitLabel = if (material.isBookSeasonOnlyProgress || (!material.hasMainCountProgress && material.hasSeriesProgress)) {
         material.seriesConfig?.quickButtonUnitLabel(isKo, material.materialType)
             ?: if (material.materialType == MaterialType.COURSE) {
                 if (isKo) "강" else "Lec"

@@ -274,10 +274,11 @@ class ProgressManagementModelTest {
         )
 
         assertTrue(killingCamp.hasSeriesProgress)
+        assertTrue(killingCamp.isBookSeasonOnlyProgress)
         assertEquals("킬링캠프 모의고사", killingCamp.seriesDisplayName)
         assertEquals(18, killingCamp.seriesConfig?.totalUnitsCount)
         assertEquals(
-            listOf(QuickProgressTarget.PROBLEM, QuickProgressTarget.EPISODE),
+            listOf(QuickProgressTarget.EPISODE),
             killingCamp.effectiveQuickActionTargets
         )
 
@@ -701,5 +702,83 @@ class ProgressManagementModelTest {
         assertEquals((1..9).toSet(), persistedSeasons[0].completedUnitIndices)
         assertEquals(emptySet<Int>(), persistedSeasons[1].completedUnitIndices)
         assertEquals(setOf(1), persistedSeasons[2].completedUnitIndices)
+    }
+
+    @Test
+    fun textbookWithSeasonsEnabled_showsSeasonProgressOnlyAndHidesCombinedTotals() {
+        val seasonBook = LearningMaterialItem(
+            id = "book_season_only",
+            materialType = MaterialType.BOOK,
+            title = "시즌제 N제 교재",
+            totalCount = 300,
+            completedCount = 150,
+            problemTotalCount = 400,
+            problemCompletedCount = 100,
+            quickActionTargets = setOf(
+                QuickProgressTarget.MAIN,
+                QuickProgressTarget.PROBLEM,
+                QuickProgressTarget.EPISODE
+            ),
+            seriesConfig = MaterialSeriesConfig(
+                enabled = true,
+                unitPreset = EpisodeUnitPreset.ROUND_STEP,
+                seasons = listOf(
+                    SeriesSeasonSpec(id = "s1", name = "시즌 1", totalUnits = 10, completedUnitIndices = (1..5).toSet(), pageCount = 150, problemCount = 200),
+                    SeriesSeasonSpec(id = "s2", name = "시즌 2", totalUnits = 10, completedUnitIndices = emptySet(), pageCount = 150, problemCount = 200)
+                )
+            )
+        )
+
+        assertTrue(seasonBook.isBookSeasonOnlyProgress)
+        assertEquals(listOf(QuickProgressTarget.EPISODE), seasonBook.availableQuickActionTargets)
+        assertEquals(listOf(QuickProgressTarget.EPISODE), seasonBook.effectiveQuickActionTargets)
+        assertEquals(25, seasonBook.headlineProgressPercent)
+
+        val visibility = seasonBook.resolveCardProgressVisibility()
+        assertFalse(visibility.showMain)
+        assertFalse(visibility.showProblem)
+        assertTrue(visibility.showSeries)
+        assertEquals(25, visibility.headlinePercent)
+
+        // 기존 저장 데이터가 MAIN만 가지고 있더라도 시즌별 교재는 시즌 진도만 표시
+        val legacyTargetsBook = seasonBook.copy(quickActionTargets = setOf(QuickProgressTarget.MAIN))
+        val legacyVis = legacyTargetsBook.resolveCardProgressVisibility()
+        assertFalse(legacyVis.showMain)
+        assertFalse(legacyVis.showProblem)
+        assertTrue(legacyVis.showSeries)
+        assertEquals(listOf(QuickProgressTarget.EPISODE), legacyTargetsBook.effectiveQuickActionTargets)
+
+        // 사용자가 빠른 조정을 모두 끈 경우 카드 빠른 진행 숨김
+        val disabledQuickBook = seasonBook.copy(quickActionTargets = emptySet())
+        assertTrue(disabledQuickBook.effectiveQuickActionTargets.isEmpty())
+        assertFalse(disabledQuickBook.resolveCardProgressVisibility().showSeries)
+    }
+
+    @Test
+    fun resolveCountFieldLabel_reflectsSelectedOrCustomUnitWithDefaultFallbacks() {
+        // 강좌는 항상 '강의 수'
+        val courseCfg = MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.VOLUME)
+        assertEquals("강의 수", courseCfg.resolveCountFieldLabel(isKo = true, materialType = MaterialType.COURSE))
+
+        // 교재 시즌 비활성화 시 기본 '회차 수'
+        val disabledBookCfg = MaterialSeriesConfig(enabled = false, unitPreset = EpisodeUnitPreset.VOLUME)
+        assertEquals("회차 수", disabledBookCfg.resolveCountFieldLabel(isKo = true, materialType = MaterialType.BOOK))
+
+        // 교재 프리셋 단위 반영
+        assertEquals("회차 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.ROUND_STEP).resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("문제 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.PROBLEM).resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("세트 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.SET).resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("권 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.VOLUME).resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("주차 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.WEEK).resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("호 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.ISSUE).resolveCountFieldLabel(true, MaterialType.BOOK))
+
+        // 직접 지정: 입력 전에는 기본 '회차 수', 입력 후에는 입력 단위 반영 ('수' 중복 방지)
+        assertEquals("회차 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.CUSTOM, customUnitLabel = "").resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("편 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.CUSTOM, customUnitLabel = "편").resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("단원 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.CUSTOM, customUnitLabel = "단원 수").resolveCountFieldLabel(true, MaterialType.BOOK))
+
+        // 없음(숫자만): 접두어 미입력 시 기본 '회차 수', 접두어 입력 시 해당 단어 반영
+        assertEquals("회차 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.NUMBER_ONLY, unitPrefix = "").resolveCountFieldLabel(true, MaterialType.BOOK))
+        assertEquals("독서 수", MaterialSeriesConfig(enabled = true, unitPreset = EpisodeUnitPreset.NUMBER_ONLY, unitPrefix = "독서").resolveCountFieldLabel(true, MaterialType.BOOK))
     }
 }

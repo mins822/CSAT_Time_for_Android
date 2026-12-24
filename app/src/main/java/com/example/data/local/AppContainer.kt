@@ -47,9 +47,29 @@ sealed interface LearningDataReadiness {
  */
 class AppContainer private constructor(
     context: Context,
-    private val db: AppDatabase = AppDatabase.getDatabase(context.applicationContext),
+    dbProvider: () -> AppDatabase,
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+    /**
+     * 콜드 스타트 최적화: Room 빌더(마이그레이션 24종 + 생성 코드 리플렉션)를 Application.onCreate()
+     * 메인 스레드에서 즉시 만들지 않고, 실제 Repository/DAO 최초 접근 시점까지 지연합니다.
+     */
+    private val dbLazy: Lazy<AppDatabase> = lazy(LazyThreadSafetyMode.SYNCHRONIZED) {
+        val startNs = System.nanoTime()
+        val created = dbProvider()
+        com.example.alarm.ActivityLogTracker.logFileIo(
+            context.applicationContext,
+            "FILE_IO_DB_INSTANCE_CREATED",
+            "Room AppDatabase 인스턴스 지연 생성 완료 (${(System.nanoTime() - startNs) / 1_000_000}ms, thread=${Thread.currentThread().name})"
+        )
+        created
+    }
+
+    private val db: AppDatabase
+        get() = dbLazy.value
+
+    /** Room 인스턴스가 이미 생성되었는지 확인합니다(생성을 유발하지 않음). */
+    fun isDatabaseCreated(): Boolean = dbLazy.isInitialized()
     enum class Need {
         LEARNING,
         TIMER_SESSION
@@ -92,7 +112,7 @@ class AppContainer private constructor(
     val timerRuntimeController: TimerRuntimeController by lazy {
         TimerRuntimeController(
             context = appContext,
-            dao = db.subjectManagementDao(),
+            daoProvider = { db.subjectManagementDao() },
             ioDispatcher = ioDispatcher
         )
     }
@@ -201,7 +221,24 @@ class AppContainer private constructor(
      */
     fun warmUpDatabaseAsync(): AppContainer {
         if (dbWarmUpLaunched.compareAndSet(false, true)) {
-            scope.launch { runCatching { db.openHelper.writableDatabase } }
+            scope.launch {
+                val startNs = System.nanoTime()
+                runCatching { db.openHelper.writableDatabase }
+                    .onSuccess {
+                        com.example.alarm.ActivityLogTracker.logFileIo(
+                            appContext,
+                            "FILE_IO_DB_OPEN",
+                            "Room DB 파일 열기(마이그레이션·스키마 검증 포함) 완료 ${(System.nanoTime() - startNs) / 1_000_000}ms"
+                        )
+                    }
+                    .onFailure { e ->
+                        com.example.alarm.ActivityLogTracker.logFileIo(
+                            appContext,
+                            "FILE_IO_DB_OPEN_FAILED",
+                            "Room DB 열기 실패: ${e.javaClass.simpleName}: ${e.message}"
+                        )
+                    }
+            }
         }
         return this
     }
@@ -273,7 +310,11 @@ class AppContainer private constructor(
          */
         fun get(context: Context): AppContainer {
             return instance ?: synchronized(this) {
-                instance ?: AppContainer(context.applicationContext).also { instance = it }
+                val appContext = context.applicationContext
+                instance ?: AppContainer(
+                    context = appContext,
+                    dbProvider = { AppDatabase.getDatabase(appContext) }
+                ).also { instance = it }
             }
         }
 
@@ -283,7 +324,17 @@ class AppContainer private constructor(
             ioDispatcher: CoroutineDispatcher = Dispatchers.IO
         ): AppContainer = AppContainer(
             context = context.applicationContext,
-            db = db,
+            dbProvider = { db },
+            ioDispatcher = ioDispatcher
+        )
+
+        internal fun createLazyForTesting(
+            context: Context,
+            dbProvider: () -> AppDatabase,
+            ioDispatcher: CoroutineDispatcher = Dispatchers.IO
+        ): AppContainer = AppContainer(
+            context = context.applicationContext,
+            dbProvider = dbProvider,
             ioDispatcher = ioDispatcher
         )
     }

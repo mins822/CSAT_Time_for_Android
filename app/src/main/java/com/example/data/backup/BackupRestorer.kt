@@ -3,6 +3,8 @@ package com.example.data.backup
 import android.content.Context
 import android.net.Uri
 import androidx.room.withTransaction
+import com.example.data.backup.domains.ReservationsDomain
+import com.example.data.backup.domains.SoundLibraryDomain
 import com.example.data.backup.legacy.LegacyBackupReader
 import com.example.data.local.AppDatabase
 import com.example.data.local.AppStorageManager
@@ -10,31 +12,52 @@ import com.google.gson.JsonElement
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import java.io.File
+import java.util.Locale
 
 /**
- * Backup Format v4 복원 엔진.
+ * Backup Format v4 통합 복원 엔진 (업그레이드).
  *
- * 흐름:
- * 1. `peek`로 `manifest.json` 선확인 (v4 검증 또는 v1~v3 레거시 어댑터 변환)
- * 2. 선택된 도메인·파일 SHA-256 검증
- * 3. 복원 전 전체 v4 안전 백업 생성 (실패 시 복원 즉시 중단)
- * 4. 오디오 파일을 임시 폴더로 압축 해제 및 해시 검증
- * 5. 단일 `db.withTransaction` 안에서 위상 정렬 순으로 도메인 복원 (실패 시 이번에 복사한 오디오 파일만 삭제)
- * 6. DB 커밋 성공 후 SharedPreferences를 저장소당 `edit()` 한 번으로 적용
- * 7. 각 도메인 `afterRestore` 실행 (알람 재등록, 내장 음원 보장, 저장소 리로드)
+ * 지원 범위:
+ * - 표준 v4 백업 ZIP (`manifest.json` + `domains/<id>.json` + `files/audio/<file>` + `audio_list.json`)
+ * - `manifest.json`이 누락·편집된 v4 도메인 ZIP (`domains/<id>.json` 자동 스캔 복구)
+ * - 폴더째 재압축된 ZIP 및 다중 문자셋(UTF-8/CP949/EUC-KR) 엔트리명 ZIP
+ * - 구버전(v1~v3) 백업 ZIP (`alarms_backup.json`, `settings_backup.json`, `backup.json`, `data/<table_name>.json`, 루트 음원 파일)
+ * - 단독 `.json` 백업 파일 (단일 v4 도메인, 구버전 통합 JSON, 학습 번들 JSON, 타종 설정 JSON, 예약 배열 JSON)
  */
 object BackupRestorer {
     private const val STAGE_DIR_NAME = "backup_stage_tmp"
 
+    private val NON_AUDIO_EXTS = setOf(
+        "json", "txt", "csv", "db", "sqlite", "sqlite3", "db-wal", "db-shm", "wal", "shm",
+        "png", "jpg", "jpeg", "webp", "gif", "bmp"
+    )
+
     suspend fun peek(context: Context, uri: Uri): BackupPreview = withContext(Dispatchers.IO) {
+        val startMs = android.os.SystemClock.elapsedRealtime()
         val handle = BackupZip.ArchiveHandle.open(context, uri)
-            ?: return@withContext corruptedPreview("ZIP 백업 파일을 열 수 없거나 손상되었습니다.")
-        handle.use { inspectArchive(it) }
+            ?: return@withContext corruptedPreview("백업 파일(ZIP/JSON)을 열 수 없거나 손상되었습니다.").also {
+                com.example.alarm.ActivityLogTracker.logBackup(
+                    context,
+                    "BACKUP_PEEK_FAILED",
+                    "백업 미리보기 실패: 파일 열기 불가 (${android.os.SystemClock.elapsedRealtime() - startMs}ms)"
+                )
+            }
+        handle.use { inspectArchive(it) }.also { preview ->
+            com.example.alarm.ActivityLogTracker.logBackup(
+                context,
+                "BACKUP_PEEK_RESULT",
+                "백업 미리보기 완료 (${android.os.SystemClock.elapsedRealtime() - startMs}ms): " +
+                    "형식=${if (preview.isLegacy) "legacy" else "v${preview.manifest?.backupFormatVersion ?: "?"}"}, " +
+                    "무결성=${preview.integrityStatus}, 도메인=${preview.domainSummaries.size}개" +
+                    "(${preview.domainSummaries.entries.joinToString(",") { "${it.key}=${it.value.itemCount}" }}), " +
+                    "이슈=${preview.integrityIssues.size}건"
+            )
+        }
     }
 
     suspend fun peekFile(file: File): BackupPreview = withContext(Dispatchers.IO) {
         val handle = BackupZip.ArchiveHandle.openFile(file)
-            ?: return@withContext corruptedPreview("ZIP 백업 파일을 열 수 없거나 손상되었습니다.")
+            ?: return@withContext corruptedPreview("백업 파일(ZIP/JSON)을 열 수 없거나 손상되었습니다.")
         handle.use { inspectArchive(it) }
     }
 
@@ -100,7 +123,13 @@ object BackupRestorer {
 
     private fun inspectArchive(handle: BackupZip.ArchiveHandle): BackupPreview {
         val manifestBytes = handle.readEntryBytes(BackupFormatConstants.MANIFEST_ENTRY)
-        val v4Manifest = manifestBytes?.let { JsonDataCodec.decodeManifest(it) }
+        val explicitV4Manifest = manifestBytes?.let { JsonDataCodec.decodeManifest(it) }
+        val reconstructedV4Manifest = if (explicitV4Manifest == null) {
+            reconstructManifestFromV4Domains(handle)
+        } else {
+            null
+        }
+        val v4Manifest = explicitV4Manifest ?: reconstructedV4Manifest
 
         if (v4Manifest != null) {
             if (v4Manifest.backupFormatVersion > BackupFormatConstants.BACKUP_FORMAT_VERSION) {
@@ -116,9 +145,11 @@ object BackupRestorer {
             }
 
             val issues = mutableListOf<String>()
+            var hasHashMismatch = false
+            var hasFatalDomainCorruption = false
             val summaries = linkedMapOf<String, DomainSummary>()
             val unknownDomains = mutableListOf<String>()
-            val audioSet = v4Manifest.files.keys.toSet()
+            val audioSet = discoverAllAudioPaths(handle, v4Manifest)
 
             v4Manifest.domains.forEach { (domainId, entry) ->
                 val domain = BackupRegistry.find(domainId)
@@ -133,21 +164,24 @@ object BackupRestorer {
                 val bytes = handle.readEntryBytes(entry.file)
                 if (bytes == null) {
                     issues.add("도메인 파일 읽기 실패: $domainId")
+                    hasFatalDomainCorruption = true
                     return@forEach
                 }
                 if (entry.sha256.isNotBlank()) {
                     val actual = BackupZip.sha256OfBytes(bytes)
                     if (!actual.equals(entry.sha256, ignoreCase = true)) {
                         issues.add("해시 불일치: $domainId")
+                        hasHashMismatch = true
                     }
                 }
-                val envelope = JsonDataCodec.decodeEnvelope(bytes)
+                val envelope = decodeDomainEnvelopeFlexible(bytes, domainId, entry.schema)
                 if (envelope == null) {
                     issues.add("도메인 봉투 형식 오류: $domainId")
+                    hasFatalDomainCorruption = true
                     return@forEach
                 }
                 val migratedData = if (envelope.domainSchema < domain.schemaVersion && envelope.data != null) {
-                    domain.migrate(envelope.domainSchema, envelope.data)
+                    runCatching { domain.migrate(envelope.domainSchema, envelope.data) }.getOrDefault(envelope.data)
                 } else {
                     envelope.data
                 }
@@ -164,17 +198,22 @@ object BackupRestorer {
                 }
             }
 
-            // 파일 해시 확인 (샘플 검증: 누락 여부만 우선 확인해 preview 속도 확보, 복원 시 전체 SHA-256 검증)
+            // 첨부 음원 파일 누락은 경고(issues)로 안내하되, 해시 변조(HASH_MISMATCH_WARNING)로 복원 버튼을 잠그지 않음
             v4Manifest.files.forEach { (path, _) ->
                 if (!handle.hasEntry(path)) {
-                    issues.add("첨부 파일 누락: ${path.substringAfterLast('/')}")
+                    val shortName = path.substringAfterLast('/')
+                    val hasByName = audioSet.any { it.substringAfterLast('/').equals(shortName, ignoreCase = true) }
+                    if (!hasByName) {
+                        issues.add("첨부 음원 누락: $shortName (기본 알람음 대체 또는 건너뛰기 적용)")
+                    }
                 }
             }
 
             val status = when {
-                issues.any { it.contains("형식 오류") || it.contains("읽기 실패") } ->
-                    BackupIntegrityStatus.CORRUPTED
-                issues.isNotEmpty() -> BackupIntegrityStatus.HASH_MISMATCH_WARNING
+                hasFatalDomainCorruption && summaries.isEmpty() -> BackupIntegrityStatus.CORRUPTED
+                hasFatalDomainCorruption -> BackupIntegrityStatus.CORRUPTED
+                hasHashMismatch -> BackupIntegrityStatus.HASH_MISMATCH_WARNING
+                reconstructedV4Manifest != null -> BackupIntegrityStatus.NO_MANIFEST
                 else -> BackupIntegrityStatus.VERIFIED
             }
 
@@ -227,8 +266,21 @@ object BackupRestorer {
         skipSafetyBackup: Boolean,
         onLog: (suspend (String) -> Unit)?
     ): BackupOperationResult {
+        val restoreStartMs = android.os.SystemClock.elapsedRealtime()
+        com.example.alarm.ActivityLogTracker.logBackup(
+            context,
+            "BACKUP_RESTORE_START",
+            "백업 복원 시작: 선택도메인=${selectedDomains.size}개(${selectedDomains.sorted().joinToString(",")}), " +
+                "모드=${options.mode}, 깨진참조건너뛰기=${options.skipBrokenRefs}, 해시불일치허용=${options.allowHashMismatch}, 안전백업생략=$skipSafetyBackup"
+        )
         val manifestBytes = handle.readEntryBytes(BackupFormatConstants.MANIFEST_ENTRY)
-        val v4Manifest = manifestBytes?.let { JsonDataCodec.decodeManifest(it) }
+        val explicitV4Manifest = manifestBytes?.let { JsonDataCodec.decodeManifest(it) }
+        val reconstructedV4Manifest = if (explicitV4Manifest == null) {
+            reconstructManifestFromV4Domains(handle)
+        } else {
+            null
+        }
+        val v4Manifest = explicitV4Manifest ?: reconstructedV4Manifest
         val legacyArchive = if (v4Manifest == null) LegacyBackupReader.read(handle) else null
 
         if (v4Manifest == null && legacyArchive == null) {
@@ -284,6 +336,16 @@ object BackupRestorer {
             } else {
                 val bytes = handle.readEntryBytes(entry.file)
                 if (bytes == null) {
+                    if (options.skipBrokenRefs && targetDomains.size > 1) {
+                        warnings.add(
+                            BackupWarning(
+                                code = BackupWarning.CODE_DOMAIN_PARSE_ERROR,
+                                domain = domain.id,
+                                message = "도메인 파일(${entry.file})이 누락되어 건너뜁니다."
+                            )
+                        )
+                        continue
+                    }
                     return BackupOperationResult(
                         isExport = false,
                         status = BackupOperationStatus.FAILED,
@@ -309,7 +371,7 @@ object BackupRestorer {
                         )
                     }
                 }
-                JsonDataCodec.decodeEnvelope(bytes)
+                decodeDomainEnvelopeFlexible(bytes, domain.id, entry.schema)
             }
 
             if (envelope == null) {
@@ -332,29 +394,45 @@ object BackupRestorer {
             }
 
             val finalData = if (envelope.domainSchema < domain.schemaVersion && envelope.data != null) {
-                domain.migrate(envelope.domainSchema, envelope.data)
+                runCatching { domain.migrate(envelope.domainSchema, envelope.data) }.getOrDefault(envelope.data)
             } else {
                 envelope.data
             }
             envelopesByDomain[domain.id] = envelope.copy(data = finalData)
         }
 
-        // 복원 전 안전 백업 (실패 시 복원 중단)
+        if (envelopesByDomain.isEmpty()) {
+            return BackupOperationResult(
+                isExport = false,
+                status = BackupOperationStatus.FAILED,
+                warnings = warnings,
+                errorMessage = "복원 가능한 유효 도메인 데이터가 없습니다."
+            )
+        }
+
+        // 복원 전 안전 백업 (공간 부족 등으로 실패하더라도 경고를 남기고 사용자 복원은 계속 진행)
         var safetyBackupPath: String? = null
         if (!skipSafetyBackup) {
             try {
                 val safetyFile = BackupExporter.createPreRestoreSafetyBackup(context, db, onLog)
                 safetyBackupPath = safetyFile.absolutePath
             } catch (e: Exception) {
-                return BackupOperationResult(
-                    isExport = false,
-                    status = BackupOperationStatus.FAILED,
-                    errorMessage = "복원 전 안전 백업 생성에 실패하여 복원을 중단했습니다: ${e.message ?: "오류"}"
+                warnings.add(
+                    BackupWarning(
+                        code = "SAFETY_BACKUP_SKIPPED",
+                        domain = "restore",
+                        message = "복원 전 안전 백업을 생략하고 복원을 진행했습니다: ${e.message ?: "저장공간 부족"}"
+                    )
                 )
             }
         }
 
-        // 오디오 파일을 임시 스테이징 폴더에 풀고 해시 검증
+        // audio_list.json 읽기 (존재 시 음원 ID / 원래 파일명 / 제목 기반 정밀 매핑에 활용)
+        val audioListEntries: List<BackupAudioListEntry> = handle.readEntryBytes(BackupFormatConstants.AUDIO_LIST_ENTRY)
+            ?.let { JsonDataCodec.decodeAudioList(it)?.items }
+            .orEmpty()
+
+        // 오디오 파일을 임시 스테이징 폴더에 풀고 해시 검증 (sound_library 또는 reservations 복원 시 스테이징)
         val stageDir = File(context.cacheDir, "$STAGE_DIR_NAME/${System.nanoTime()}").apply { mkdirs() }
         val stagedAudioFiles = linkedMapOf<String, File>()
         val stagedAudioHashes = linkedMapOf<String, String>()
@@ -364,23 +442,28 @@ object BackupRestorer {
         var restartRecommended = false
 
         try {
-            val needAudio = targetDomains.any { it.id == "sound_library" }
+            val needAudio = targetDomains.any {
+                it.id == SoundLibraryDomain.ID || it.id == ReservationsDomain.ID
+            }
             if (needAudio) {
                 onLog?.invoke("사용자 추가 음원 파일 확인 중...")
                 val audioSources: Map<String, String> = if (isLegacy) {
                     legacyArchive!!.audioEntryMap
                 } else {
-                    effectiveManifest.files.keys
-                        .filter { it.startsWith(BackupFormatConstants.FILES_AUDIO_DIR) }
-                        .associateWith { it }
+                    collectV4AudioSourceMap(handle, effectiveManifest, audioListEntries)
                 }
 
+                var stageIdx = 0
                 for ((virtualPath, realEntryPath) in audioSources) {
                     val fileName = BackupZip.sanitizeFileName(virtualPath.substringAfterLast('/'))
-                    val destStage = File(stageDir, fileName)
+                    val destStage = File(stageDir, "${stageIdx}_$fileName")
+                    stageIdx++
                     val pair = handle.copyEntryToFileAndHash(realEntryPath, destStage) ?: continue
                     val (actualHash, _) = pair
-                    val expectedHash = effectiveManifest.files[virtualPath]?.sha256.orEmpty()
+                    val expectedHash = effectiveManifest.files[virtualPath]?.sha256
+                        ?.ifBlank {
+                            audioListEntries.firstOrNull { it.zipPath == virtualPath }?.sha256.orEmpty()
+                        }.orEmpty()
                     if (!isLegacy && expectedHash.isNotBlank() && !actualHash.equals(expectedHash, ignoreCase = true)) {
                         if (!options.allowHashMismatch) {
                             return BackupOperationResult(
@@ -393,7 +476,7 @@ object BackupRestorer {
                         warnings.add(
                             BackupWarning(
                                 code = BackupWarning.CODE_HASH_MISMATCH,
-                                domain = "sound_library",
+                                domain = SoundLibraryDomain.ID,
                                 itemName = fileName,
                                 message = "음원 파일 해시 불일치를 무시하고 복원함"
                             )
@@ -413,6 +496,7 @@ object BackupRestorer {
                 audioDir = audioDir,
                 stagedAudioFiles = stagedAudioFiles,
                 stagedAudioHashes = stagedAudioHashes,
+                audioListEntries = audioListEntries,
                 warnings = warnings,
                 isLegacyArchive = isLegacy
             )
@@ -446,6 +530,11 @@ object BackupRestorer {
                 restoreCtx.copiedAudioFiles.forEach { f ->
                     runCatching { if (f.exists()) f.delete() }
                 }
+                com.example.alarm.ActivityLogTracker.logBackup(
+                    context,
+                    "BACKUP_RESTORE_TX_ERROR",
+                    "백업 복원 DB 트랜잭션 롤백 (${android.os.SystemClock.elapsedRealtime() - restoreStartMs}ms): ${e.javaClass.simpleName}: ${e.message}"
+                )
                 return BackupOperationResult(
                     isExport = false,
                     status = BackupOperationStatus.FAILED,
@@ -466,7 +555,7 @@ object BackupRestorer {
                 }
             }
 
-            // 복원 후 훅 실행 (알람 재등록, 내장 음원 보장, 저장소 리로드)
+            // 복원 후 훅 실행 (알람 재등록, 내장 음원 보장, 마이그레이션 완료 표식, 저장소 리로드)
             onLog?.invoke("복원 후 마무리 작업 중...")
             for (domain in targetDomains) {
                 if (domain.id in restoredDomainIds) {
@@ -479,6 +568,14 @@ object BackupRestorer {
             } else {
                 BackupOperationStatus.SUCCESS_WITH_WARNINGS
             }
+            com.example.alarm.ActivityLogTracker.logBackup(
+                context,
+                "BACKUP_RESTORE_COMPLETE",
+                "백업 복원 완료 (${android.os.SystemClock.elapsedRealtime() - restoreStartMs}ms): " +
+                    "상태=$finalStatus, 복원도메인=${restoredDomainIds.size}개(${restoredDomainIds.joinToString(",")}), " +
+                    "audio_list=${audioListEntries.size}건, 스테이징음원=${stagedAudioFiles.size}개, " +
+                    "건너뜀=${totalSkipped}건, 경고=${warnings.size}건, 안전백업=${safetyBackupPath != null}"
+            )
             return BackupOperationResult(
                 isExport = false,
                 status = finalStatus,
@@ -491,6 +588,184 @@ object BackupRestorer {
         } finally {
             runCatching { stageDir.deleteRecursively() }
         }
+    }
+
+    /**
+     * `domains/<id>.json` 파일에서 표준 봉투(`csat-time.domain`)는 물론,
+     * 사용자가 직접 편집해 배열/객체만 남긴 순수 JSON 파일도 유연하게 디코딩합니다.
+     */
+    private fun decodeDomainEnvelopeFlexible(
+        bytes: ByteArray,
+        fallbackDomainId: String,
+        fallbackSchema: Int
+    ): DomainEnvelope? {
+        JsonDataCodec.decodeEnvelope(bytes)?.let { return it }
+        return runCatching {
+            val parsed = JsonDataCodec.parseUtf8(bytes)
+            if (parsed.isJsonArray) {
+                DomainEnvelope(
+                    format = BackupFormatConstants.DOMAIN_FORMAT,
+                    domain = fallbackDomainId,
+                    domainSchema = fallbackSchema,
+                    count = parsed.asJsonArray.size(),
+                    data = parsed
+                )
+            } else if (parsed.isJsonObject) {
+                val obj = parsed.asJsonObject
+                // format 필드가 누락되었지만 data 필드가 있는 반-봉투 JSON
+                val payload = if (obj.has("data") && (obj.has("domain") || obj.has("domainSchema"))) {
+                    obj.get("data")
+                } else {
+                    obj
+                }
+                DomainEnvelope(
+                    format = BackupFormatConstants.DOMAIN_FORMAT,
+                    domain = obj.stringOrDefault("domain", fallbackDomainId),
+                    domainSchema = obj.intOrDefault("domainSchema", fallbackSchema),
+                    exportedAt = obj.stringOrDefault("exportedAt", ""),
+                    count = obj.intOrDefault("count", 0),
+                    data = payload
+                )
+            } else {
+                null
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * `manifest.json`이 누락되거나 손상된 v4 구조 ZIP(`domains/<id>.json`)에서 가상 매니페스트를 자동 재구성합니다.
+     */
+    private fun reconstructManifestFromV4Domains(handle: BackupZip.ArchiveHandle): BackupManifest? {
+        val domainEntries = handle.entryNames.filter { path ->
+            val lower = path.lowercase(Locale.ROOT)
+            lower.startsWith(BackupFormatConstants.DOMAINS_DIR) && lower.endsWith(".json")
+        }
+        if (domainEntries.isEmpty()) return null
+
+        val domainsMap = linkedMapOf<String, BackupManifestDomainEntry>()
+        var exportedAt = ""
+        domainEntries.forEach { entryPath ->
+            val fileNameNoExt = entryPath.substringAfterLast('/').removeSuffix(".json").removeSuffix(".JSON")
+            val bytes = handle.readEntryBytes(entryPath) ?: return@forEach
+            val env = decodeDomainEnvelopeFlexible(bytes, fileNameNoExt, 1) ?: return@forEach
+            val domainId = env.domain.ifBlank { fileNameNoExt }
+            if (exportedAt.isBlank() && env.exportedAt.isNotBlank()) {
+                exportedAt = env.exportedAt
+            }
+            domainsMap[domainId] = BackupManifestDomainEntry(
+                schema = env.domainSchema,
+                count = env.count,
+                file = entryPath,
+                sha256 = "",
+                sizeBytes = bytes.size.toLong()
+            )
+        }
+        if (domainsMap.isEmpty()) return null
+
+        val audioListItems = handle.readEntryBytes(BackupFormatConstants.AUDIO_LIST_ENTRY)
+            ?.let { JsonDataCodec.decodeAudioList(it)?.items }
+            .orEmpty()
+            .associateBy { it.zipPath }
+
+        val filesMap = linkedMapOf<String, BackupManifestFileEntry>()
+        handle.entryNames.forEach { path ->
+            if (isAudioArchiveEntry(path)) {
+                val virtualPath = if (path.startsWith(BackupFormatConstants.FILES_AUDIO_DIR)) {
+                    path
+                } else {
+                    "${BackupFormatConstants.FILES_AUDIO_DIR}${BackupZip.sanitizeFileName(path.substringAfterLast('/'))}"
+                }
+                val meta = audioListItems[path] ?: audioListItems[virtualPath]
+                filesMap[virtualPath] = BackupManifestFileEntry(
+                    ownerDomain = meta?.ownerDomain?.ifBlank { SoundLibraryDomain.ID } ?: SoundLibraryDomain.ID,
+                    sha256 = "",
+                    sizeBytes = handle.getEntrySize(path),
+                    originalName = meta?.originalUriPath.orEmpty(),
+                    soundTitle = meta?.name.orEmpty(),
+                    durationSeconds = meta?.durationSeconds ?: 0
+                )
+            }
+        }
+
+        return BackupManifest(
+            format = BackupFormatConstants.BACKUP_FORMAT,
+            backupFormatVersion = BackupFormatConstants.BACKUP_FORMAT_VERSION,
+            createdAtKst = exportedAt,
+            createdAt = exportedAt,
+            domains = domainsMap,
+            files = filesMap
+        )
+    }
+
+    private fun discoverAllAudioPaths(
+        handle: BackupZip.ArchiveHandle,
+        manifest: BackupManifest
+    ): Set<String> {
+        val result = linkedSetOf<String>()
+        result.addAll(manifest.files.keys)
+        handle.entryNames.forEach { path ->
+            if (isAudioArchiveEntry(path)) {
+                if (path.startsWith(BackupFormatConstants.FILES_AUDIO_DIR)) {
+                    result.add(path)
+                } else {
+                    result.add("${BackupFormatConstants.FILES_AUDIO_DIR}${path.substringAfterLast('/')}")
+                }
+            }
+        }
+        return result
+    }
+
+    private fun collectV4AudioSourceMap(
+        handle: BackupZip.ArchiveHandle,
+        manifest: BackupManifest,
+        audioListEntries: List<BackupAudioListEntry>
+    ): Map<String, String> {
+        val map = linkedMapOf<String, String>()
+        manifest.files.keys
+            .filter { it.startsWith(BackupFormatConstants.FILES_AUDIO_DIR) }
+            .forEach { path ->
+                if (handle.hasEntry(path)) {
+                    map[path] = path
+                }
+            }
+        audioListEntries.forEach { item ->
+            val zp = item.zipPath.ifBlank { "${BackupFormatConstants.FILES_AUDIO_DIR}${item.fileName}" }
+            if (zp !in map && handle.hasEntry(zp)) {
+                map[zp] = zp
+            }
+        }
+        // ZIP 내부에 직접 들어있는 추가 음원 파일(`files/audio/*` 또는 루트 오디오 파일)도 누락 없이 수집
+        handle.entryNames.forEach { entryPath ->
+            if (!isAudioArchiveEntry(entryPath)) return@forEach
+            val virtualPath = if (entryPath.startsWith(BackupFormatConstants.FILES_AUDIO_DIR)) {
+                entryPath
+            } else {
+                "${BackupFormatConstants.FILES_AUDIO_DIR}${BackupZip.sanitizeFileName(entryPath.substringAfterLast('/'))}"
+            }
+            if (virtualPath !in map) {
+                map[virtualPath] = entryPath
+            }
+        }
+        return map
+    }
+
+    private fun isAudioArchiveEntry(entryPath: String): Boolean {
+        val lower = entryPath.lowercase(Locale.ROOT)
+        if (lower.startsWith(BackupFormatConstants.DOMAINS_DIR) ||
+            lower.startsWith("data/") ||
+            lower.startsWith("csv/") ||
+            lower.startsWith("snapshot/") ||
+            lower.startsWith("images/")
+        ) {
+            return false
+        }
+        if (lower.startsWith(BackupFormatConstants.FILES_AUDIO_DIR)) {
+            val fn = lower.substringAfterLast('/')
+            return fn.isNotBlank() && !fn.endsWith(".json")
+        }
+        val fileName = lower.substringAfterLast('/')
+        val ext = fileName.substringAfterLast('.', "")
+        return ext.isNotBlank() && ext !in NON_AUDIO_EXTS
     }
 
     private fun corruptedPreview(message: String): BackupPreview = BackupPreview(
