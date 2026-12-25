@@ -30,7 +30,8 @@ internal data class ClothBakeKey(
     val isDark: Boolean,
     val ambient: Boolean,
     val steps: Int,
-    val densityQ: Int
+    val densityQ: Int,
+    val physicsHash: Int = 0
 ) {
     /** RGBA_8888 기준 오프스크린 레이어 추정 GPU 메모리(Bytes) */
     val estimatedBytes: Long
@@ -226,7 +227,8 @@ internal class ClothLiftLayerPool(
     fun cancelStaleWorkForConfigChange(
         currentDensityQ: Int,
         isDark: Boolean,
-        ambient: Boolean
+        ambient: Boolean,
+        physicsHash: Int = 0
     ): Int {
         if (disposed) return 0
         return ScrollPerfTrace.section(PerfettoTraceCategories.LAYER_CONFIG_CANCEL) {
@@ -236,7 +238,7 @@ internal class ClothLiftLayerPool(
                 while (bakeQueue.isNotEmpty()) {
                     val task = bakeQueue.pollFirst() ?: break
                     val k = task.key
-                    if (k.densityQ == currentDensityQ && k.isDark == isDark && k.ambient == ambient) {
+                    if (k.densityQ == currentDensityQ && k.isDark == isDark && k.ambient == ambient && k.physicsHash == physicsHash) {
                         retained.addLast(task)
                     } else {
                         pendingKeys.remove(k)
@@ -252,7 +254,7 @@ internal class ClothLiftLayerPool(
             val iter = entries.entries.iterator()
             while (iter.hasNext()) {
                 val (k, entry) = iter.next()
-                if (entry.refs <= 0 && (k.densityQ != currentDensityQ || k.isDark != isDark || k.ambient != ambient)) {
+                if (entry.refs <= 0 && (k.densityQ != currentDensityQ || k.isDark != isDark || k.ambient != ambient || k.physicsHash != physicsHash)) {
                     iter.remove()
                     if (idleCount > 0) idleCount--
                     idleEvictionCount++

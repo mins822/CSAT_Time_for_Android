@@ -1371,6 +1371,11 @@ fun DeveloperOptionsSection(
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.3f))
                 Spacer(modifier = Modifier.height(16.dp))
 
+                // 4.5. ClothLift 물리 · 품질 · 융기 폭 진단
+                DeveloperClothLiftDiagnosticCard()
+
+                Spacer(modifier = Modifier.height(16.dp))
+
                 // 5. 개발자 모드 비활성화
                 Row(
                     verticalAlignment = Alignment.CenterVertically,

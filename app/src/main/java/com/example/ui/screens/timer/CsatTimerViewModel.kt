@@ -208,6 +208,7 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
     private val seatPulseJobs = mutableMapOf<Int, Job>()
 
     private var isSelfPersisting: Boolean = false
+    private var pendingPrefsReloadJob: Job? = null
 
     private val appPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, key ->
         when (key) {
@@ -222,7 +223,10 @@ class CsatTimerViewModel(application: Application) : AndroidViewModel(applicatio
 
     private val csatPrefsListener = android.content.SharedPreferences.OnSharedPreferenceChangeListener { _, _ ->
         if (!isSelfPersisting) {
-            reloadPersistedSettings()
+            pendingPrefsReloadJob?.cancel()
+            pendingPrefsReloadJob = viewModelScope.launch(kotlinx.coroutines.Dispatchers.Main) {
+                reloadPersistedSettings()
+            }
         }
     }
 

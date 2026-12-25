@@ -1,5 +1,8 @@
 package com.example.ui.screens
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -59,7 +62,9 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import com.example.ui.components.ClothLiftShape
 import com.example.ui.features.schedule.ScheduleViewModel
 import com.example.ui.utils.ViscoelasticAnimatedVisibility
+import com.example.ui.utils.ViscoelasticProfilePresets
 import com.example.ui.utils.ViscoelasticRippleIndication
+import com.example.ui.utils.rememberViscoelasticFloatAsState
 import com.example.utils.DDayCalculator
 import com.example.utils.tr
 import java.util.Locale
@@ -208,7 +213,7 @@ internal fun AllServicesSubDetailHeader(
     modifier: Modifier = Modifier
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val circleBg = com.example.ui.theme.GlassTokens.subTile(isDark, isSelected = true)
+    val iconSurfaceBg = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)
 
     SettingsClothCard(
         id = "all_services_detail_header_$title",
@@ -227,7 +232,7 @@ internal fun AllServicesSubDetailHeader(
                 FilledTonalIconButton(
                     onClick = onBack,
                     colors = IconButtonDefaults.filledTonalIconButtonColors(
-                        containerColor = circleBg,
+                        containerColor = iconSurfaceBg,
                         contentColor = MaterialTheme.colorScheme.onSurface
                     ),
                     modifier = Modifier
@@ -250,8 +255,13 @@ internal fun AllServicesSubDetailHeader(
                 Box(
                     modifier = Modifier
                         .size(46.dp)
+                        .settingsClothPill(
+                            id = "all_services_detail_header_icon_$title",
+                            lift = 0.52f,
+                            shape = ClothLiftShape.Circle
+                        )
                         .clip(CircleShape)
-                        .background(circleBg),
+                        .background(iconSurfaceBg),
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
@@ -295,7 +305,12 @@ internal fun AllServicesSubDetailHeader(
 
 /**
  * 전체 서비스의 최상위 범주 카드 (시험 운영 / 학습 관리 / 일정 관리).
+ * - 접힘 상태: 설정 탭의 대분류 알약 카드(CircleShape / ClothLiftShape.Pill, min 74.dp) 형태 + 낮은 높이 ClothLift 원형 아이콘
+ * - 펼침 상태: 기존 40.dp 라운드 카드 및 내부 하위 타일 계층 유지 + 높은 높이(0.50f) ClothLift 원형 아이콘으로 자연스럽게 상승
  */
+private const val ALL_SERVICES_SECTION_ICON_EXPANDED_LIFT = 0.50f
+private const val ALL_SERVICES_SECTION_ICON_COLLAPSED_LIFT = 0.14f
+
 @Composable
 internal fun AllServicesSectionCard(
     category: ServiceCategoryId,
@@ -306,27 +321,83 @@ internal fun AllServicesSectionCard(
     content: @Composable () -> Unit
 ) {
     val isDark = MaterialTheme.colorScheme.background.luminance() < 0.5f
-    val iconCircleBg = com.example.ui.theme.GlassTokens.subTile(isDark, isSelected = true)
+    val expandProgress by rememberViscoelasticFloatAsState(
+        targetValue = if (isExpanded) 1f else 0f,
+        profile = ViscoelasticProfilePresets.SNAPPY_UI_TRANSITION,
+        visibilityThreshold = 0.004f,
+        label = "allServicesSectionExpand_${category.name}"
+    )
+    val isSettledCollapsed = !isExpanded && expandProgress <= 0.008f
+    val resolvedShape = if (isSettledCollapsed) CircleShape else cardShape
+    val resolvedClothShape = if (isSettledCollapsed) {
+        ClothLiftShape.Pill
+    } else {
+        ClothLiftShape.RoundedRect(40.dp)
+    }
+
+    val cardVerticalPadding by animateDpAsState(
+        targetValue = if (isExpanded) 18.dp else 15.dp,
+        animationSpec = tween(220),
+        label = "allServicesCardVerticalPadding_${category.name}"
+    )
+    val headerRowVerticalPadding by animateDpAsState(
+        targetValue = if (isExpanded) 4.dp else 0.dp,
+        animationSpec = tween(220),
+        label = "allServicesHeaderRowVerticalPadding_${category.name}"
+    )
+    val titleSubtitleGap by animateDpAsState(
+        targetValue = if (isExpanded) 2.dp else 3.dp,
+        animationSpec = tween(220),
+        label = "allServicesTitleSubtitleGap_${category.name}"
+    )
+    val iconClothLift = if (isExpanded) {
+        ALL_SERVICES_SECTION_ICON_EXPANDED_LIFT
+    } else {
+        ALL_SERVICES_SECTION_ICON_COLLAPSED_LIFT
+    }
+    val iconCircleBg = if (isDark) Color(0xFF181818) else Color(0xFFFFFFFF)
+    val iconTint by animateColorAsState(
+        targetValue = if (isExpanded) {
+            MaterialTheme.colorScheme.primary
+        } else {
+            MaterialTheme.colorScheme.onSurfaceVariant
+        },
+        animationSpec = tween(220),
+        label = "allServicesIconTint_${category.name}"
+    )
 
     SettingsClothCard(
         id = "all_services_section_${category.name}",
+        onClick = if (!isExpanded) onToggleExpand else null,
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 74.dp)
             .testTag("all_services_section_${category.name}"),
-        shape = cardShape,
-        clothShape = ClothLiftShape.RoundedRect(40.dp),
+        shape = resolvedShape,
+        clothShape = resolvedClothShape,
         lift = com.example.ui.theme.ClothTier.LIFT_CARD,
-        verticalSplitStretch = true,
-        verticalArrangement = Arrangement.Top
+        verticalSplitStretch = !isSettledCollapsed,
+        verticalArrangement = if (isSettledCollapsed) Arrangement.Center else Arrangement.Top
     ) {
-        Column(modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp)) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp, vertical = cardVerticalPadding)
+        ) {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .minimumInteractiveComponentSize()
-                    .clip(RoundedCornerShape(24.dp))
-                    .clickable(onClick = onToggleExpand)
-                    .padding(vertical = 4.dp)
+                    .then(
+                        if (isExpanded) {
+                            Modifier
+                                .minimumInteractiveComponentSize()
+                                .clip(RoundedCornerShape(24.dp))
+                                .clickable(onClick = onToggleExpand)
+                                .padding(vertical = headerRowVerticalPadding)
+                        } else {
+                            Modifier.padding(vertical = headerRowVerticalPadding)
+                        }
+                    )
                     .testTag("all_services_section_header_${category.name}"),
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween
@@ -338,6 +409,11 @@ internal fun AllServicesSectionCard(
                     Box(
                         modifier = Modifier
                             .size(42.dp)
+                            .settingsClothPill(
+                                id = "all_services_section_icon_${category.name}",
+                                lift = iconClothLift,
+                                shape = ClothLiftShape.Circle
+                            )
                             .clip(CircleShape)
                             .background(iconCircleBg),
                         contentAlignment = Alignment.Center
@@ -345,7 +421,7 @@ internal fun AllServicesSectionCard(
                         Icon(
                             imageVector = category.icon,
                             contentDescription = null,
-                            tint = MaterialTheme.colorScheme.primary,
+                            tint = iconTint,
                             modifier = Modifier.size(22.dp)
                         )
                     }
@@ -353,12 +429,14 @@ internal fun AllServicesSectionCard(
                     Column {
                         Text(
                             text = category.localizedTitle(),
-                            style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.ExtraBold),
+                            style = MaterialTheme.typography.titleMedium.copy(
+                                fontWeight = if (isExpanded) FontWeight.ExtraBold else FontWeight.Bold
+                            ),
                             color = MaterialTheme.colorScheme.onSurface,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
-                        Spacer(modifier = Modifier.height(2.dp))
+                        Spacer(modifier = Modifier.height(titleSubtitleGap))
                         Text(
                             text = category.localizedShortDescription(),
                             style = MaterialTheme.typography.bodySmall,

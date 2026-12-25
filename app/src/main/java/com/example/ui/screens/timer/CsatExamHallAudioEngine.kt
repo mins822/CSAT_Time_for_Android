@@ -5,6 +5,7 @@ import android.media.AudioAttributes
 import android.media.AudioFormat
 import android.media.AudioTrack
 import android.media.MediaCodec
+import android.media.MediaDataSource
 import android.media.MediaExtractor
 import android.media.MediaFormat
 import android.os.SystemClock
@@ -16,6 +17,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import java.nio.ByteOrder
 import java.util.concurrent.ConcurrentLinkedQueue
 import kotlin.math.PI
@@ -41,7 +43,7 @@ private data class SpriteClipDef(
     val lengthSec: Float
 )
 
-private class BufferClipDef(
+internal class BufferClipDef(
     val buffer: FloatArray,
     val startSec: Float,
     val lengthSec: Float
@@ -144,15 +146,23 @@ class CsatExamHallAudioEngine(
     @Volatile
     private var isReleased = false
 
+    @Volatile
     private var paperPcm: FloatArray? = null
+    @Volatile
     private var pencilPcm: FloatArray? = null
+    @Volatile
     private var noisePcm: FloatArray? = null
 
     // 업로드된 6종 m4a 음원에서 추출된 클립 풀
+    @Volatile
     private var customPaperClips: List<BufferClipDef> = emptyList()
+    @Volatile
     private var customWritingClips: List<BufferClipDef> = emptyList()
+    @Volatile
     private var customUnderlineClips: List<BufferClipDef> = emptyList()
+    @Volatile
     private var customEraserStrokeClips: List<BufferClipDef> = emptyList()
+    @Volatile
     private var customEraserSweepClips: List<BufferClipDef> = emptyList()
 
     @Volatile
@@ -202,7 +212,7 @@ class CsatExamHallAudioEngine(
         if (ambientTargetOn != playing) {
             ambientTargetOn = playing
             if (playing) {
-                scope.launch {
+                scope.launch(Dispatchers.IO) {
                     if (ensureInitialized()) {
                         wakeMixer()
                     }
@@ -240,15 +250,20 @@ class CsatExamHallAudioEngine(
     }
 
     /**
-     * 정규화된 PCM 배열에서 에너지가 활성화된 유효 소리 구간들을 자동 감지하여 클립 리스트로 반환합니다.
+     * 정규화된 PCM 배열에서 에너지가 활성화된 유효 소리 구간들을 자동 감지하여
+     * 각 클립만 독립된 소형 FloatArray로 잘라내어 반환합니다(원본 장시간 버퍼 메모리 점유 방지).
      */
-    private fun extractActiveClips(
+    internal fun extractActiveClips(
         pcm: FloatArray,
         minClipSec: Float,
         maxClipSec: Float,
-        fallbackStepSec: Float
+        fallbackStepSec: Float,
+        maxClips: Int = 18
     ): List<BufferClipDef> {
         if (pcm.size < SAMPLE_RATE / 10) return emptyList()
+        val safeMinClip = minClipSec.coerceAtLeast(0.05f)
+        val safeMaxClip = max(safeMinClip, maxClipSec)
+        val safeFallbackStep = fallbackStepSec.coerceAtLeast(safeMinClip)
         val winFrames = (SAMPLE_RATE * 0.05f).toInt().coerceAtLeast(256)
         val numWins = pcm.size / winFrames
         if (numWins <= 0) return emptyList()
@@ -305,150 +320,177 @@ class CsatExamHallAudioEngine(
             merged.add(s to d)
         }
 
+        fun sliceClip(startSec: Float, durSec: Float): BufferClipDef? {
+            if (pcm.size < 2) return null
+            val startIdx = (startSec * SAMPLE_RATE).toInt().coerceIn(0, pcm.size - 2)
+            val endIdx = ((startSec + durSec) * SAMPLE_RATE).toInt().coerceIn(startIdx + 2, pcm.size)
+            if (endIdx - startIdx < 2) return null
+            val sliced = pcm.copyOfRange(startIdx, endIdx)
+            return BufferClipDef(
+                buffer = sliced,
+                startSec = 0f,
+                lengthSec = sliced.size.toFloat() / SAMPLE_RATE
+            )
+        }
+
         val totalSec = pcm.size.toFloat() / SAMPLE_RATE
         val result = mutableListOf<BufferClipDef>()
         for ((s, d) in merged) {
+            if (result.size >= maxClips) break
             val paddedStart = (s - 0.02f).coerceAtLeast(0f)
-            val paddedDur = (d + 0.05f).coerceIn(minClipSec, min(maxClipSec, totalSec - paddedStart))
-            if (paddedDur >= minClipSec * 0.8f) {
-                result.add(BufferClipDef(pcm, paddedStart, paddedDur))
+            val remainingSec = (totalSec - paddedStart).coerceAtLeast(0f)
+            val upperBound = min(safeMaxClip, remainingSec)
+            if (upperBound < safeMinClip * 0.8f) continue
+            val lowerBound = min(safeMinClip, upperBound)
+            val paddedDur = (d + 0.05f).coerceIn(lowerBound, upperBound)
+            if (paddedDur >= safeMinClip * 0.8f) {
+                sliceClip(paddedStart, paddedDur)?.let { result.add(it) }
             }
         }
 
-        if (result.isEmpty() && totalSec >= minClipSec) {
+        if (result.isEmpty() && totalSec >= safeMinClip) {
             var cur = 0f
-            while (cur + minClipSec <= totalSec) {
-                val len = min(fallbackStepSec, totalSec - cur).coerceAtMost(maxClipSec)
-                result.add(BufferClipDef(pcm, cur, len))
-                cur += fallbackStepSec
+            while (cur + safeMinClip <= totalSec && result.size < maxClips) {
+                val len = min(safeFallbackStep, totalSec - cur).coerceAtMost(safeMaxClip)
+                sliceClip(cur, len)?.let { result.add(it) }
+                cur += safeFallbackStep
             }
         }
         return result
     }
 
+    private fun loadCustomClips(
+        assetPath: String,
+        targetPeak: Float,
+        minClipSec: Float,
+        maxClipSec: Float,
+        fallbackStepSec: Float,
+        maxDurationSec: Float = 24f
+    ): List<BufferClipDef> {
+        return try {
+            val decoded = decodeAssetToMonoFloat(assetPath, SAMPLE_RATE, maxDurationSec)
+            if (decoded.size < SAMPLE_RATE / 10) return emptyList()
+            normalizeBufferInPlace(decoded, targetPeak)
+            extractActiveClips(
+                pcm = decoded,
+                minClipSec = minClipSec,
+                maxClipSec = maxClipSec,
+                fallbackStepSec = fallbackStepSec
+            )
+        } catch (oom: OutOfMemoryError) {
+            Log.w(TAG, "OOM while decoding optional exam hall clip $assetPath: ${oom.message}")
+            emptyList()
+        } catch (e: Throwable) {
+            Log.w(TAG, "Skipping optional exam hall clip $assetPath: ${e.message}")
+            emptyList()
+        }
+    }
+
     suspend fun ensureInitialized(): Boolean {
         if (isReleased) return false
         if (isInitialized) return true
-        return initMutex.withLock {
-            if (isReleased) return@withLock false
-            if (isInitialized) return@withLock true
+        return withContext(Dispatchers.IO) {
+            initMutex.withLock {
+                if (isReleased) return@withLock false
+                if (isInitialized) return@withLock true
 
-            val ok = runCatching {
-                val paper = decodeAssetToMonoFloat("exam_hall/paper_sprite.mp3", SAMPLE_RATE)
-                val pencil = decodeAssetToMonoFloat("exam_hall/pencil_sprite.mp3", SAMPLE_RATE)
+                val ok = try {
+                    val paper = decodeAssetToMonoFloat("exam_hall/paper_sprite.mp3", SAMPLE_RATE, maxDurationSec = 25f)
+                    val pencil = decodeAssetToMonoFloat("exam_hall/pencil_sprite.mp3", SAMPLE_RATE, maxDurationSec = 25f)
 
-                // 업로드된 6종 m4a 디코딩 및 피크 정규화
-                val m4aPaper = normalizeBufferInPlace(
-                    decodeAssetToMonoFloat("exam_hall/paper.m4a", SAMPLE_RATE),
-                    targetPeak = 0.65f
-                )
-                val m4aWriting = normalizeBufferInPlace(
-                    decodeAssetToMonoFloat("exam_hall/pencil_writing.m4a", SAMPLE_RATE),
-                    targetPeak = 0.62f
-                )
-                val m4aUnderline = normalizeBufferInPlace(
-                    decodeAssetToMonoFloat("exam_hall/pencil_underline.m4a", SAMPLE_RATE),
-                    targetPeak = 0.62f
-                )
-                val m4aEraserMain = normalizeBufferInPlace(
-                    decodeAssetToMonoFloat("exam_hall/eraser.m4a", SAMPLE_RATE),
-                    targetPeak = 0.65f
-                )
-                val m4aEraser1 = normalizeBufferInPlace(
-                    decodeAssetToMonoFloat("exam_hall/eraser_1.m4a", SAMPLE_RATE),
-                    targetPeak = 0.65f
-                )
-                val m4aEraser2 = normalizeBufferInPlace(
-                    decodeAssetToMonoFloat("exam_hall/eraser_2.m4a", SAMPLE_RATE),
-                    targetPeak = 0.65f
-                )
+                    if (paper.size < 2 || pencil.size < 2) {
+                        false
+                    } else {
+                        // 6종 m4a 음원은 파일별로 순차 디코딩 후 유효 클립만 슬라이싱하여 메모리 피크를 최소화
+                        customPaperClips = loadCustomClips(
+                            assetPath = "exam_hall/paper.m4a",
+                            targetPeak = 0.65f,
+                            minClipSec = 0.45f,
+                            maxClipSec = 1.45f,
+                            fallbackStepSec = 0.90f
+                        )
+                        customWritingClips = loadCustomClips(
+                            assetPath = "exam_hall/pencil_writing.m4a",
+                            targetPeak = 0.62f,
+                            minClipSec = 0.16f,
+                            maxClipSec = 0.85f,
+                            fallbackStepSec = 0.38f
+                        )
+                        customUnderlineClips = loadCustomClips(
+                            assetPath = "exam_hall/pencil_underline.m4a",
+                            targetPeak = 0.62f,
+                            minClipSec = 0.24f,
+                            maxClipSec = 0.78f,
+                            fallbackStepSec = 0.50f
+                        )
 
-                customPaperClips = extractActiveClips(
-                    pcm = m4aPaper,
-                    minClipSec = 0.45f,
-                    maxClipSec = 1.45f,
-                    fallbackStepSec = 0.90f
-                )
-                customWritingClips = extractActiveClips(
-                    pcm = m4aWriting,
-                    minClipSec = 0.16f,
-                    maxClipSec = 0.85f,
-                    fallbackStepSec = 0.38f
-                )
-                customUnderlineClips = extractActiveClips(
-                    pcm = m4aUnderline,
-                    minClipSec = 0.24f,
-                    maxClipSec = 0.78f,
-                    fallbackStepSec = 0.50f
-                )
+                        // 지우개 소리는 업로드된 3개 파일(eraser, eraser_1, eraser_2) 클립을 결합
+                        val eraserStrokes = mutableListOf<BufferClipDef>()
+                        eraserStrokes.addAll(
+                            loadCustomClips(
+                                assetPath = "exam_hall/eraser.m4a",
+                                targetPeak = 0.65f,
+                                minClipSec = 0.35f,
+                                maxClipSec = 1.65f,
+                                fallbackStepSec = 0.95f
+                            )
+                        )
+                        eraserStrokes.addAll(
+                            loadCustomClips(
+                                assetPath = "exam_hall/eraser_1.m4a",
+                                targetPeak = 0.65f,
+                                minClipSec = 0.28f,
+                                maxClipSec = 1.35f,
+                                fallbackStepSec = 0.75f
+                            )
+                        )
+                        val eraser2Clips = loadCustomClips(
+                            assetPath = "exam_hall/eraser_2.m4a",
+                            targetPeak = 0.65f,
+                            minClipSec = 0.25f,
+                            maxClipSec = 1.15f,
+                            fallbackStepSec = 0.65f
+                        )
+                        eraserStrokes.addAll(eraser2Clips)
+                        customEraserStrokeClips = eraserStrokes
 
-                // 지우개 소리는 기존 스프라이트를 완전히 대체하여 업로드된 3개 파일(eraser, eraser_1, eraser_2)만 사용
-                val eraserStrokes = mutableListOf<BufferClipDef>()
-                eraserStrokes.addAll(
-                    extractActiveClips(
-                        pcm = m4aEraserMain,
-                        minClipSec = 0.35f,
-                        maxClipSec = 1.65f,
-                        fallbackStepSec = 0.95f
-                    )
-                )
-                eraserStrokes.addAll(
-                    extractActiveClips(
-                        pcm = m4aEraser1,
-                        minClipSec = 0.28f,
-                        maxClipSec = 1.35f,
-                        fallbackStepSec = 0.75f
-                    )
-                )
-                val eraser2Clips = extractActiveClips(
-                    pcm = m4aEraser2,
-                    minClipSec = 0.25f,
-                    maxClipSec = 1.15f,
-                    fallbackStepSec = 0.65f
-                )
-                eraserStrokes.addAll(eraser2Clips)
-                customEraserStrokeClips = eraserStrokes
+                        val sweepClips = mutableListOf<BufferClipDef>()
+                        sweepClips.addAll(eraser2Clips)
+                        sweepClips.addAll(eraserStrokes.filter { it.lengthSec <= 0.85f })
+                        customEraserSweepClips = if (sweepClips.isNotEmpty()) sweepClips else eraserStrokes
 
-                // 지우개 결 정리 / 짧게 지우기(crumb)에는 짧은 eraser_2 및 eraser_1 클립을 우선 배치
-                val sweepClips = mutableListOf<BufferClipDef>()
-                sweepClips.addAll(eraser2Clips)
-                sweepClips.addAll(
-                    eraserStrokes.filter { it.lengthSec <= 0.85f }
-                )
-                customEraserSweepClips = if (sweepClips.isNotEmpty()) sweepClips else eraserStrokes
+                        val rng = Random(202701)
+                        val noise = FloatArray(SAMPLE_RATE * 3) { rng.nextFloat() * 2f - 1f }
 
-                val rng = Random(202701)
-                val noise = FloatArray(SAMPLE_RATE * 3) { rng.nextFloat() * 2f - 1f }
-
-                if (paper.isEmpty() || pencil.isEmpty()) {
+                        paperPcm = paper
+                        pencilPcm = pencil
+                        noisePcm = noise
+                        true
+                    }
+                } catch (e: Throwable) {
+                    Log.w(TAG, "Failed to decode exam hall audio assets: ${e.message}")
                     false
-                } else {
-                    paperPcm = paper
-                    pencilPcm = pencil
-                    noisePcm = noise
-                    true
                 }
-            }.onFailure { e ->
-                Log.w(TAG, "Failed to decode exam hall audio assets: ${e.message}")
-            }.getOrDefault(false)
 
-            if (!ok) return@withLock false
+                if (!ok) return@withLock false
 
-            isInitialized = true
-            startMixerThreadIfNeeded()
-            true
+                isInitialized = true
+                startMixerThreadIfNeeded()
+                true
+            }
         }
     }
 
     fun unlockAudioAsync() {
-        scope.launch { ensureInitialized() }
+        if (isReleased || isInitialized) return
+        scope.launch(Dispatchers.IO) { ensureInitialized() }
     }
 
     /**
      * "소리 테스트" 버튼: 시험지 넘김(paper.m4a) -> 여러 장 훑기 -> 샤프 필기(pencil_writing.m4a) -> 밑줄 긋기(pencil_underline.m4a) -> 답안 마킹 -> 샤프 노크 -> 지우개(eraser/eraser_1/eraser_2.m4a) 순서 시연
      */
     fun playSoundTest() {
-        scope.launch {
+        scope.launch(Dispatchers.IO) {
             if (!ensureInitialized()) return@launch
             val myIdx = mySeatRow * 4 + mySeatCol
             val sampleSeat = if (myIdx == 3) 2 else 3
@@ -480,7 +522,7 @@ class CsatExamHallAudioEngine(
     fun playEvent(event: CsatExamHallEvent, delaySecFromNow: Double) {
         if (isReleased) return
         if (!isInitialized) {
-            scope.launch {
+            scope.launch(Dispatchers.IO) {
                 if (ensureInitialized()) {
                     scheduleEventVoices(event, max(0.0, delaySecFromNow))
                 }
@@ -731,21 +773,24 @@ class CsatExamHallAudioEngine(
     }
 
     private fun startMixerThreadIfNeeded() {
-        if (mixerThread != null || isReleased) return
-        val thread = Thread({ runMixerLoop() }, "CsatExamHallAudioMixer").apply {
-            isDaemon = true
-            priority = Thread.MAX_PRIORITY - 1
+        synchronized(mixerWakeLock) {
+            if (mixerThread != null || isReleased) return
+            val thread = Thread({ runMixerLoop() }, "CsatExamHallAudioMixer").apply {
+                isDaemon = true
+                priority = Thread.MAX_PRIORITY - 1
+            }
+            mixerThread = thread
+            thread.start()
         }
-        mixerThread = thread
-        thread.start()
     }
 
     private fun runMixerLoop() {
-        val minBufBytes = AudioTrack.getMinBufferSize(
+        val rawMinBuf = AudioTrack.getMinBufferSize(
             SAMPLE_RATE,
             AudioFormat.CHANNEL_OUT_STEREO,
             AudioFormat.ENCODING_PCM_16BIT
-        ).coerceAtLeast(BLOCK_FRAMES * 4 * 3)
+        )
+        val minBufBytes = (if (rawMinBuf > 0) rawMinBuf else 0).coerceAtLeast(BLOCK_FRAMES * 4 * 3)
 
         val audioTrack = runCatching {
             AudioTrack.Builder()
@@ -766,6 +811,11 @@ class CsatExamHallAudioEngine(
                 .setTransferMode(AudioTrack.MODE_STREAM)
                 .build()
         }.getOrNull() ?: return
+
+        if (audioTrack.state != AudioTrack.STATE_INITIALIZED) {
+            runCatching { audioTrack.release() }
+            return
+        }
 
         val seatChains = Array(28) { SeatSpatialChain() }
         var appliedSeatVersion = -1
@@ -850,7 +900,7 @@ class CsatExamHallAudioEngine(
                             val startOffsetInBlock = ((waitMs.coerceAtLeast(0L) * SAMPLE_RATE) / 1000L)
                                 .toInt()
                                 .coerceIn(0, BLOCK_FRAMES - 1)
-                            activeVoices.add(sv.toActiveVoice(startOffsetInBlock))
+                            sv.toActiveVoice(startOffsetInBlock)?.let { activeVoices.add(it) }
                         }
                     }
                 }
@@ -966,126 +1016,202 @@ class CsatExamHallAudioEngine(
         }
     }
 
-    private fun decodeAssetToMonoFloat(assetPath: String, targetRate: Int): FloatArray {
+    private fun decodeAssetToMonoFloat(
+        assetPath: String,
+        targetRate: Int,
+        maxDurationSec: Float = 25f
+    ): FloatArray {
         val extractor = MediaExtractor()
-        context.assets.openFd(assetPath).use { afd ->
-            extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
-        }
-        var audioTrackIdx = -1
-        var format: MediaFormat? = null
-        for (i in 0 until extractor.trackCount) {
-            val f = extractor.getTrackFormat(i)
-            val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
-            if (mime.startsWith("audio/")) {
-                audioTrackIdx = i
-                format = f
-                break
-            }
-        }
-        if (audioTrackIdx < 0 || format == null) {
-            extractor.release()
-            return FloatArray(0)
-        }
-
-        extractor.selectTrack(audioTrackIdx)
-        val mime = format.getString(MediaFormat.KEY_MIME)!!
-        var srcRate = format.getInteger(MediaFormat.KEY_SAMPLE_RATE)
-        var channels = format.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
-
-        val codec = MediaCodec.createDecoderByType(mime)
-        codec.configure(format, null, null, 0)
-        codec.start()
-
-        val info = MediaCodec.BufferInfo()
-        var sawInputEos = false
-        var sawOutputEos = false
-        var monoSamples = FloatArray(targetRate * 20)
-        var monoCount = 0
-
-        fun appendMonoSample(v: Float) {
-            if (monoCount >= monoSamples.size) {
-                monoSamples = monoSamples.copyOf(monoSamples.size * 2)
-            }
-            monoSamples[monoCount++] = v
-        }
-
+        var codec: MediaCodec? = null
         try {
-            while (!sawOutputEos) {
+            val fdOpened = runCatching {
+                context.assets.openFd(assetPath).use { afd ->
+                    extractor.setDataSource(afd.fileDescriptor, afd.startOffset, afd.length)
+                }
+            }.isSuccess
+            if (!fdOpened) {
+                val bytes = context.assets.open(assetPath).use { it.readBytes() }
+                extractor.setDataSource(object : MediaDataSource() {
+                    override fun getSize(): Long = bytes.size.toLong()
+                    override fun readAt(position: Long, buffer: ByteArray, offset: Int, size: Int): Int {
+                        if (position >= bytes.size) return -1
+                        val available = (bytes.size - position).toInt().coerceAtMost(size)
+                        System.arraycopy(bytes, position.toInt(), buffer, offset, available)
+                        return available
+                    }
+                    override fun close() = Unit
+                })
+            }
+
+            var audioTrackIdx = -1
+            var format: MediaFormat? = null
+            for (i in 0 until extractor.trackCount) {
+                val f = extractor.getTrackFormat(i)
+                val mime = f.getString(MediaFormat.KEY_MIME) ?: continue
+                if (mime.startsWith("audio/")) {
+                    audioTrackIdx = i
+                    format = f
+                    break
+                }
+            }
+            if (audioTrackIdx < 0 || format == null) {
+                return FloatArray(0)
+            }
+
+            extractor.selectTrack(audioTrackIdx)
+            val mime = format.getString(MediaFormat.KEY_MIME) ?: return FloatArray(0)
+            var srcRate = if (format.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
+                format.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+            } else {
+                targetRate
+            }
+            var channels = if (format.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
+                format.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+            } else {
+                1
+            }
+            var pcmEncoding = AudioFormat.ENCODING_PCM_16BIT
+
+            val decoder = MediaCodec.createDecoderByType(mime)
+            codec = decoder
+            decoder.configure(format, null, null, 0)
+            decoder.start()
+
+            val info = MediaCodec.BufferInfo()
+            var sawInputEos = false
+            var sawOutputEos = false
+            val hardMaxSamples = (maxDurationSec.coerceIn(1f, 35f) * 48_000f).toInt()
+            var maxSrcSamples = (maxDurationSec.coerceIn(1f, 35f) * srcRate).toInt()
+                .coerceIn(targetRate, hardMaxSamples)
+            var monoSamples = FloatArray(min(targetRate * 8, maxSrcSamples))
+            var monoCount = 0
+            var stalledOutputTries = 0
+
+            fun appendMonoSample(v: Float): Boolean {
+                if (monoCount >= maxSrcSamples) return false
+                if (monoCount >= monoSamples.size) {
+                    val nextCap = min(maxSrcSamples, monoSamples.size * 2)
+                    if (nextCap <= monoSamples.size) return false
+                    monoSamples = monoSamples.copyOf(nextCap)
+                }
+                monoSamples[monoCount++] = v
+                return true
+            }
+
+            var totalLoops = 0
+            while (!sawOutputEos && monoCount < maxSrcSamples && totalLoops < 20_000) {
+                totalLoops++
                 if (!sawInputEos) {
-                    val inIdx = codec.dequeueInputBuffer(10_000L)
+                    val inIdx = decoder.dequeueInputBuffer(10_000L)
                     if (inIdx >= 0) {
-                        val inBuf = codec.getInputBuffer(inIdx)!!
-                        val sampleSize = extractor.readSampleData(inBuf, 0)
-                        if (sampleSize < 0) {
-                            codec.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
-                            sawInputEos = true
+                        val inBuf = decoder.getInputBuffer(inIdx)
+                        if (inBuf != null) {
+                            val sampleSize = extractor.readSampleData(inBuf, 0)
+                            if (sampleSize < 0) {
+                                decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                                sawInputEos = true
+                            } else {
+                                val pts = extractor.sampleTime.coerceAtLeast(0L)
+                                decoder.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
+                                extractor.advance()
+                            }
                         } else {
-                            val pts = extractor.sampleTime
-                            codec.queueInputBuffer(inIdx, 0, sampleSize, pts, 0)
-                            extractor.advance()
+                            decoder.queueInputBuffer(inIdx, 0, 0, 0L, MediaCodec.BUFFER_FLAG_END_OF_STREAM)
+                            sawInputEos = true
                         }
                     }
                 }
 
-                val outIdx = codec.dequeueOutputBuffer(info, 10_000L)
+                val outIdx = decoder.dequeueOutputBuffer(info, 10_000L)
                 when {
                     outIdx >= 0 -> {
+                        stalledOutputTries = 0
                         if (info.size > 0) {
-                            val outBuf = codec.getOutputBuffer(outIdx)!!
-                            outBuf.position(info.offset)
-                            outBuf.limit(info.offset + info.size)
-                            val shortBuf = outBuf.order(ByteOrder.nativeOrder()).asShortBuffer()
-                            val nShorts = shortBuf.remaining()
-                            val ch = channels.coerceAtLeast(1)
-                            val frames = nShorts / ch
-                            for (f in 0 until frames) {
-                                var sum = 0f
-                                for (c in 0 until ch) {
-                                    sum += shortBuf.get(f * ch + c) / 32768f
+                            val outBuf = decoder.getOutputBuffer(outIdx)
+                            if (outBuf != null) {
+                                outBuf.position(info.offset)
+                                outBuf.limit(info.offset + info.size)
+                                val ordered = outBuf.slice().order(ByteOrder.nativeOrder())
+                                val ch = channels.coerceAtLeast(1)
+                                if (pcmEncoding == AudioFormat.ENCODING_PCM_FLOAT) {
+                                    val floatBuf = ordered.asFloatBuffer()
+                                    val frames = floatBuf.remaining() / ch
+                                    for (f in 0 until frames) {
+                                        var sum = 0f
+                                        for (c in 0 until ch) {
+                                            sum += floatBuf.get(f * ch + c).coerceIn(-1f, 1f)
+                                        }
+                                        if (!appendMonoSample(sum / ch)) break
+                                    }
+                                } else {
+                                    val shortBuf = ordered.asShortBuffer()
+                                    val frames = shortBuf.remaining() / ch
+                                    for (f in 0 until frames) {
+                                        var sum = 0f
+                                        for (c in 0 until ch) {
+                                            sum += shortBuf.get(f * ch + c) / 32768f
+                                        }
+                                        if (!appendMonoSample(sum / ch)) break
+                                    }
                                 }
-                                appendMonoSample(sum / ch)
                             }
                         }
-                        codec.releaseOutputBuffer(outIdx, false)
+                        decoder.releaseOutputBuffer(outIdx, false)
                         if ((info.flags and MediaCodec.BUFFER_FLAG_END_OF_STREAM) != 0) {
                             sawOutputEos = true
                         }
                     }
                     outIdx == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
-                        val outFmt = codec.outputFormat
+                        stalledOutputTries = 0
+                        val outFmt = decoder.outputFormat
                         if (outFmt.containsKey(MediaFormat.KEY_SAMPLE_RATE)) {
-                            srcRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE)
+                            srcRate = outFmt.getInteger(MediaFormat.KEY_SAMPLE_RATE).coerceAtLeast(8_000)
+                            maxSrcSamples = (maxDurationSec.coerceIn(1f, 35f) * srcRate).toInt()
+                                .coerceIn(targetRate, hardMaxSamples)
                         }
                         if (outFmt.containsKey(MediaFormat.KEY_CHANNEL_COUNT)) {
-                            channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT)
+                            channels = outFmt.getInteger(MediaFormat.KEY_CHANNEL_COUNT).coerceIn(1, 8)
+                        }
+                        if (outFmt.containsKey(MediaFormat.KEY_PCM_ENCODING)) {
+                            pcmEncoding = outFmt.getInteger(MediaFormat.KEY_PCM_ENCODING)
+                        }
+                    }
+                    outIdx == MediaCodec.INFO_TRY_AGAIN_LATER -> {
+                        if (sawInputEos) {
+                            stalledOutputTries++
+                            if (stalledOutputTries >= 120) {
+                                break
+                            }
                         }
                     }
                 }
             }
+
+            if (monoCount < 2) return FloatArray(0)
+            val trimmed = if (monoCount == monoSamples.size) monoSamples else monoSamples.copyOf(monoCount)
+            if (srcRate == targetRate) {
+                return trimmed
+            }
+
+            // 원본 샘플레이트가 다를 경우 선형 리샘플링
+            val outLen = ((trimmed.size.toLong() * targetRate) / srcRate).toInt()
+                .coerceIn(2, (maxDurationSec.coerceIn(1f, 35f) * targetRate).toInt())
+            val resampled = FloatArray(outLen)
+            val ratio = srcRate.toDouble() / targetRate.toDouble()
+            for (i in 0 until outLen) {
+                val pos = i * ratio
+                val idx = floor(pos).toInt().coerceIn(0, trimmed.size - 1)
+                val frac = (pos - idx).toFloat()
+                val s0 = trimmed[idx]
+                val s1 = trimmed[(idx + 1).coerceAtMost(trimmed.size - 1)]
+                resampled[i] = s0 + (s1 - s0) * frac
+            }
+            return resampled
         } finally {
-            runCatching { codec.stop() }
-            runCatching { codec.release() }
+            runCatching { codec?.stop() }
+            runCatching { codec?.release() }
             runCatching { extractor.release() }
         }
-
-        val trimmed = monoSamples.copyOf(monoCount)
-        if (srcRate == targetRate || trimmed.size < 2) {
-            return trimmed
-        }
-
-        // 검체 샘플레이트가 다를 경우 정밀 선형 리샘플링
-        val outLen = ((trimmed.size.toLong() * targetRate) / srcRate).toInt().coerceAtLeast(1)
-        val resampled = FloatArray(outLen)
-        val ratio = srcRate.toDouble() / targetRate.toDouble()
-        for (i in 0 until outLen) {
-            val pos = i * ratio
-            val idx = floor(pos).toInt().coerceIn(0, trimmed.size - 1)
-            val frac = (pos - idx).toFloat()
-            val s0 = trimmed[idx]
-            val s1 = trimmed[(idx + 1).coerceAtMost(trimmed.size - 1)]
-            resampled[i] = s0 + (s1 - s0) * frac
-        }
-        return resampled
     }
 
     private enum class FilterType {
@@ -1166,10 +1292,11 @@ class CsatExamHallAudioEngine(
         val attackSec: Float = 0.003f,
         val expDecayDurSec: Float = 0f
     ) {
-        fun toActiveVoice(startOffsetInBlock: Int): ActiveVoice {
+        fun toActiveVoice(startOffsetInBlock: Int): ActiveVoice? {
+            if (buffer.size < 2) return null
             val maxStart = (buffer.size - 2).coerceAtLeast(0)
             val sFrame = startFrame.coerceIn(0, maxStart)
-            val eFrame = (sFrame + frameCount).coerceIn(sFrame + 1, buffer.size)
+            val eFrame = (sFrame + frameCount.coerceAtLeast(1)).coerceIn(sFrame + 1, buffer.size)
             val biquad = BiquadState().apply { configure(filterType, filterFreq, filterQ) }
             return ActiveVoice(
                 generation = generation,

@@ -116,6 +116,12 @@ fun CsatClockStage(
 ) {
     val context = LocalContext.current
     val density = LocalDensity.current
+    remember(context) {
+        com.example.ui.components.ClothLiftPhysicsStore.init(context)
+        true
+    }
+    val clothPhysics = com.example.ui.components.ClothLiftPhysicsStore.constants
+    val clothQuality = com.example.ui.components.ClothLiftPhysicsStore.quality
 
     val uB by animateFloatAsState(
         targetValue = if (palette.isDark) 0f else 1f,
@@ -294,7 +300,9 @@ fun CsatClockStage(
                         H = state.clothLiftH,
                         uB = uB,
                         uS = uS,
-                        dpr = dpPx
+                        dpr = dpPx,
+                        physics = clothPhysics,
+                        shadowSteps = clothQuality.shadowSteps
                     )
                 } else {
                     drawCsatMembraneFallback(
@@ -1290,6 +1298,8 @@ private fun DrawScope.drawCsatMembraneFallback(
     )
 }
 
+private const val CLOCK_CLOTH_HEIGHT_MULTIPLIER = 4.0f
+
 @RequiresApi(Build.VERSION_CODES.TIRAMISU)
 private class CsatMembraneAgslHolder(private val shader: RuntimeShader) {
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -1306,12 +1316,29 @@ private class CsatMembraneAgslHolder(private val shader: RuntimeShader) {
         H: Float,
         uB: Float,
         uS: Float,
-        dpr: Float
+        dpr: Float,
+        physics: com.example.ui.components.ClothPhysicsConstants = com.example.ui.components.ClothLiftPhysicsStore.constants,
+        shadowSteps: Int = com.example.ui.components.ClothLiftPhysicsStore.quality.shadowSteps
     ) {
         if (width <= 0f || height <= 0f) return
+        val derived = com.example.ui.components.ClothLiftPhysicsMath.clothP(physics)
+        // 시계는 전역 기본 높이(0.03m) 대비 4배(= 이전 0.06m의 2배인 0.12m)로 융기
+        val hM = com.example.ui.components.ClothLiftPhysicsMath.hOf(H, physics) * CLOCK_CLOTH_HEIGHT_MULTIPLIER
+        val lM = min(
+            com.example.ui.components.ClothLiftPhysicsMath.lgOf(hM, derived.c),
+            com.example.ui.components.ClothLiftPhysicsMath.R_MAX
+        )
+        val dlM = com.example.ui.components.ClothLiftPhysicsMath.deltaOf(lM, derived)
+        // HTML 원 반지름 = 0.625 d -> 1d(1m) = radius / 0.625 px
+        val pxs = max(radius / 0.625f, 1f)
+        val uSh = 0.016f * 0.625f * pxs
+
         shader.setFloatUniform("uCenter", cx, cy)
-        shader.setFloatUniform("uParams", radius, H, uB, uS)
-        shader.setFloatUniform("uDpr", dpr)
+        shader.setFloatUniform("uRes", width, height)
+        shader.setFloatUniform("uParams", radius, hM, uB, uS)
+        shader.setFloatUniform("uPhys", derived.c, derived.lb, lM, dlM)
+        shader.setFloatUniform("uScale", pxs, uSh, dpr)
+        shader.setIntUniform("uSteps", shadowSteps.coerceIn(4, 12))
         drawScope.drawContext.canvas.nativeCanvas.drawRect(0f, 0f, width, height, paint)
     }
 
@@ -1378,78 +1405,92 @@ fun prewarmCsatMembraneShaderAsync(onReady: (() -> Unit)? = null) {
 
 private const val CSAT_MEMBRANE_AGSL_SOURCE = """
 uniform float2 uCenter;
-uniform float4 uParams; // x=radius, y=H, z=uB(1=light,0=dark), w=uS(1=sepia)
-uniform float uDpr;
+uniform float2 uRes;
+uniform float4 uParams; // x=radius, y=hMeters, z=uB(1=light,0=dark), w=uS(1=sepia)
+uniform float4 uPhys;   // x=c(1/m), y=lb(m), z=lMeters(m), w=dlMeters(m)
+uniform float3 uScale;  // x=pxs, y=uSh, z=dpr
+uniform int uSteps;
 """ + com.example.ui.theme.CLOTH_COMMON_AGSL + """
 half4 main(float2 fragCoord) {
     float R = uParams.x;
-    float H = uParams.y;
+    float hM = uParams.y;
     float uB = uParams.z;
     float uS = uParams.w;
+    float cM = max(uPhys.x, 0.0001);
+    float lbM = max(uPhys.y, 0.0);
+    float lM = max(uPhys.z, 0.0001);
+    float dlM = max(uPhys.w, 0.0);
+    float pxs = max(uScale.x, 1.0);
+    float uSh = max(uScale.y, 1.0);
+    float uDpr = max(uScale.z, 1.0);
 
     float3 lightBase = mix(float3(1.0, 1.0, 1.0), float3(0.9020, 0.8627, 0.7843), uS);
     float3 darkBase = float3(0.0706, 0.0706, 0.0706);
     float3 baseCol = mix(darkBase, lightBase, uB);
 
-    if (H <= 0.0005) {
+    if (hM <= 0.0001) {
         return half4(baseCol, 1.0);
     }
 
     float2 dPos = fragCoord - uCenter;
-    float reach = 0.56 * R;
-    float shSpan = 0.38 * R;
-    if (dPos.x < -(R + reach) || dPos.y < -(R + reach) ||
-        dPos.x > (R + reach + shSpan) || dPos.y > (R + reach + shSpan)) {
+    float reachPx = lM * pxs;
+    float shSpanPx = 16.0 * uSh * 0.85;
+    if (dPos.x < -(R + reachPx) || dPos.y < -(R + reachPx) ||
+        dPos.x > (R + reachPx + shSpanPx) || dPos.y > (R + reachPx + shSpanPx)) {
         return half4(baseCol, 1.0);
     }
 
-    float e = max(1.5, uDpr * 0.8);
-    float d = length(dPos) - R;
-    float peakH = 0.34 * H * R;
-    float fil = 0.036 * (1.3 - 0.3 * H) * R;
-    float hb = (d < -(fil + e + 1.0)) ? peakH : memz(d, H, R);
+    float rLen = length(dPos);
+    float dPx = rLen - R;
+    float dM = dPx / pxs;
+    float deM = clothEffd(dM, dlM);
+    float sp = clothDeffp(dM, dlM);
+    float u = clamp(1.0 - deM / lM, 0.0, 1.0);
+    float hbM = hM * u * u;
 
+    // 원판에 대한 정확한 해석적 반지름 방향 법선 및 그래디언트 (HTML 1:1)
     float2 g = float2(0.0);
-    if (d >= -(fil + e + 1.0) && (hb > 0.0005 || d < reach)) {
-        float hx = memz(length(dPos + float2(e, 0.0)) - R, H, R);
-        float hy = memz(length(dPos + float2(0.0, e)) - R, H, R);
-        g = float2((hx - hb) / e, (hy - hb) / e);
+    if (dM > 0.0 && u > 0.0001 && sp > 0.0001 && rLen > 1e-4) {
+        float2 n2 = dPos / rLen;
+        g = (-2.0 * hM * u / lM * sp) * n2;
     }
 
     float2 mb = float2(0.0);
-    if (hb > 0.002) {
-        float wScale = 1.8 * (2.0 / max(uDpr, 1.0));
+    if (hbM > 0.0002) {
+        float wScale = 1.9 * (2.0 / uDpr);
         float2 wv = fragCoord * wScale;
-        float wf = smoothstep(0.0, 0.06 * peakH + 0.01, hb);
-        mb = (0.0055 * wf) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
+        float wf = smoothstep(0.0, 0.08 * hM + 0.0005, hbM);
+        mb = (0.006 * wf) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
     }
 
     float3 n = normalize(float3(-g - mb, 1.0));
     float diff = dot(n, LIGHT_DIR) - LIGHT_DIR.z;
 
     float occ = 0.0;
-    float uSh = max(3.0, R * 0.048);
     bool noShadow = (dPos.x <= 0.0 && dPos.y <= 0.0) || dPos.x <= -R || dPos.y <= -R;
-    if (peakH > hb + 0.05 && !noShadow) {
-        for (int i = 1; i <= 7; i++) {
-            float fi = float(i);
-            float t = (0.90 * fi + 0.13 * fi * fi) * uSh;
-            float2 sp = dPos + LIGHT_DIR.xy * t;
-            float hSample = memz(length(sp) - R, H, R);
-            float stepFade = 1.0 - 0.32 * smoothstep(4.5, 7.2, fi);
-            occ = max(occ, max(0.0, (hSample - hb) * stepFade / (t + 0.75 * uSh)));
+    if (hM > hbM + 0.0002 && !noShadow && max(dPx, 0.0) < 16.0 * uSh + reachPx) {
+        float stepScale = 12.0 / max(float(uSteps), 1.0);
+        float uShM = uSh / pxs;
+        for (int i = 1; i <= 12; i++) {
+            if (i > uSteps) break;
+            float tPx = float(i) * stepScale * uSh * 1.34;
+            float2 spPos = dPos + LIGHT_DIR.xy * tPx;
+            float sdM = (length(spPos) - R) / pxs;
+            float hSampleM = clothProfMeters(sdM, hM, cM, lbM);
+            float tM = tPx / pxs;
+            occ = max(occ, max(0.0, (hSampleM - hbM) / (tM + 0.75 * uShM)));
         }
     }
     float sh = 1.0 - occ / (1.0 + 1.15 * occ);
-    float gg = diff < 0.0 ? 0.34 * diff : 0.16 * diff / (1.0 + 1.6 * diff);
+    float gg = diff < 0.0 ? 0.36 * diff : 0.16 * diff / (1.0 + 1.6 * diff);
 
-    float3 lightShade = baseCol * (1.0 + min(gg, 0.0)) * (1.0 - 0.21 * (1.0 - sh))
+    float3 lightShade = baseCol * (1.0 + min(gg, 0.0)) * (1.0 - 0.24 * (1.0 - sh))
         + mix(float3(1.0, 1.0, 1.0), float3(1.0, 0.996, 0.988), uS) * max(gg, 0.0) * 0.58;
 
-    float3 darkShade = baseCol * (1.0 - 0.40 * (1.0 - sh) - 0.20 * max(-diff, 0.0))
+    float3 darkShade = baseCol * (1.0 - 0.42 * (1.0 - sh) - 0.20 * max(-diff, 0.0))
         + float3(0.28, 0.29, 0.32) * max(diff, 0.0) * 0.28;
 
-    float3 outCol = mix(darkShade, lightShade, uB);
+    float3 outCol = mix(darkShade, lightShade, uB) + (clothHash(fragCoord) - 0.5) / 255.0;
     return half4(clamp(outCol, 0.0, 1.0), 1.0);
 }
 """

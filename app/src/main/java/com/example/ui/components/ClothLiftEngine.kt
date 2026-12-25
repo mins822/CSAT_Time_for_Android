@@ -87,34 +87,74 @@ import kotlin.math.sqrt
 private const val MAX_GPU_CACHE_DIM_PX = 2048
 
 /**
- * 도형의 종류 및 모양을 SDF 파라미터로 추상화하는 범용 도형 디스크립터.
+ * 도형의 종류 및 모양을 SDF 파라미터로 추상화하는 범용 도형 디스크립터 (HTML `SHAPES` 11종 1:1 대응).
  */
 @Immutable
 sealed interface ClothLiftShape {
     val shaderType: Float
 
-    /** 원판 (type = 0) */
+    /** 원판 (HTML `circle`, type = 0) */
     data object Circle : ClothLiftShape {
         override val shaderType: Float = 0f
     }
 
-    /** Material 3 Shape Scale 호환 둥근 사각형 (type = 1) */
+    /** Material 3 Shape Scale 호환 둥근 사각형 (HTML `rrect`, type = 1) */
     data class RoundedRect(val cornerRadius: Dp) : ClothLiftShape {
         override val shaderType: Float = 1f
     }
 
-    /** 알약 / 캡슐 (type = 1, 모서리 반경을 min(hw, hh)로 자동 클램프) */
-    data object Pill : ClothLiftShape {
-        override val shaderType: Float = 1f
-    }
-
-    /** 꽃잎 도형 (type = 2, petals = 꽃잎 수) */
-    data class Flower(val petals: Int = 8) : ClothLiftShape {
+    /** 스퀘어클 |x|^5 + |y|^5 = 1 (HTML `squircle`, type = 2) */
+    data object Squircle : ClothLiftShape {
         override val shaderType: Float = 2f
     }
 
+    /** 알약 / 캡슐 (HTML `capsule`, type = 3, 모서리 반경을 min(hw, hh)로 자동 클램프) */
+    data object Pill : ClothLiftShape {
+        override val shaderType: Float = 3f
+    }
+
+    /** HTML `capsule` 별칭 */
+    data object Capsule : ClothLiftShape {
+        override val shaderType: Float = 3f
+    }
+
+    /** 타원 (HTML `ellipse`, type = 4) */
+    data object Ellipse : ClothLiftShape {
+        override val shaderType: Float = 4f
+    }
+
+    /** 직사각형 PQRS (HTML `rect`, type = 5) */
+    data object Rect : ClothLiftShape {
+        override val shaderType: Float = 5f
+    }
+
+    /** 모서리 깎기 사각형 (HTML `cut`, type = 6) */
+    data class CutCorner(val chamfer: Dp) : ClothLiftShape {
+        override val shaderType: Float = 6f
+    }
+
+    /** 마름모 (HTML `diamond`, type = 7) */
+    data object Diamond : ClothLiftShape {
+        override val shaderType: Float = 7f
+    }
+
+    /** 육각형 (HTML `hex`, type = 8) */
+    data object Hexagon : ClothLiftShape {
+        override val shaderType: Float = 8f
+    }
+
+    /** 쿠키 9 (HTML `cookie`, type = 9) */
+    data object Cookie9 : ClothLiftShape {
+        override val shaderType: Float = 9f
+    }
+
+    /** 꽃잎 도형 (HTML `flower`, type = 10, petals = 꽃잎 수) */
+    data class Flower(val petals: Int = 8) : ClothLiftShape {
+        override val shaderType: Float = 10f
+    }
+
     /**
-     * Kotlin 측 SDF 미러 함수 (히트 테스트 / 기하 판정용, AGSL sdf()와 100% 동일).
+     * Kotlin 측 SDF 미러 함수 (히트 테스트 / 기하 판정용, AGSL `clothEvalShapeSdf`와 1:1 동일).
      */
     fun signedDistancePx(
         qx: Float,
@@ -124,15 +164,89 @@ sealed interface ClothLiftShape {
         paramPx: Float
     ): Float = when (this) {
         Circle -> hypot(qx, qy) - halfW
-        is RoundedRect, Pill -> {
-            val rr = min(paramPx, min(halfW, halfH))
+        is RoundedRect, Pill, Capsule -> {
+            val rr = if (this is Pill || this is Capsule) min(halfW, halfH) else min(paramPx, min(halfW, halfH))
             val ax = abs(qx) - halfW + rr
             val ay = abs(qy) - halfH + rr
             hypot(max(ax, 0f), max(ay, 0f)) + min(max(ax, ay), 0f) - rr
         }
+        Squircle -> {
+            val sx = max(halfW, 1e-4f)
+            val sy = max(halfH, 1e-4f)
+            val ux = abs(qx) / sx
+            val uy = abs(qy) / sy
+            val ux4 = ux * ux * ux * ux
+            val uy4 = uy * uy * uy * uy
+            val f = ux4 * ux + uy4 * uy
+            if (f < 1e-8f) -min(sx, sy) else {
+                val r = Math.pow(f.toDouble(), 0.2).toFloat()
+                val fm08 = Math.pow(f.toDouble(), -0.8).toFloat()
+                val gx = fm08 * ux4 / sx
+                val gy = fm08 * uy4 / sy
+                (r - 1f) / max(hypot(gx, gy), 1e-5f)
+            }
+        }
+        Ellipse -> {
+            val sx = max(halfW, 1e-4f)
+            val sy = max(halfH, 1e-4f)
+            val k0 = hypot(qx / sx, qy / sy)
+            val k1 = hypot(qx / (sx * sx), qy / (sy * sy))
+            k0 * (k0 - 1f) / max(k1, 1e-5f)
+        }
+        Rect -> {
+            val ax = abs(qx) - halfW
+            val ay = abs(qy) - halfH
+            hypot(max(ax, 0f), max(ay, 0f)) + min(max(ax, ay), 0f)
+        }
+        is CutCorner -> {
+            val cc = paramPx.coerceIn(0f, min(halfW, halfH))
+            val ax = abs(qx) - halfW
+            val ay = abs(qy) - halfH
+            val dBox = hypot(max(ax, 0f), max(ay, 0f)) + min(max(ax, ay), 0f)
+            if (cc <= 1e-3f) dBox else {
+                val dChamfer = (abs(qx) + abs(qy) - (halfW + halfH - cc)) * 0.70710678f
+                max(dBox, dChamfer)
+            }
+        }
+        Diamond -> {
+            val ax = abs(qx)
+            val ay = abs(qy)
+            val ex = -halfW
+            val ey = halfH
+            val h = (((halfW - 2f * ax) * ex + (halfH - 2f * ay) * ey) / max(ex * ex + ey * ey, 1e-5f)).coerceIn(-1f, 1f)
+            val wx = ax - 0.5f * halfW * (1f - h)
+            val wy = ay - 0.5f * halfH * (1f + h)
+            val s = ax * halfH + ay * halfW - halfW * halfH
+            hypot(wx, wy) * if (s < 0f) -1f else 1f
+        }
+        Hexagon -> {
+            val ax = abs(qx)
+            val ay = abs(qy)
+            val dTop = ay - halfH
+            val nLen = hypot(halfH, 0.5f * halfW).coerceAtLeast(1e-5f)
+            val nx = halfH / nLen
+            val ny = (0.5f * halfW) / nLen
+            val dSlope = (ax - halfW) * nx + ay * ny
+            val dOut = max(dTop, dSlope)
+            if (dOut <= 0f) dOut else {
+                val v0x = 0.5f * halfW
+                val v0y = halfH
+                val ex = halfW - v0x
+                val ey = -v0y
+                val t = (((ax - v0x) * ex + (ay - v0y) * ey) / max(ex * ex + ey * ey, 1e-5f)).coerceIn(0f, 1f)
+                val dEdge = hypot(ax - (v0x + ex * t), ay - (v0y + ey * t))
+                val dFlat = if (ax <= v0x) abs(ay - halfH) else hypot(ax - v0x, ay - v0y)
+                min(dEdge, dFlat)
+            }
+        }
+        Cookie9 -> {
+            val th = atan2(qy, qx)
+            (hypot(qx, qy) - halfW * (1f + (0.07f / 0.58f) * cos(9f * th))) * 0.85f
+        }
         is Flower -> {
             val flowerHw = halfW * 0.9f
-            (hypot(qx, qy) - flowerHw * (1f + 0.11f * cos(paramPx * atan2(qy, qx)))) * 0.85f
+            val amp = if (abs(paramPx - 5f) < 0.5f) (0.22f / 0.50f) else 0.11f
+            (hypot(qx, qy) - flowerHw * (1f + amp * cos(paramPx * atan2(qy, qx)))) * 0.78f
         }
     }
 }
@@ -150,22 +264,26 @@ data class ClothPrewarmSpec(
 )
 
 /**
- * ClothLiftSurface가 하위 모든 clothLiftElement에 전파하는 테마/앰비언트/스크롤 환경 설정.
+ * ClothLiftSurface가 하위 모든 clothLiftElement에 전파하는 테마/앰비언트/스크롤/물성 환경 설정.
  * isScrollingProvider 람다로 스크롤 상태를 조회하므로 스크롤 시작/종료 시 하위 트리가 리컴포지션되지 않습니다.
  */
 @Immutable
 data class ClothLiftSurfaceConfig(
     val ambientEnabled: Boolean = true,
     val isDarkTheme: Boolean = false,
-    val isScrollingProvider: () -> Boolean = { false }
+    val isScrollingProvider: () -> Boolean = { false },
+    val physics: ClothPhysicsConstants = ClothPhysicsConstants.DEFAULT,
+    val quality: ClothQualityPreset = ClothQualityPreset.HIGH,
+    val physicsHash: Int = 0
 )
 
 val LocalClothLiftConfig = compositionLocalOf<ClothLiftSurfaceConfig?> { null }
 
 /**
- * 3열 그리드 등의 ±1px 정수 나눗셈 편차와 사전 워밍업 크기를 동일 캐시 버킷에 정렬하기 위한 2px 양자화.
+ * 3열 그리드 등의 ±1px 정수 나눗셈 편차와 사전 워밍업 크기를 동일 캐시 버킷에 정렬하기 위한 2px 내림 양자화.
+ * 올림 양자화로 베이크 영역이 실제 카드 외곽보다 커져 미세한 흰 틈이 생기는 현상을 방지합니다.
  */
-private fun quantizeCardDimPx(px: Float): Float = ((px * 0.5f).roundToInt() * 2).toFloat().coerceAtLeast(2f)
+private fun quantizeCardDimPx(px: Float): Float = (floor(px * 0.5f).toInt() * 2).toFloat().coerceAtLeast(2f)
 
 private class ClothBakeSpec(
     val key: ClothBakeKey,
@@ -180,6 +298,13 @@ private class ClothBakeSpec(
     val shapeType: Float,
     val shapeParam: Float,
     val effectiveH: Float,
+    val hMeters: Float,
+    val pxs: Float,
+    val cMeters: Float,
+    val lbMeters: Float,
+    val lMeters: Float,
+    val dlMeters: Float,
+    val reachPx: Float,
     val effectiveRef: Float,
     val uSh: Float,
     val isDarkTheme: Boolean,
@@ -197,31 +322,50 @@ private fun computeClothBakeSpec(
     isDarkTheme: Boolean,
     ambientEnabled: Boolean,
     densityPx: Float,
-    shadowSteps: Int
+    shadowSteps: Int,
+    physics: ClothPhysicsConstants = ClothLiftPhysicsStore.constants,
+    physicsHash: Int = ClothLiftPhysicsStore.physicsHash()
 ): ClothBakeSpec? {
-    val ex = ((sc - 1f) / 0.28f).coerceIn(0f, 1f)
-    val effectiveH = (liftH * (1f + 0.30f * ex)).coerceIn(0f, 1.55f)
+    // HTML 물리: 물체 높이 h = CL.HMAX * H (드래그 스케일/카드 크기와 독립)
+    val effectiveH = liftH.coerceIn(0f, 1.55f)
     if (effectiveH <= 0.001f) return null
+
+    val derived = ClothLiftPhysicsMath.clothP(physics)
+    val hMeters = ClothLiftPhysicsMath.hOf(effectiveH, physics)
+    val lMeters = ClothLiftPhysicsMath.lgOf(hMeters, derived.c)
+    if (hMeters <= 1e-4f || lMeters <= 1e-4f) return null
+    // UI 카드 외곽 에이프런은 카드 경계(d=0) 바로 바깥에서부터 곧바로 기울기·그림자가 이어져야
+    // 틴트 서브타일 외곽에 굽힘 평탄 구간(δ)으로 인한 흰색 테두리 띠가 생기지 않는다.
+    val dlMeters = 0f
+    val edgeLbMeters = 0f
 
     val quantW = quantizeCardDimPx(actualCardW)
     val quantH = quantizeCardDimPx(actualCardH)
-    val maxRefPx = com.example.ui.theme.ClothLiftTuning.MAX_REF_DP * densityPx
+    val pxs = ClothLiftPhysicsMath.UI_UNIT_DP * densityPx
 
     val hw = quantW * 0.5f * sc * if (shape is ClothLiftShape.Flower) 0.9f else 1f
     val hh = quantH * 0.5f * sc
-    val rawRef = if (shape is ClothLiftShape.Flower) hw else min(hw, hh)
-    val effectiveRef = min(rawRef, maxRefPx)
 
     val shapeParam = when (shape) {
-        ClothLiftShape.Circle -> 0f
+        ClothLiftShape.Circle,
+        ClothLiftShape.Squircle,
+        ClothLiftShape.Ellipse,
+        ClothLiftShape.Rect,
+        ClothLiftShape.Diamond,
+        ClothLiftShape.Hexagon,
+        ClothLiftShape.Cookie9 -> 0f
         is ClothLiftShape.RoundedRect -> min(shape.cornerRadius.value * densityPx * sc, min(hw, hh))
-        ClothLiftShape.Pill -> min(hw, hh)
+        ClothLiftShape.Pill, ClothLiftShape.Capsule -> min(hw, hh)
+        is ClothLiftShape.CutCorner -> min(shape.chamfer.value * densityPx * sc, min(hw, hh))
         is ClothLiftShape.Flower -> shape.petals.toFloat()
     }
 
-    val uSh = com.example.ui.theme.ClothLiftTuning.SHADOW_SCALE_RATIO * effectiveRef
-    val reach = com.example.ui.theme.ClothLiftTuning.APRON_REACH_RATIO * effectiveRef + 4f
-    val shPad = 16.0f * uSh * 0.75f + 4f
+    // HTML uSh = 0.016 * 0.625 * pxs, 융기 반경 = min(l_g, R_MAX) * pxs
+    val uSh = 0.016f * 0.625f * pxs
+    val clampedLMeters = min(lMeters, ClothLiftPhysicsMath.R_MAX)
+    val reach = clampedLMeters * pxs + 5f * densityPx
+    val shPad = 16.0f * uSh * 0.85f + 4f * densityPx
+    val effectiveRef = (clampedLMeters * pxs).coerceAtLeast(18f * densityPx)
 
     val qCx = quantW * 0.5f
     val qCy = quantH * 0.5f
@@ -229,10 +373,12 @@ private fun computeClothBakeSpec(
     val qOriginY = floor(qCy - hh - reach)
     val layerW = ceil((qCx + hw + reach + shPad) - qOriginX).toInt()
     val layerH = ceil((qCy + hh + reach + shPad) - qOriginY).toInt()
+    val cxLayer = qCx - qOriginX
+    val cyLayer = qCy - qOriginY
 
-    // 실제 카드 중심(actualCardW/2, actualCardH/2)에 대칭 정렬하여 ±0.5px 이내로 완벽 일치
-    val drawOriginX = floor(actualCardW * 0.5f - hw - reach)
-    val drawOriginY = floor(actualCardH * 0.5f - hh - reach)
+    // 베이크 중심(cxLayer, cyLayer)을 실제 카드 중심(actualCardW/2, actualCardH/2)에 0.0px 오차로 대칭 정렬
+    val drawOriginX = actualCardW * 0.5f - cxLayer
+    val drawOriginY = actualCardH * 0.5f - cyLayer
 
     val key = ClothBakeKey(
         layerW = layerW,
@@ -248,7 +394,8 @@ private fun computeClothBakeSpec(
         isDark = isDarkTheme,
         ambient = ambientEnabled,
         steps = shadowSteps,
-        densityQ = (densityPx * 100f).roundToInt()
+        densityQ = (densityPx * 100f).roundToInt(),
+        physicsHash = physicsHash
     )
 
     return ClothBakeSpec(
@@ -257,13 +404,20 @@ private fun computeClothBakeSpec(
         layerH = layerH,
         drawOriginX = drawOriginX,
         drawOriginY = drawOriginY,
-        cxLayer = qCx - qOriginX,
-        cyLayer = qCy - qOriginY,
+        cxLayer = cxLayer,
+        cyLayer = cyLayer,
         hw = hw,
         hh = hh,
         shapeType = shape.shaderType,
         shapeParam = shapeParam,
         effectiveH = effectiveH,
+        hMeters = hMeters,
+        pxs = pxs,
+        cMeters = derived.c,
+        lbMeters = edgeLbMeters,
+        lMeters = clampedLMeters,
+        dlMeters = dlMeters,
+        reachPx = reach,
         effectiveRef = effectiveRef,
         uSh = uSh,
         isDarkTheme = isDarkTheme,
@@ -282,18 +436,19 @@ private fun computeVerticalSplitRefHeightPx(
     actualCardW: Float,
     sc: Float,
     shape: ClothLiftShape.RoundedRect,
-    densityPx: Float
+    densityPx: Float,
+    physics: ClothPhysicsConstants = ClothLiftPhysicsStore.constants
 ): Float {
     val quantW = quantizeCardDimPx(actualCardW)
-    val maxRefPx = com.example.ui.theme.ClothLiftTuning.MAX_REF_DP * densityPx
+    val pxs = ClothLiftPhysicsMath.UI_UNIT_DP * densityPx
+    val derived = ClothLiftPhysicsMath.clothP(physics)
     val hw = quantW * 0.5f * sc
-    val effectiveRef = min(hw, maxRefPx)
     val rPx = min(shape.cornerRadius.value * densityPx * sc, hw)
-    val uSh = com.example.ui.theme.ClothLiftTuning.SHADOW_SCALE_RATIO * effectiveRef
-    val reach = com.example.ui.theme.ClothLiftTuning.APRON_REACH_RATIO * effectiveRef + 4f
-    val shPad = 16.0f * uSh * 0.75f + 4f
+    val uSh = 0.016f * 0.625f * pxs
+    val reach = min(derived.lgMax, ClothLiftPhysicsMath.R_MAX) * pxs + 5f * densityPx
+    val shPad = 16.0f * uSh * 0.85f + 4f * densityPx
     val minHalfForSteadyEdge = ceil(rPx + reach + shPad + 8f)
-    val minHalfForRef = ceil(maxRefPx + 8f)
+    val minHalfForRef = ceil(min(derived.lgMax, ClothLiftPhysicsMath.R_MAX) * pxs + 12f * densityPx)
     val halfH = max(minHalfForSteadyEdge, minHalfForRef)
     return quantizeCardDimPx(halfH * 2f)
 }
@@ -422,8 +577,13 @@ private fun recordClothBakeLayer(
                 hh = spec.hh,
                 shapeType = spec.shapeType,
                 shapeParam = spec.shapeParam,
-                effectiveH = spec.effectiveH,
-                effectiveRef = spec.effectiveRef,
+                hMeters = spec.hMeters,
+                pxs = spec.pxs,
+                cMeters = spec.cMeters,
+                lbMeters = spec.lbMeters,
+                lMeters = spec.lMeters,
+                dlMeters = spec.dlMeters,
+                liftRaw = spec.effectiveH,
                 uB = if (spec.isDarkTheme) 0f else 1f,
                 ambientEnabled = spec.ambientEnabled,
                 densityPx = spec.densityPx,
@@ -555,7 +715,7 @@ private class ClothLiftElementAnimState(initialLift: Float) {
         if (liftH != liftTarget) {
             val p = ((nowMs - liftStartMs).toFloat() / max(liftDurationMs, 1f)).coerceIn(0f, 1f)
             liftH = if (p < 1f) {
-                liftFrom + (liftTarget - liftFrom) * (0.5f - 0.5f * cos(PI.toFloat() * p))
+                liftFrom + (liftTarget - liftFrom) * ClothLiftPhysicsMath.smoother(p)
             } else {
                 liftTarget
             }
@@ -612,18 +772,32 @@ fun ClothLiftSurface(
     val latestOnPrewarmComplete = rememberUpdatedState(onPrewarmComplete)
     val stableScrollProvider = remember { { latestIsScrollingProvider.value.invoke() } }
 
-    val config = remember(ambientEnabled, isDarkTheme) {
+    val context = LocalContext.current
+    remember(context) {
+        ClothLiftPhysicsStore.init(context)
+        true
+    }
+    val physicsConstants = ClothLiftPhysicsStore.constants
+    val qualityPreset = ClothLiftPhysicsStore.quality
+    val physicsHash = remember(physicsConstants, qualityPreset) {
+        ClothLiftPhysicsStore.physicsHash()
+    }
+
+    val config = remember(ambientEnabled, isDarkTheme, physicsConstants, qualityPreset, physicsHash) {
         ClothLiftSurfaceConfig(
             ambientEnabled = ambientEnabled,
             isDarkTheme = isDarkTheme,
-            isScrollingProvider = stableScrollProvider
+            isScrollingProvider = stableScrollProvider,
+            physics = physicsConstants,
+            quality = qualityPreset,
+            physicsHash = physicsHash
         )
     }
-    val context = LocalContext.current
     val density = LocalDensity.current
     val layoutDirection = LocalLayoutDirection.current
     val graphicsContext = LocalGraphicsContext.current
     val vulkanCaps = com.example.ui.graphics.LocalVulkanCapabilities.current
+    val effectiveShadowSteps = qualityPreset.shadowSteps
     val layerPool = remember(graphicsContext) { ClothLiftLayerPool(graphicsContext) }
     val animCoordinator = remember(stableScrollProvider) {
         ClothLiftAnimationCoordinator(isScrollingProvider = stableScrollProvider)
@@ -658,13 +832,14 @@ fun ClothLiftSurface(
         }
     }
 
-    // 화면 밀도/테마/앰비언트 구성이 변경되면 이전 설정 기준 대기 베이크 작업을 즉시 취소·정리
-    LaunchedEffect(layerPool, density.density, isDarkTheme, ambientEnabled) {
+    // 화면 밀도/테마/앰비언트/물성/품질 구성이 변경되면 이전 설정 기준 대기 베이크 작업을 즉시 취소·정리
+    LaunchedEffect(layerPool, density.density, isDarkTheme, ambientEnabled, physicsHash) {
         val densityQ = (density.density * 100f).roundToInt()
         layerPool.cancelStaleWorkForConfigChange(
             currentDensityQ = densityQ,
             isDark = isDarkTheme,
-            ambient = ambientEnabled
+            ambient = ambientEnabled,
+            physicsHash = physicsHash
         )
     }
 
@@ -678,7 +853,7 @@ fun ClothLiftSurface(
     }
 
     // PHASE 3: 공용 셰이더 준비 완료 후 실제 그룹/알람 카드 크기별 대표 음영 레이어를 프레임당 1개씩 선제 워밍업
-    LaunchedEffect(layerPool, prewarmSpecs, density.density, isDarkTheme, ambientEnabled, vulkanCaps.clothShadowSteps, shaderReadyTick) {
+    LaunchedEffect(layerPool, prewarmSpecs, density.density, isDarkTheme, ambientEnabled, effectiveShadowSteps, physicsHash, shaderReadyTick) {
         if (prewarmSpecs.isEmpty() || !vulkanCaps.useGpuLayerCaching) return@LaunchedEffect
         val shaderHolder = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             ClothLiftElementAgslHolder.peekShared() ?: return@LaunchedEffect
@@ -702,7 +877,9 @@ fun ClothLiftSurface(
                 isDarkTheme = isDarkTheme,
                 ambientEnabled = ambientEnabled,
                 densityPx = density.density,
-                shadowSteps = vulkanCaps.clothShadowSteps
+                shadowSteps = effectiveShadowSteps,
+                physics = physicsConstants,
+                physicsHash = physicsHash
             ) ?: continue
             if (spec.layerW !in 2..MAX_GPU_CACHE_DIM_PX || spec.layerH !in 2..MAX_GPU_CACHE_DIM_PX) continue
             if (seenKeys.add(spec.key)) {
@@ -762,6 +939,12 @@ fun ClothLiftSurface(
             "대표 ClothLift GPU 레이어 사전 워밍업 완료 (고유 키=${uniqueTargets.size}종, 신규 기록=${newlyBakedCount}개, 풀 추정 메모리=${String.format("%.2f", poolMb)}MB, 총 소요=${String.format("%.2f", totalMs)} ms)"
         )
         layerPool.logCacheTelemetry(context, "prewarm_complete")
+        ClothLiftPhysicsStore.updatePerfSnapshot(
+            ClothLiftPhysicsStore.perfSnapshot.copy(
+                bakedLayerCount = layerPool.currentEntryCount,
+                lastFrameMs = totalMs.toFloat()
+            )
+        )
         latestOnPrewarmComplete.value.invoke()
     }
 
@@ -790,6 +973,11 @@ fun ClothLiftSurface(
             }
             if (drainedCount > 0) {
                 layerPool.logCacheTelemetry(context, "deferred_drain_$drainedCount")
+                ClothLiftPhysicsStore.updatePerfSnapshot(
+                    ClothLiftPhysicsStore.perfSnapshot.copy(
+                        bakedLayerCount = layerPool.currentEntryCount
+                    )
+                )
             }
         }
     }
@@ -804,6 +992,8 @@ fun ClothLiftSurface(
                 val holder = ClothLiftElementAgslHolder.peekShared()
                 if (holder != null) {
                     isClothVulkanPipelineWarmed = true
+                    val pDerived = ClothLiftPhysicsMath.clothP(physicsConstants)
+                    val pPxs = ClothLiftPhysicsMath.UI_UNIT_DP * this.density
                     clipRect(left = 0f, top = 0f, right = 1f, bottom = 1f) {
                         holder.draw(
                             drawScope = this,
@@ -817,13 +1007,18 @@ fun ClothLiftSurface(
                             hh = 0.5f,
                             shapeType = 1f,
                             shapeParam = 0.2f,
-                            effectiveH = 0.01f,
-                            effectiveRef = 1f,
+                            hMeters = 0.01f,
+                            pxs = pPxs,
+                            cMeters = pDerived.c,
+                            lbMeters = pDerived.lb,
+                            lMeters = ClothLiftPhysicsMath.lgOf(0.01f, pDerived.c),
+                            dlMeters = ClothLiftPhysicsMath.deltaOf(ClothLiftPhysicsMath.lgOf(0.01f, pDerived.c), pDerived),
+                            liftRaw = 0.1f,
                             uB = if (isDarkTheme) 0f else 1f,
                             ambientEnabled = ambientEnabled,
                             densityPx = this.density,
-                            uSh = 0.0135f,
-                            shadowSteps = 6
+                            uSh = 0.016f * 0.625f * pPxs,
+                            shadowSteps = effectiveShadowSteps
                         )
                     }
                 }
@@ -1266,39 +1461,22 @@ private class ClothLiftElementNode(
         val cx = cardW * 0.5f
         val cy = cardH * 0.5f
         interiorClipPath.reset()
-        when (val s = shape) {
-            ClothLiftShape.Circle -> {
-                val r = max(hw - 0.5f, 1f)
-                interiorClipPath.addOval(Rect(cx - r, cy - r, cx + r, cy + r))
-            }
-            is ClothLiftShape.RoundedRect -> {
-                val rr = min(s.cornerRadius.value * densityPx * sc, min(hw, hh))
-                interiorClipPath.addRoundRect(
-                    RoundRect(
-                        left = cx - hw + 0.5f,
-                        top = cy - hh + 0.5f,
-                        right = cx + hw - 0.5f,
-                        bottom = cy + hh - 0.5f,
-                        cornerRadius = CornerRadius(rr, rr)
-                    )
-                )
-            }
-            ClothLiftShape.Pill -> {
-                val rr = min(hw, hh)
-                interiorClipPath.addRoundRect(
-                    RoundRect(
-                        left = cx - hw + 0.5f,
-                        top = cy - hh + 0.5f,
-                        right = cx + hw - 0.5f,
-                        bottom = cy + hh - 0.5f,
-                        cornerRadius = CornerRadius(rr, rr)
-                    )
-                )
-            }
-            is ClothLiftShape.Flower -> {
-                interiorClipPath.addPath(buildFlowerPath(cx, cy, hw, s.petals.toFloat()))
-            }
+        val clipParam = when (val s = shape) {
+            is ClothLiftShape.RoundedRect -> min(s.cornerRadius.value * densityPx * sc, min(hw, hh))
+            ClothLiftShape.Pill, ClothLiftShape.Capsule -> min(hw, hh)
+            is ClothLiftShape.CutCorner -> min(s.chamfer.value * densityPx * sc, min(hw, hh))
+            is ClothLiftShape.Flower -> s.petals.toFloat()
+            else -> 0f
         }
+        buildShapePathInto(
+            path = interiorClipPath,
+            type = shape.shaderType,
+            cx = cx,
+            cy = cy,
+            hw = max(hw - 0.5f, 1f),
+            hh = max(hh - 0.5f, 1f),
+            param = clipParam
+        )
         clipPath(interiorClipPath, ClipOp.Difference) {
             drawClothLiftBehindBody()
         }
@@ -1313,6 +1491,9 @@ private class ClothLiftElementNode(
         val currentLightMix = if (animState.lightMix >= 0f) animState.lightMix else if (isDarkTheme) 0f else 1f
         val ambientEnabled = config?.ambientEnabled ?: true
         val isScrolling = config?.isScrollingProvider?.invoke() ?: false
+        val physicsConstants = config?.physics ?: ClothLiftPhysicsStore.constants
+        val qualityPreset = config?.quality ?: ClothLiftPhysicsStore.quality
+        val physicsHash = config?.physicsHash ?: ClothLiftPhysicsStore.physicsHash()
 
         val densityPx = density
         val cardW = size.width
@@ -1320,7 +1501,7 @@ private class ClothLiftElementNode(
         val sc = animState.scaleSc
         val currentShape = shape
         val caps = vulkanCaps ?: VulkanRenderEngine.peekCapabilities()
-        val shadowSteps = caps.clothShadowSteps
+        val shadowSteps = qualityPreset.shadowSteps
 
         val useVerticalSplit = verticalSplitStretch &&
             currentShape is ClothLiftShape.RoundedRect &&
@@ -1331,7 +1512,8 @@ private class ClothLiftElementNode(
                 actualCardW = cardW,
                 sc = sc,
                 shape = currentShape,
-                densityPx = densityPx
+                densityPx = densityPx,
+                physics = physicsConstants
             )
         } else {
             cardH
@@ -1346,7 +1528,9 @@ private class ClothLiftElementNode(
             isDarkTheme = isDarkTheme,
             ambientEnabled = ambientEnabled,
             densityPx = densityPx,
-            shadowSteps = shadowSteps
+            shadowSteps = shadowSteps,
+            physics = physicsConstants,
+            physicsHash = physicsHash
         ) ?: return@section
 
         val actualDrawHh = cardH * 0.5f * sc
@@ -1557,8 +1741,8 @@ private class ClothLiftElementNode(
         ScrollPerfTrace.section(directSection) {
             val cx = cardW * 0.5f
             val cy = cardH * 0.5f
-            val reach = 0.44f * spec.effectiveRef + 4f
-            val shPad = 16.0f * spec.uSh * 0.75f + 4f
+            val reach = spec.reachPx
+            val shPad = 16.0f * spec.uSh * 0.85f + 4f * densityPx
             val drawLeft = cx - spec.hw - reach
             val drawTop = cy - actualDrawHh - reach
             val drawRight = cx + spec.hw + reach + shPad
@@ -1578,8 +1762,13 @@ private class ClothLiftElementNode(
                     hh = actualDrawHh,
                     shapeType = spec.shapeType,
                     shapeParam = spec.shapeParam,
-                    effectiveH = spec.effectiveH,
-                    effectiveRef = spec.effectiveRef,
+                    hMeters = spec.hMeters,
+                    pxs = spec.pxs,
+                    cMeters = spec.cMeters,
+                    lbMeters = spec.lbMeters,
+                    lMeters = spec.lMeters,
+                    dlMeters = spec.dlMeters,
+                    liftRaw = spec.effectiveH,
                     uB = currentLightMix,
                     ambientEnabled = ambientEnabled,
                     densityPx = densityPx,
@@ -1669,8 +1858,13 @@ private class ClothLiftElementAgslHolder(
         hh: Float,
         shapeType: Float,
         shapeParam: Float,
-        effectiveH: Float,
-        effectiveRef: Float,
+        hMeters: Float,
+        pxs: Float,
+        cMeters: Float,
+        lbMeters: Float,
+        lMeters: Float,
+        dlMeters: Float,
+        liftRaw: Float,
         uB: Float,
         ambientEnabled: Boolean,
         densityPx: Float,
@@ -1680,12 +1874,14 @@ private class ClothLiftElementAgslHolder(
         if (right <= left || bottom <= top) return
         shader.setFloatUniform("uCenter", cx, cy)
         shader.setFloatUniform("uHalf", hw, hh)
-        shader.setFloatUniform("uShape", shapeType, shapeParam, effectiveH, effectiveRef)
+        shader.setFloatUniform("uShape", shapeType, shapeParam, hMeters, pxs)
+        shader.setFloatUniform("uPhys", cMeters, lbMeters, lMeters, dlMeters)
         shader.setFloatUniform("uB", uB.coerceIn(0f, 1f))
         shader.setFloatUniform("uSh", uSh)
         shader.setFloatUniform("uDpr", densityPx)
         shader.setFloatUniform("uAmbient", if (ambientEnabled) 1f else 0f)
-        shader.setIntUniform("uSteps", shadowSteps.coerceIn(4, 8))
+        shader.setFloatUniform("uLiftRaw", liftRaw)
+        shader.setIntUniform("uSteps", shadowSteps.coerceIn(4, 12))
         drawScope.drawContext.canvas.nativeCanvas.drawRect(left, top, right, bottom, paint)
     }
 
@@ -1883,8 +2079,8 @@ private fun DrawScope.drawFallbackShapeBrush(
 ) {
     if (type < 0.5f) {
         drawCircle(brush = brush, radius = hw, center = Offset(cx, cy))
-    } else if (type < 1.5f) {
-        val rr = min(param, min(hw, hh))
+    } else if (type < 1.5f || (type > 2.5f && type < 3.5f)) {
+        val rr = if (type > 2.5f) min(hw, hh) else min(param, min(hw, hh))
         drawRoundRect(
             brush = brush,
             topLeft = Offset(cx - hw, cy - hh),
@@ -1892,7 +2088,9 @@ private fun DrawScope.drawFallbackShapeBrush(
             cornerRadius = CornerRadius(rr, rr)
         )
     } else {
-        drawPath(path = buildFlowerPath(cx, cy, hw, param), brush = brush)
+        val p = Path()
+        buildShapePathInto(p, type, cx, cy, hw, hh, param)
+        drawPath(path = p, brush = brush)
     }
 }
 
@@ -1907,8 +2105,8 @@ private fun DrawScope.drawFallbackShape(
 ) {
     if (type < 0.5f) {
         drawCircle(color = color, radius = hw, center = Offset(cx, cy))
-    } else if (type < 1.5f) {
-        val rr = min(param, min(hw, hh))
+    } else if (type < 1.5f || (type > 2.5f && type < 3.5f)) {
+        val rr = if (type > 2.5f) min(hw, hh) else min(param, min(hw, hh))
         drawRoundRect(
             color = color,
             topLeft = Offset(cx - hw, cy - hh),
@@ -1916,7 +2114,9 @@ private fun DrawScope.drawFallbackShape(
             cornerRadius = CornerRadius(rr, rr)
         )
     } else {
-        drawPath(path = buildFlowerPath(cx, cy, hw, param), color = color)
+        val p = Path()
+        buildShapePathInto(p, type, cx, cy, hw, hh, param)
+        drawPath(path = p, color = color)
     }
 }
 
@@ -1933,8 +2133,8 @@ private fun DrawScope.drawFallbackShapeStroke(
     val style = Stroke(width = strokeWidth)
     if (type < 0.5f) {
         drawCircle(brush = brush, radius = hw, center = Offset(cx, cy), style = style)
-    } else if (type < 1.5f) {
-        val rr = min(param, min(hw, hh))
+    } else if (type < 1.5f || (type > 2.5f && type < 3.5f)) {
+        val rr = if (type > 2.5f) min(hw, hh) else min(param, min(hw, hh))
         drawRoundRect(
             brush = brush,
             topLeft = Offset(cx - hw, cy - hh),
@@ -1943,168 +2143,241 @@ private fun DrawScope.drawFallbackShapeStroke(
             style = style
         )
     } else {
-        drawPath(path = buildFlowerPath(cx, cy, hw, param), brush = brush, style = style)
+        val p = Path()
+        buildShapePathInto(p, type, cx, cy, hw, hh, param)
+        drawPath(path = p, brush = brush, style = style)
     }
 }
 
-private fun buildFlowerPath(cx: Float, cy: Float, hw: Float, petals: Float): Path {
-    val path = Path()
-    val steps = 64
-    for (i in 0..steps) {
-        val theta = (i.toFloat() / steps) * (2f * PI.toFloat())
-        val r = hw * (1f + 0.11f * cos(petals * theta))
-        val x = cx + r * cos(theta)
-        val y = cy + r * sin(theta)
-        if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+internal fun buildShapePathInto(
+    path: Path,
+    type: Float,
+    cx: Float,
+    cy: Float,
+    hw: Float,
+    hh: Float,
+    param: Float
+) {
+    val tInt = type.roundToInt()
+    when (tInt) {
+        0 -> path.addOval(Rect(cx - hw, cy - hw, cx + hw, cy + hw))
+        1, 3 -> {
+            val rr = if (tInt == 3) min(hw, hh) else min(param, min(hw, hh))
+            path.addRoundRect(
+                RoundRect(
+                    left = cx - hw,
+                    top = cy - hh,
+                    right = cx + hw,
+                    bottom = cy + hh,
+                    cornerRadius = CornerRadius(rr, rr)
+                )
+            )
+        }
+        2 -> {
+            // Squircle |x|^5 + |y|^5 = 1
+            val steps = 64
+            for (i in 0..steps) {
+                val th = (i.toFloat() / steps) * (2f * PI.toFloat())
+                val x = cx + hw * ClothLiftMeasurement.sp(cos(th), 0.4f)
+                val y = cy + hh * ClothLiftMeasurement.sp(sin(th), 0.4f)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+        }
+        4 -> path.addOval(Rect(cx - hw, cy - hh, cx + hw, cy + hh))
+        5 -> path.addRect(Rect(cx - hw, cy - hh, cx + hw, cy + hh))
+        6 -> {
+            val c = param.coerceIn(0f, min(hw, hh))
+            path.moveTo(cx - hw + c, cy - hh)
+            path.lineTo(cx + hw - c, cy - hh)
+            path.lineTo(cx + hw, cy - hh + c)
+            path.lineTo(cx + hw, cy + hh - c)
+            path.lineTo(cx + hw - c, cy + hh)
+            path.lineTo(cx - hw + c, cy + hh)
+            path.lineTo(cx - hw, cy + hh - c)
+            path.lineTo(cx - hw, cy - hh + c)
+            path.close()
+        }
+        7 -> {
+            path.moveTo(cx, cy - hh)
+            path.lineTo(cx + hw, cy)
+            path.lineTo(cx, cy + hh)
+            path.lineTo(cx - hw, cy)
+            path.close()
+        }
+        8 -> {
+            path.moveTo(cx + 0.5f * hw, cy - hh)
+            path.lineTo(cx + hw, cy)
+            path.lineTo(cx + 0.5f * hw, cy + hh)
+            path.lineTo(cx - 0.5f * hw, cy + hh)
+            path.lineTo(cx - hw, cy)
+            path.lineTo(cx - 0.5f * hw, cy - hh)
+            path.close()
+        }
+        9 -> {
+            val steps = 72
+            for (i in 0..steps) {
+                val th = (i.toFloat() / steps) * (2f * PI.toFloat())
+                val r = hw * (1f + (0.07f / 0.58f) * cos(9f * th))
+                val x = cx + r * cos(th)
+                val y = cy + r * sin(th)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+        }
+        else -> {
+            val petals = max(param, 3f)
+            val amp = if (abs(petals - 5f) < 0.5f) (0.22f / 0.50f) else 0.11f
+            val steps = 72
+            for (i in 0..steps) {
+                val th = (i.toFloat() / steps) * (2f * PI.toFloat())
+                val r = hw * (1f + amp * cos(petals * th))
+                val x = cx + r * cos(th)
+                val y = cy + r * sin(th)
+                if (i == 0) path.moveTo(x, y) else path.lineTo(x, y)
+            }
+            path.close()
+        }
     }
-    path.close()
-    return path
 }
 
 /**
- * Skia-Vulkan SPIR-V 단일 오브젝트 결합형 ClothLift AGSL 셰이더:
- * - 다중 도형 루프 없이 요소 자신(N=1)만 로컬 좌표에서 평가
- * - 카드 내부 평탄부(flat plateau) 유한차분 및 레이마칭 0회 스킵
- * - Vulkan GPU 티어별 적응형 스텝 수(uSteps: 6~8) 지원
+ * Skia-Vulkan SPIR-V 단일 오브젝트 결합형 ClothLift AGSL 셰이더 (HTML 물리 1:1 개편):
+ * - 2D 정적 장력-중력 평형 방정식: w(d) = h * (1 - effd(d, δ) / l_g)^2
+ * - C2 5차 다항식 유효 거리(clothEffd) + 해석적 도함수(clothDeffp) 기반 정밀 법선
+ * - 11종 HTML 도형 통합 SDF(clothEvalShapeSdf)
+ * - 12스텝(품질 프리셋별 6~12스텝) 그림자 레이마칭(t = i * uSh * 1.34) 및 hash 디더링
  * - 프리멀티플라이드 알파 출력으로 인접 카드 간 그림자 간섭 0%
  */
 internal const val CLOTH_LIFT_VULKAN_SHADER_SOURCE = """
 uniform float2 uCenter;
 uniform float2 uHalf;
-uniform float4 uShape; // x=type, y=param, z=H, w=ref
-uniform float uB;      // 0.0 = dark, 1.0 = light
-uniform float uSh;
+uniform float4 uShape;   // x=type(0..10), y=paramPx, z=hMeters, w=pxs
+uniform float4 uPhys;    // x=c(1/m), y=lb(m), z=lMeters(m), w=dlMeters(m)
+uniform float uB;        // 0.0 = dark, 1.0 = light
+uniform float uSh;       // 0.016 * 0.625 * pxs
 uniform float uDpr;
 uniform float uAmbient;
+uniform float uLiftRaw;
 uniform int uSteps;
 """ + com.example.ui.theme.CLOTH_COMMON_AGSL + """
-float sdf(float2 f) {
-    float2 q = f - uCenter;
-    if (uShape.x < 0.5) {
-        return length(q) - uHalf.x;
-    }
-    if (uShape.x < 1.5) {
-        float2 a = abs(q) - uHalf + uShape.y;
-        return length(max(a, 0.0)) + min(max(a.x, a.y), 0.0) - uShape.y;
-    }
-    return (length(q) - uHalf.x * (1.0 + 0.11 * cos(uShape.y * atan(q.y, q.x)))) * 0.85;
-}
-
 half4 main(float2 fragCoord) {
-    float H = uShape.z;
-    if (H <= 0.0005) {
+    float hM = uShape.z;
+    if (hM <= 0.0001) {
         return half4(0.0);
     }
 
-    float ref = uShape.w;
-    float e = max(1.5, uDpr * 0.75);
-    float reach = 0.44 * ref;
-    float shSpan = 16.0 * uSh * 0.75;
+    float pxs = max(uShape.w, 1.0);
+    float cM = max(uPhys.x, 0.0001);
+    float lbM = max(uPhys.y, 0.0);
+    float lM = max(uPhys.z, 0.0001);
+    float dlM = max(uPhys.w, 0.0);
+
+    float reachPx = lM * pxs;
+    float shSpanPx = 16.0 * uSh * 0.85;
+    float e = max(1.0, uDpr * 0.5);
     float2 dPos = fragCoord - uCenter;
-    float2 ext = uHalf + reach;
+    float2 ext = uHalf + reachPx;
 
-    // 1. 에이프런 및 투사 그림자 원뿔 밖은 1명령어 즉시 투명 반환
+    // 1. 물리 융기 반경 및 투사 그림자 원뿔 밖은 1명령어 즉시 투명 반환
     if (dPos.x < -ext.x - e || dPos.y < -ext.y - e ||
-        dPos.x > ext.x + shSpan || dPos.y > ext.y + shSpan) {
+        dPos.x > ext.x + shSpanPx || dPos.y > ext.y + shSpanPx) {
         return half4(0.0);
     }
 
-    float peakH = 0.34 * H * ref;
-    float fil = 0.036 * (1.3 - 0.3 * H) * ref;
-    float2 qAbs = abs(dPos);
-    float d = sdf(fragCoord);
+    float dPx = clothEvalShapeSdf(dPos, uHalf, uShape.x, uShape.y);
+    float dM = dPx / pxs;
 
-    float hb = 0.0;
-    float needGrad = 0.0;
+    float deM = clothEffd(dM, dlM);
+    float sp = clothDeffp(dM, dlM);
+    float u = clamp(1.0 - deM / lM, 0.0, 1.0);
+    float hbM = hM * u * u;
+
+    // 선택·드래그 시 테두리 없이 바깥(0)에서 안쪽으로 스며드는 무채색 그라데이션
     float selGlow = 0.0;
-
-    if (qAbs.x < ext.x + e && qAbs.y < ext.y + e) {
-        if (d < -(fil + e + 1.0)) {
-            // 카드 내부 완전 평탄부: 법선=(0,0), 높이=peakH, 그림자=0
-            hb = peakH;
-        } else {
-            hb = memz(d, H, ref);
-            if (hb > 0.0005 || d < reach) {
-                needGrad = 1.0;
-            }
-        }
-
-        // 선택·드래그 시 테두리 없이 바깥(0)에서 안쪽으로 스며드는 무채색 그라데이션
-        float sel = clamp((H - 1.02) / 0.14, 0.0, 1.0);
-        if (sel > 0.001 && hb > 0.001) {
-            float normVal = hb / max(0.34 * ref, 1.0);
-            float edgeFade = smoothstep(0.03, 0.96, normVal);
-            float2 rel = dPos / max(uHalf, float2(1.0));
-            float diag = clamp(0.72 - 0.30 * (rel.x * 0.707 + rel.y * 0.707), 0.28, 1.0);
-            selGlow = sel * edgeFade * diag;
-        }
+    float sel = clamp((uLiftRaw - 1.02) / 0.14, 0.0, 1.0);
+    if (sel > 0.001 && hbM > 0.0001) {
+        float edgeFade = smoothstep(0.03, 0.96, hbM / max(hM, 0.0001));
+        float2 rel = dPos / max(uHalf, float2(1.0));
+        float diag = clamp(0.72 - 0.30 * (rel.x * 0.707 + rel.y * 0.707), 0.28, 1.0);
+        selGlow = sel * edgeFade * diag;
     }
 
-    // 2. 볼록 도형(Circle, RoundedRect, Pill)의 좌상단 사분면 및 좌/상단 외곽은 광원(-x,-y) 방향에서 자기 차폐(occ)가 수학적으로 0
-    bool cannotReceiveCastShadow = (uShape.x < 1.5) &&
+    // 2. 볼록 도형(0..8)의 좌상단 사분면 및 좌/상단 외곽은 광원(-x,-y) 방향 자기 차폐(occ) 0
+    bool cannotReceiveCastShadow = (uShape.x < 8.5) &&
         ((dPos.x <= 0.0 && dPos.y <= 0.0) || dPos.x <= -uHalf.x || dPos.y <= -uHalf.y);
-    if (hb <= 0.0005 && cannotReceiveCastShadow) {
+    if (hbM <= 0.00005 && cannotReceiveCastShadow) {
         return half4(0.0);
     }
 
-    // 3. 경사면/베벨 영역에서만 2샘플 유한차분 법선 계산
+    // 3. 해석적 그래디언트: ga = (-2 * h * u / l * sp) * n (HTML 1:1 수식)
     float2 g = float2(0.0);
-    if (needGrad > 0.5 && (hb > 0.0005 || !cannotReceiveCastShadow)) {
-        float hx = memz(sdf(fragCoord + float2(e, 0.0)), H, ref);
-        float hy = memz(sdf(fragCoord + float2(0.0, e)), H, ref);
-        g = float2((hx - hb) / e, (hy - hb) / e);
+    if (dM > 0.0 && u > 0.0001 && sp > 0.0001) {
+        float dx = clothEvalShapeSdf(dPos + float2(e, 0.0), uHalf, uShape.x, uShape.y) -
+                   clothEvalShapeSdf(dPos - float2(e, 0.0), uHalf, uShape.x, uShape.y);
+        float dy = clothEvalShapeSdf(dPos + float2(0.0, e), uHalf, uShape.x, uShape.y) -
+                   clothEvalShapeSdf(dPos - float2(0.0, e), uHalf, uShape.x, uShape.y);
+        float lenN = length(float2(dx, dy));
+        if (lenN > 1e-5) {
+            float2 n2 = float2(dx, dy) / lenN;
+            g = (-2.0 * hM * u / lM * sp) * n2;
+        }
     }
 
-    // 미세 직조 질감은 천이 들린 영역(hb > 0)에만 적용하여 외곽 투명 여백 오염 차단
+    // 미세 직조 질감(HTML mb) — 천이 들린 영역(hbM > 0)에만 페이드 적용
     float2 mb = float2(0.0);
-    if (hb > 0.002) {
+    if (hbM > 0.0002) {
         float weaveScale = 1.9 * (2.0 / max(uDpr, 1.0));
         float2 wv = fragCoord * weaveScale;
-        float weaveFade = smoothstep(0.0, 0.06 * peakH + 0.01, hb);
-        mb = (0.006 * weaveFade) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
+        float weaveFade = smoothstep(0.0, 0.08 * hM + 0.0005, hbM);
+        mb = (0.007 * weaveFade) * float2(cos(wv.x) * sin(wv.y), sin(wv.x) * cos(wv.y));
     }
 
     float3 n = normalize(float3(-g - mb, 1.0));
     float diff = dot(n, LIGHT_DIR) - LIGHT_DIR.z;
 
-    // 4. 투사 그림자 가능한 우하단 영역에서만 적응형 단일 도형 레이마칭 및 외곽 스텝 감쇠
+    // 4. HTML 12-스텝 그림자 레이마칭 (t = i * uSh * 1.34, 품질별 uSteps 6..12)
     float occ = 0.0;
-    if (peakH > hb + 0.05 && !cannotReceiveCastShadow) {
-        float stepScale = 8.0 / max(float(uSteps), 1.0);
-        for (int i = 1; i <= 8; i++) {
+    float gNear = max(dPx, 0.0);
+    if (hM > hbM + 0.00002 && !cannotReceiveCastShadow && gNear < 16.0 * uSh + reachPx) {
+        float stepScale = 12.0 / max(float(uSteps), 1.0);
+        float uShM = uSh / pxs;
+        for (int i = 1; i <= 12; i++) {
             if (i > uSteps) break;
             float fi = float(i) * stepScale;
-            float t = (0.90 * fi + 0.125 * fi * fi) * uSh;
-            float2 sp = fragCoord + LIGHT_DIR.xy * t;
-            float2 spAbs = abs(sp - uCenter);
+            float tPx = fi * uSh * 1.34;
+            float2 spPos = dPos + LIGHT_DIR.xy * tPx;
+            float2 spAbs = abs(spPos);
             if (spAbs.x < ext.x && spAbs.y < ext.y) {
-                float hSample = memz(sdf(sp), H, ref);
-                float stepFade = 1.0 - 0.68 * smoothstep(4.5, 8.2, fi);
-                occ = max(occ, max(0.0, (hSample - hb) * stepFade / (t + 0.75 * uSh)));
+                float sdM = clothEvalShapeSdf(spPos, uHalf, uShape.x, uShape.y) / pxs;
+                float hSampleM = clothProfMeters(sdM, hM, cM, lbM);
+                float tM = tPx / pxs;
+                occ = max(occ, max(0.0, (hSampleM - hbM) / (tM + 0.75 * uShM)));
             }
         }
     }
     float sh = 1.0 - occ / (1.0 + 1.15 * occ);
 
-    // 외곽 SDF 등고선 감쇠: 레이어 사각 경계에 도달하기 전에 둥근 등고선을 따라 알파가 0.0으로 완전히 소멸하도록 보장
-    float outsideD = max(d, 0.0);
-    float hiOuterFade = 1.0 - smoothstep(reach * 0.54, reach * 0.90, outsideD);
-    float shOuterFade = 1.0 - smoothstep(reach * 0.60, reach + shSpan * 0.82, outsideD);
+    // 외곽 SDF 등고선 감쇠: 레이어 사각 경계에 도달하기 전에 둥근 등고선을 따라 알파가 0.0으로 완전 소멸
+    float outsideD = max(dPx, 0.0);
+    float hiOuterFade = 1.0 - smoothstep(reachPx * 0.62, reachPx * 0.98, outsideD);
+    float shOuterFade = 1.0 - smoothstep(reachPx * 0.68, reachPx + shSpanPx * 0.88, outsideD);
 
-    // 5. 라이트/다크 모드별 연속 천 쉐이딩을 프리멀티플라이드 알파로 출력 (테마 전환 중 uB 연속 보간 지원)
+    // 5. HTML diff 커브 + 라이트/다크 모드별 연속 천 쉐이딩 (프리멀티플라이드 알파 + 미세 디더링)
     float gg = diff < 0.0 ? 0.36 * diff : 0.16 * diff / (1.0 + 1.6 * diff);
+    float dither = (clothHash(fragCoord) - 0.5) / 255.0;
 
     half4 darkOut = half4(0.0);
     if (uB < 0.999) {
-        float darkA = clamp((1.0 - sh) * 0.60 + max(-diff, 0.0) * 0.36, 0.0, 0.62) * shOuterFade;
-        float hiA = clamp(max(diff, 0.0) * 0.74 + selGlow * 0.26, 0.0, 0.58) * hiOuterFade;
+        float darkA = clamp((1.0 - sh) * 0.56 + max(-diff, 0.0) * 0.34, 0.0, 0.60) * shOuterFade;
+        float hiA = clamp(max(diff, 0.0) * 0.68 + selGlow * 0.24, 0.0, 0.55) * hiOuterFade;
         float sumA = darkA + hiA;
         if (sumA > 0.001) {
-            float scaleA = sumA > 0.64 ? (0.64 / sumA) : 1.0;
+            float scaleA = sumA > 0.62 ? (0.62 / sumA) : 1.0;
             float dA = darkA * scaleA;
             float hA = hiA * scaleA;
-            float3 hiTint = mix(float3(0.32, 0.33, 0.35), float3(0.86, 0.87, 0.89), clamp(selGlow * 1.25, 0.0, 1.0));
-            float3 premul = float3(0.012, 0.012, 0.016) * dA + hiTint * hA;
+            float3 hiTint = mix(float3(0.30, 0.31, 0.33), float3(0.86, 0.87, 0.89), clamp(selGlow * 1.25, 0.0, 1.0));
+            float3 premul = clamp(float3(0.012, 0.012, 0.016) * dA + hiTint * hA + dither * (dA + hA), 0.0, 1.0);
             darkOut = half4(premul, dA + hA);
         }
         if (uB <= 0.001) {
@@ -2115,16 +2388,16 @@ half4 main(float2 fragCoord) {
     half4 lightOut = half4(0.0);
     if (uB > 0.001) {
         float shadeMul = (1.0 + min(gg, 0.0)) * (1.0 - 0.34 * (1.0 - sh));
-        float darkBoost = mix(0.90, 0.96, uAmbient);
-        float hiBoost = mix(3.6, 3.9, uAmbient);
-        float darkA = clamp((1.0 - shadeMul) * darkBoost, 0.0, 0.60) * shOuterFade;
-        float hiA = clamp(max(gg, 0.0) * hiBoost + selGlow * 0.38, 0.0, 0.58) * hiOuterFade;
+        float darkBoost = mix(0.88, 0.94, uAmbient);
+        float hiBoost = mix(3.4, 3.8, uAmbient);
+        float darkA = clamp((1.0 - shadeMul) * darkBoost, 0.0, 0.58) * shOuterFade;
+        float hiA = clamp(max(gg, 0.0) * hiBoost + selGlow * 0.36, 0.0, 0.56) * hiOuterFade;
         float sumA = darkA + hiA;
         if (sumA > 0.001) {
-            float scaleA = sumA > 0.62 ? (0.62 / sumA) : 1.0;
+            float scaleA = sumA > 0.60 ? (0.60 / sumA) : 1.0;
             float dA = darkA * scaleA;
             float hA = hiA * scaleA;
-            float3 premul = float3(0.18, 0.18, 0.18) * dA + float3(1.0, 1.0, 1.0) * hA;
+            float3 premul = clamp(float3(0.18, 0.18, 0.18) * dA + float3(1.0, 1.0, 1.0) * hA + dither * (dA + hA), 0.0, 1.0);
             lightOut = half4(premul, dA + hA);
         }
         if (uB >= 0.999) {
